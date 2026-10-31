@@ -90,24 +90,15 @@ struct NyxMediaGrid: View {
     var horizontalPadding: CGFloat = 16
     var onItemAppear: ((MediaItem) async -> Void)? = nil
 
-    @EnvironmentObject private var session: SessionStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    private var settings: UserSettings? { session.currentUser?.userSettings }
-
+    /// The website's grid: uniform 16:9 posters with the title and
+    /// "creator · views" underneath.
     var body: some View {
-        MasonryGrid(
-            items: items,
-            lanes: GridRhythm.lanes(density: settings?.gridDensity, regularWidth: horizontalSizeClass == .regular),
-            spacing: min(Appearance.gridSpacing(settings?.columnGap), 16),
-            aspectRatio: { GridRhythm.aspectRatio(for: $0, setting: settings?.cardAspectRatio) }
-        ) { item in
-            NavigationLink(destination: MediaDetailView(mediaId: item.id)) {
-                MediaCard(item: item, aspectRatio: GridRhythm.aspectRatio(for: item, setting: settings?.cardAspectRatio))
-            }
-            .buttonStyle(NyxPressStyle(scale: 0.97))
-            .task {
-                await onItemAppear?(item)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 240 : 160), spacing: 12)], alignment: .leading, spacing: 18) {
+            ForEach(items) { item in
+                CinemaGridCard(item: item)
+                    .task { await onItemAppear?(item) }
             }
         }
         .padding(.horizontal, horizontalPadding)

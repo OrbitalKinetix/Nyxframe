@@ -15,12 +15,12 @@ struct UploaderRow: View {
                         .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5).padding(-3))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(media.displayName ?? username)
-                            .font(.system(.subheadline, design: .rounded).weight(.bold))
+                            .font(.system(.subheadline).weight(.bold))
                         Text("@\(username)").font(.caption).foregroundStyle(Nyx.mist)
                     }
                     Spacer()
                     Text("View")
-                        .font(.system(.caption, design: .rounded).weight(.bold))
+                        .font(.system(.caption).weight(.bold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())

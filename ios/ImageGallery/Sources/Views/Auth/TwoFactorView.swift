@@ -24,7 +24,7 @@ struct TwoFactorView: View {
                 .font(.system(size: 30))
                 .foregroundStyle(Color.accentColor)
             Text("Two-factor check")
-                .font(.system(.title2, design: .rounded).weight(.bold))
+                .font(.system(.title2).weight(.bold))
             Text("Enter the 6-digit code from your authenticator app.")
                 .font(.subheadline)
                 .foregroundStyle(Nyx.mist)
@@ -33,7 +33,7 @@ struct TwoFactorView: View {
 
             Text(remainingSeconds > 0 ? "Expires in \(countdownText)" : "This sign-in attempt has expired — cancel and log in again.")
                 .font(.footnote.monospacedDigit())
-                .foregroundStyle(remainingSeconds > 0 ? Nyx.mist : Color.pink)
+                .foregroundStyle(remainingSeconds > 0 ? Nyx.mist : Color.accentColor)
 
             if let errorMessage {
                 NyxFormError(message: errorMessage)

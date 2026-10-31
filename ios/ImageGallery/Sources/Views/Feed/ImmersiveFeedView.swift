@@ -39,7 +39,7 @@ struct ExploreRoot: View {
                     withAnimation(.easeOut(duration: 0.2)) { modeRaw = m.rawValue }
                 } label: {
                     Text(m.rawValue)
-                        .font(.system(.subheadline, design: .rounded).weight(mode == m ? .bold : .semibold))
+                        .font(.system(.subheadline).weight(mode == m ? .bold : .semibold))
                         .foregroundStyle(mode == m ? .white : .white.opacity(0.6))
                         .padding(.vertical, 6)
                         .overlay(alignment: .bottom) {
@@ -227,7 +227,7 @@ private struct FeedPage: View {
             if heartBurst {
                 Image(systemName: "heart.fill")
                     .font(.system(size: 110))
-                    .foregroundStyle(.pink)
+                    .foregroundStyle(Color.accentColor)
                     .shadow(radius: 12)
                     .transition(.scale.combined(with: .opacity))
             }
@@ -275,7 +275,7 @@ private struct FeedPage: View {
             }
             Spacer(minLength: 0)
             VStack(spacing: 22) {
-                rail(item.likedByMe ? "heart.fill" : "heart", count: item.likeCount, tint: item.likedByMe ? .pink : .white, action: onLike)
+                rail(item.likedByMe ? "heart.fill" : "heart", count: item.likeCount, tint: item.likedByMe ? Color.accentColor : .white, action: onLike)
                 rail("bubble.right.fill", count: item.commentCount, tint: .white, action: onComments)
                 rail(item.bookmarkedByMe ? "bookmark.fill" : "bookmark", count: nil, tint: item.bookmarkedByMe ? .yellow : .white, action: onBookmark)
                 if let share = URL(string: "\(LiveConfigService.shared.currentOrigin)/media/\(item.id)") {

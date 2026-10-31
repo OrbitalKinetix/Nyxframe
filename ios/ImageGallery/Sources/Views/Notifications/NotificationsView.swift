@@ -52,7 +52,7 @@ struct NotificationsView: View {
         }
         .overlay {
             if viewModel.items.isEmpty && !viewModel.isLoading {
-                ContentUnavailableCompat(title: "You're all caught up", systemImage: "moon.zzz", hint: "Follows, comments and reactions land here.")
+                ContentUnavailableCompat(title: "You're all caught up", systemImage: "bell.slash", hint: "Follows, comments and reactions land here.")
             }
         }
         .refreshable { await viewModel.load() }
@@ -164,8 +164,8 @@ private struct NotificationKindStyle {
         case "friend_accept": icon = "person.2.fill"; tint = .green
         case "comment": icon = "bubble.left.fill"; tint = .accentColor
         case "reply": icon = "arrowshape.turn.up.left.fill"; tint = .accentColor
-        case "mention": icon = "at"; tint = .purple
-        case "reaction": icon = "face.smiling.fill"; tint = .pink
+        case "mention": icon = "at"; tint = Nyx.ember
+        case "reaction": icon = "face.smiling.fill"; tint = .accentColor
         case "message": icon = "message.fill"; tint = .blue
         case "saved_search": icon = "magnifyingglass"; tint = .teal
         default: icon = "bell.fill"; tint = .secondary

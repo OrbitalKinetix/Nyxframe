@@ -25,7 +25,7 @@ struct RegisterView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Join the night shift")
-                .font(.system(.title2, design: .rounded).weight(.bold))
+                .font(.system(.title2).weight(.bold))
             Text("One account for the web gallery and this app.")
                 .font(.subheadline)
                 .foregroundStyle(Nyx.mist)

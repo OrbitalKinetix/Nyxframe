@@ -61,7 +61,7 @@ struct CinemaHomeView: View {
     /// Wordmark, search, upload and the account avatar over the hero.
     private var header: some View {
         HStack(spacing: 14) {
-            (Text("NYX").foregroundStyle(.white) + Text("FRAME").foregroundStyle(Color.accentColor))
+            (Text("NYX").foregroundColor(.white) + Text("FRAME").foregroundColor(Color.accentColor))
                 .font(.system(size: 21, weight: .bold))
                 .tracking(0.6)
             Spacer()

@@ -68,164 +68,12 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Appearance") {
-                Picker("Theme", selection: $themeMode) {
-                    Text("System").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }
+            Section {
                 ColorPicker("Accent color", selection: $accentColor, supportsOpacity: false)
-                if let accentSecondary {
-                    ColorPicker("Secondary accent", selection: Binding(get: { accentSecondary }, set: { self.accentSecondary = $0 }), supportsOpacity: false)
-                    Button("Clear secondary accent", role: .destructive) { self.accentSecondary = nil }
-                } else {
-                    Button("Add secondary accent") { accentSecondary = accentColor }
-                }
-                Picker("Profile layout", selection: $profileLayout) {
-                    Text("Standard").tag("spotlight")
-                    Text("Grid First").tag("mosaic")
-                }
-                .pickerStyle(.segmented)
-                Picker("Avatar shape", selection: $avatarShape) {
-                    Text("Circle").tag(AvatarShape.circle)
-                    Text("Rounded").tag(AvatarShape.rounded)
-                    Text("Square").tag(AvatarShape.square)
-                }
-                .pickerStyle(.segmented)
-                Picker("Grid density", selection: $gridDensity) {
-                    Text("Compact").tag("compact")
-                    Text("Comfortable").tag("comfortable")
-                    Text("Wide").tag("wide")
-                }
-                .pickerStyle(.segmented)
-                Picker("Default sort", selection: $defaultSort) {
-                    Text("New").tag("new")
-                    Text("Popular").tag("popular")
-                    Text("Downloads").tag("downloads")
-                    Text("Views").tag("views")
-                    Text("Old").tag("old")
-                }
-                Picker("Card aspect ratio", selection: $cardAspectRatio) {
-                    Text("Free").tag("free")
-                    Text("Square").tag("1:1")
-                    Text("16:9").tag("16:9")
-                    Text("4:3").tag("4:3")
-                    Text("3:4").tag("3:4")
-                }
-                Picker("Card info", selection: $cardInfoDisplay) {
-                    Text("Below").tag("below")
-                    Text("Overlay").tag("overlay")
-                    Text("Minimal").tag("minimal")
-                    Text("Hidden").tag("hidden")
-                }
-                Picker("Card border", selection: $mediaBorderStyle) {
-                    Text("None").tag("none")
-                    Text("Soft").tag("soft")
-                    Text("Crisp").tag("crisp")
-                    Text("Glow").tag("glow")
-                    Text("Neon").tag("neon")
-                }
-                Picker("Grid spacing", selection: $columnGap) {
-                    Text("None").tag("none")
-                    Text("Tight").tag("tight")
-                    Text("Normal").tag("normal")
-                    Text("Wide").tag("wide")
-                }
-                Picker("Font", selection: $galleryFont) {
-                    Text("System").tag("system")
-                    Text("Serif").tag("serif")
-                    Text("Monospace").tag("mono")
-                    Text("Rounded").tag("rounded")
-                }
-                Picker("Profile header", selection: $profileHeaderStyle) {
-                    Text("Solid").tag("solid")
-                    Text("Glass").tag("glass")
-                    Text("Blur").tag("blur")
-                    Text("Transparent").tag("transparent")
-                    Text("Gradient").tag("gradient")
-                }
-                Picker("Profile alignment", selection: $profileHeroAlignment) {
-                    Text("Split").tag("split")
-                    Text("Start").tag("start")
-                    Text("Center").tag("center")
-                }
-                .pickerStyle(.segmented)
-                Picker("Profile stats", selection: $profileStatStyle) {
-                    Text("Tiles").tag("tiles")
-                    Text("Ribbon").tag("ribbon")
-                    Text("Minimal").tag("minimal")
-                }
-                .pickerStyle(.segmented)
-                Picker("Profile name", selection: $profileNameStyle) {
-                    Text("Display").tag("display")
-                    Text("Gradient").tag("gradient")
-                    Text("Glow").tag("glow")
-                    Text("Outline").tag("outline")
-                }
-                .pickerStyle(.segmented)
-                Picker("Profile focus", selection: $profileContentFocus) {
-                    Text("Balanced").tag("balanced")
-                    Text("Gallery").tag("gallery")
-                    Text("Collections").tag("collections")
-                    Text("Social").tag("social")
-                }
-                Picker("Featured panel", selection: $profileFeaturedPanel) {
-                    Text("Uploads").tag("uploads")
-                    Text("Collections").tag("collections")
-                    Text("Friends").tag("friends")
-                }
-                .pickerStyle(.segmented)
-                Picker("Friends layout", selection: $profileSocialLayout) {
-                    Text("Rail").tag("rail")
-                    Text("Cards").tag("cards")
-                    Text("Compact").tag("compact")
-                }
-                .pickerStyle(.segmented)
-                Picker("Profile cards", selection: $profileCardStyle) {
-                    Text("Glass").tag("glass")
-                    Text("Solid").tag("solid")
-                    Text("Outline").tag("outline")
-                    Text("Elevated").tag("elevated")
-                    Text("Edge").tag("edge")
-                }
-                Picker("Profile banner", selection: $profileBannerStyle) {
-                    Text("Gradient").tag("gradient")
-                    Text("Mesh").tag("mesh")
-                    Text("Frame").tag("frame")
-                    Text("Aurora").tag("aurora")
-                    Text("Spotlight").tag("spotlight")
-                    Text("Poster").tag("poster")
-                }
-                if let galleryBgColor {
-                    ColorPicker("App background", selection: Binding(get: { galleryBgColor }, set: { self.galleryBgColor = $0 }), supportsOpacity: false)
-                    Button("Clear app background", role: .destructive) { self.galleryBgColor = nil }
-                } else {
-                    Button("Override app background") { galleryBgColor = Color(uiColor: .systemBackground) }
-                }
-                if let profileBgColor {
-                    ColorPicker("Profile background", selection: Binding(get: { profileBgColor }, set: { self.profileBgColor = $0 }), supportsOpacity: false)
-                    Button("Clear profile background", role: .destructive) { self.profileBgColor = nil }
-                } else {
-                    Button("Override profile background") { profileBgColor = accentColor }
-                }
-                TextField("Profile backdrop image URL", text: $profileBackdropImageUrl)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                if !profileBackdropImageUrl.isEmpty {
-                    VStack(alignment: .leading) {
-                        Text("Backdrop strength").font(.caption).foregroundStyle(.secondary)
-                        Slider(value: $profileBackdropStrength, in: 0.2...0.55)
-                    }
-                }
-                VStack(alignment: .leading) {
-                    Text("Profile surface opacity").font(.caption).foregroundStyle(.secondary)
-                    Slider(value: $profileSurfaceOpacity, in: 0.2...1)
-                }
-                VStack(alignment: .leading) {
-                    Text("Profile surface blur").font(.caption).foregroundStyle(.secondary)
-                    Slider(value: $profileSurfaceBlur, in: 0...24)
-                }
+            } header: {
+                Text("Look")
+            } footer: {
+                Text("Used for buttons, badges and highlights here and on the website.")
             }
 
             // These sections share the same "Save appearance" action as the
@@ -253,19 +101,14 @@ struct SettingsView: View {
                 Toggle("Show joined date", isOn: $profileShowJoinedDate)
             }
 
-            Section("Watermark") {
-                Text("Disabled site-wide -- no longer applied to uploads.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("Disabled", text: $watermarkText)
-                    .disabled(true)
+            Section {
                 Button {
                     Task { await saveAppearance() }
                 } label: {
                     if isSavingAppearance {
                         ProgressView()
                     } else {
-                        Text("Save appearance").frame(maxWidth: .infinity)
+                        Text("Save").frame(maxWidth: .infinity)
                     }
                 }
             }

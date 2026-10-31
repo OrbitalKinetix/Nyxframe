@@ -45,23 +45,22 @@ struct InboxView: View {
                         Text(value.title)
                         if count > 0 {
                             Text("\(count)")
-                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .font(.system(size: 11, weight: .bold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.pink, in: Capsule())
+                                .background(Color.accentColor, in: Capsule())
                                 .foregroundStyle(.white)
                         }
                     }
-                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(isSelected ? Color.primary : Nyx.mist)
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
                     .background {
                         if isSelected {
                             Capsule()
-                                .fill(Nyx.surface)
+                                .fill(Nyx.panel)
                                 .overlay(Capsule().strokeBorder(Nyx.hairline, lineWidth: 1))
-                                .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 3)
                                 .matchedGeometryEffect(id: "segment", in: selectionNamespace)
                         }
                     }
@@ -72,9 +71,10 @@ struct InboxView: View {
             }
         }
         .padding(4)
-        .background(Color.primary.opacity(0.06), in: Capsule())
+        .background(Nyx.skyBottom, in: Capsule())
+        .overlay(Capsule().strokeBorder(Nyx.hairline))
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .background(Nyx.skyTop.opacity(0.96))
     }
 }

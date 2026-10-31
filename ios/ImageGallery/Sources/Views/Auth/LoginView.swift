@@ -23,7 +23,7 @@ struct LoginView: View {
     private var loginForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Welcome back")
-                .font(.system(.title2, design: .rounded).weight(.bold))
+                .font(.system(.title2).weight(.bold))
             Text("Sign in to pick up where you left off.")
                 .font(.subheadline)
                 .foregroundStyle(Nyx.mist)

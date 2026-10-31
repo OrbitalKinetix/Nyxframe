@@ -66,11 +66,15 @@ extension View {
 
 // MARK: - Palette
 
+/// The cinema palette, same as the website and the iPhone app.
 enum TVTheme {
     static let accent = Color(hex: Appearance.defaultAccentHex)
+    static let ember = Color(hex: "#ff8a5c")
+    static let base = Color(red: 0.027, green: 0.031, blue: 0.047)
+    static let panel = Color(red: 0.078, green: 0.09, blue: 0.133)
     static let background = LinearGradient(
-        colors: [Color(red: 0.04, green: 0.07, blue: 0.10), Color(red: 0.05, green: 0.12, blue: 0.13)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
+        colors: [base, Color(red: 0.039, green: 0.043, blue: 0.063)],
+        startPoint: .top, endPoint: .bottom
     )
     static let gridSpacing: CGFloat = 44
     static let gridColumns = 4
@@ -78,9 +82,14 @@ enum TVTheme {
 
 struct TVScreenBackground: ViewModifier {
     func body(content: Content) -> some View {
-        // Every screen sits on the synced, crossfading site background --
-        // the same image the website is showing right now.
-        content.background(TVSiteBackdrop())
+        // Near-black with the website's ember glow in the corner.
+        content.background(
+            ZStack {
+                TVTheme.background
+                RadialGradient(colors: [TVTheme.accent.opacity(0.22), .clear], center: UnitPoint(x: 0.1, y: -0.05), startRadius: 20, endRadius: 900)
+            }
+            .ignoresSafeArea()
+        )
     }
 }
 

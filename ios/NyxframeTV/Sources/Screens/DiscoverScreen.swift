@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The home screen -- mirrors the web app's Discover page: greeting hero,
-/// category and media-type filters, sort, an "On this day" shelf for
-/// signed-in viewers, and the endlessly scrolling grid.
+/// Browse -- every post as an endlessly scrolling grid with category,
+/// media-type, 18+ and sort filters, plus an "On this day" shelf for
+/// signed-in viewers. Like the website's Browse page.
 struct DiscoverScreen: View {
     @EnvironmentObject private var session: SessionStore
     @StateObject private var feed = FeedViewModel()
@@ -53,8 +53,8 @@ struct DiscoverScreen: View {
     private var hero: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Discover").font(.headline).foregroundStyle(TVTheme.accent)
-                Text(greeting).font(.system(size: 64, weight: .heavy))
+                Text("Browse").font(.system(size: 64, weight: .bold))
+                Text("Everything, newest first.").font(.headline).foregroundStyle(.secondary)
                 TVNowPlayingBadge()
             }
             Spacer()
@@ -158,18 +158,6 @@ struct DiscoverScreen: View {
     }
 
     // MARK: Helpers
-
-    private var greeting: String {
-        guard let user = session.currentUser else { return "Welcome to Nyxframe" }
-        let name = user.displayName?.nilIfEmpty ?? user.username
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<12: return "Good morning, \(name)"
-        case 12..<17: return "Good afternoon, \(name)"
-        case 17..<22: return "Good evening, \(name)"
-        default: return "Still up, \(name)?"
-        }
-    }
 
     private var resultsHeading: String {
         let base = Self.sorts.first { $0.0 == feed.sort }?.1 ?? "Newest"

@@ -19,11 +19,11 @@ struct CommentsSection: View {
                         .tracking(1.4)
                         .foregroundStyle(Color.accentColor)
                     Text("Comments")
-                        .font(.system(.title3, design: .rounded).weight(.bold))
+                        .font(.system(.title3).weight(.bold))
                 }
                 Spacer()
                 Text("\(viewModel.comments.count)")
-                    .font(.system(.subheadline, design: .rounded).weight(.heavy))
+                    .font(.system(.subheadline).weight(.heavy))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(Color.accentColor.opacity(0.14), in: Capsule())

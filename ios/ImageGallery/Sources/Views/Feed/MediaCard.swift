@@ -140,7 +140,7 @@ struct MediaCard: View {
         if infoDisplay != .hidden {
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 Text(item.title?.nilIfEmpty ?? "Untitled")
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(.caption))
                     .fontWeight(.bold)
                     .lineLimit(1)
                 // "minimal" drops the stat, same as web's

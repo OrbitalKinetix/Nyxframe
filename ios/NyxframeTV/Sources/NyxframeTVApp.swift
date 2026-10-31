@@ -14,7 +14,6 @@ struct NyxframeTVApp: App {
         // hears on launch is the soundtrack, with no interaction needed.
         Task { @MainActor in
             TVBackgroundMusic.shared.start()
-            TVSiteBackground.shared.start()
         }
     }
 
@@ -31,12 +30,12 @@ struct NyxframeTVApp: App {
 }
 
 enum TVTab: Hashable {
-    case watch, discover, trending, search, library, inbox, account
+    case home, watch, discover, trending, search, library, inbox, account
 }
 
 @MainActor
 final class TVTabRouter: ObservableObject {
-    @Published var selection: TVTab = .watch
+    @Published var selection: TVTab = .home
 }
 
 struct TVRootView: View {
@@ -52,11 +51,14 @@ struct TVRootView: View {
                 TVSplashView()
             } else {
                 TabView(selection: $tabs.selection) {
+                    TVTabStack { TVHomeScreen() }
+                        .tabItem { Label("Home", systemImage: "house.fill") }
+                        .tag(TVTab.home)
                     TVTabStack { TVWatchScreen() }
                         .tabItem { Label("Watch", systemImage: "play.rectangle.fill") }
                         .tag(TVTab.watch)
                     TVTabStack { DiscoverScreen() }
-                        .tabItem { Label("Discover", systemImage: "sparkles") }
+                        .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
                         .tag(TVTab.discover)
                     TVTabStack { TrendingScreen() }
                         .tabItem { Label("Trending", systemImage: "chart.line.uptrend.xyaxis") }
@@ -90,7 +92,6 @@ struct TVRootView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             music.ensurePlaying()
-            TVSiteBackground.shared.resync()
             Task {
                 await session.refreshCurrentUser()
                 await unreadCounts.refresh()

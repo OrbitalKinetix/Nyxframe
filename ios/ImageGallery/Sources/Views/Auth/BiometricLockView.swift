@@ -10,15 +10,15 @@ struct BiometricLockView: View {
                 Circle()
                     .fill(RadialGradient(colors: [Color.accentColor.opacity(0.45), .clear], center: .center, startRadius: 4, endRadius: 80))
                     .frame(width: 160, height: 160)
-                Image(systemName: "moon.zzz.fill")
-                    .font(.system(size: 56, weight: .semibold))
-                    .foregroundStyle(LinearGradient(colors: [.white, Color.accentColor], startPoint: .top, endPoint: .bottom))
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 48, weight: .semibold))
+                    .foregroundStyle(.white)
             }
             .accessibilityHidden(true)
             VStack(spacing: 6) {
-                Text("Nyxframe is asleep")
+                Text("Nyxframe is locked")
                     .font(Nyx.display(26))
-                Text("Your gallery is locked while you're away.")
+                Text("Unlock to keep watching.")
                     .font(.subheadline)
                     .foregroundStyle(Nyx.mist)
             }
@@ -34,38 +34,30 @@ struct BiometricLockView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            ZStack {
-                NyxBackdrop(showsStars: false)
-                StarfieldView(density: 110)
-            }
-            .ignoresSafeArea()
+            NyxBackdrop(showsStars: false)
+                .ignoresSafeArea()
         )
     }
 }
 
-/// Shown while the session bootstraps -- the moon mark breathing on the
-/// night sky instead of a bare "Loading..." spinner.
+/// Shown while the session bootstraps: the wordmark breathing on black.
 struct LaunchVeilView: View {
     @State private var breathe = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "moon.stars.fill")
-                .font(.system(size: 52, weight: .semibold))
-                .foregroundStyle(LinearGradient(colors: [.white, Color.accentColor], startPoint: .top, endPoint: .bottom))
-                .scaleEffect(breathe ? 1.06 : 0.94)
+            (Text("NYX").foregroundColor(.white) + Text("FRAME").foregroundColor(Color.accentColor))
+                .font(.system(size: 34, weight: .bold))
+                .scaleEffect(breathe ? 1.03 : 0.97)
                 .opacity(breathe ? 1 : 0.7)
             ProgressView()
                 .tint(Nyx.mist)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            ZStack {
-                NyxBackdrop(showsStars: false)
-                StarfieldView(density: 110)
-            }
-            .ignoresSafeArea()
+            NyxBackdrop(showsStars: false)
+                .ignoresSafeArea()
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading")

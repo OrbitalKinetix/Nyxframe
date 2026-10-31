@@ -97,7 +97,7 @@ private struct SignInForm: View {
                     pendingToken = token
                 } else if session.currentUser != nil {
                     password = ""
-                    tabs.selection = .discover
+                    tabs.selection = .home
                 } else {
                     errorMessage = "Sign-in didn't complete. Please try again."
                 }
@@ -118,7 +118,7 @@ private struct SignInForm: View {
                 self.pendingToken = nil
                 code = ""
                 password = ""
-                tabs.selection = .discover
+                tabs.selection = .home
             } catch {
                 errorMessage = error.localizedDescription
             }

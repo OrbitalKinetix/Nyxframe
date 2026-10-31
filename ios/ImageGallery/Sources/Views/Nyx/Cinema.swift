@@ -35,6 +35,34 @@ struct CinemaPoster: View {
     }
 }
 
+/// A poster that fills its grid column.
+struct CinemaGridCard: View {
+    let item: MediaItem
+
+    var body: some View {
+        NavigationLink {
+            MediaDetailView(mediaId: item.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Color.clear
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .overlay(CinemaPosterImage(item: item))
+                    .clipShape(RoundedRectangle(cornerRadius: Nyx.Radius.card, style: .continuous))
+                Text(item.title?.nilIfEmpty ?? "Untitled")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(CinemaFormat.byline(item))
+                    .font(.caption)
+                    .foregroundStyle(Nyx.dim)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NyxPressStyle(scale: 0.97))
+    }
+}
+
 /// The poster image with its badges: play mark for videos, 18+ veil,
 /// resume bar.
 struct CinemaPosterImage: View {

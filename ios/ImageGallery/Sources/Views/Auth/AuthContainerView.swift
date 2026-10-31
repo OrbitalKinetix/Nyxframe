@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Signed-out entry. A full-bleed night sky with the moon mark and a
-/// single glass card that swaps between log in and register, instead of a
-/// bare system `Form` under a navigation title.
+/// Signed-out entry, like the website's sign-in page: the wordmark over an
+/// ember glow and one card that swaps between sign in and create account.
 struct AuthContainerView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var showingRegister = false
@@ -20,7 +19,7 @@ struct AuthContainerView: View {
                         // only place a suspended account's ban reason/
                         // expiry actually surfaces.
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.pink)
+                            Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(Color.accentColor)
                             Text(lastError).font(.footnote)
                             Spacer(minLength: 0)
                             Button {
@@ -61,8 +60,8 @@ struct AuthContainerView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(
                 ZStack {
-                    NyxBackdrop(showsStars: false)
-                    StarfieldView(density: 120)
+                    Nyx.skyTop
+                    RadialGradient(colors: [Color.accentColor.opacity(0.22), .clear], center: UnitPoint(x: 0.7, y: 0.05), startRadius: 10, endRadius: 520)
                 }
                 .ignoresSafeArea()
             )
@@ -71,27 +70,13 @@ struct AuthContainerView: View {
     }
 
     private var brandMark: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [Color.accentColor.opacity(0.55), .clear], center: .center, startRadius: 4, endRadius: 70))
-                    .frame(width: 140, height: 140)
-                Image(systemName: "moon.stars.fill")
-                    .font(.system(size: 54, weight: .semibold))
-                    .foregroundStyle(
-                        LinearGradient(colors: [.white, Color.accentColor], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                    .shadow(color: Color.accentColor.opacity(0.6), radius: 16)
-            }
-            .accessibilityHidden(true)
-
-            VStack(spacing: 6) {
-                Text("Nyxframe")
-                    .font(Nyx.display(40))
-                Text("Your archive, after dark.")
-                    .font(.system(.subheadline, design: .rounded))
-                    .foregroundStyle(Nyx.mist)
-            }
+        VStack(spacing: 10) {
+            (Text("NYX").foregroundColor(.white) + Text("FRAME").foregroundColor(Color.accentColor))
+                .font(.system(size: 40, weight: .bold))
+                .tracking(1)
+            Text("Watch and share videos and art.")
+                .font(.subheadline)
+                .foregroundStyle(Nyx.mist)
         }
     }
 }

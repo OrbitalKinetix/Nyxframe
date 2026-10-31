@@ -22,7 +22,7 @@ struct ReactionTray: View {
                             Text(emoji)
                             if count > 0 {
                                 Text("\(count)")
-                                    .font(.system(.caption, design: .rounded).weight(.bold))
+                                    .font(.system(.caption).weight(.bold))
                                     .foregroundStyle(active ? Color.accentColor : Nyx.mist)
                             }
                         }

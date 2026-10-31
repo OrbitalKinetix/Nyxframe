@@ -106,7 +106,7 @@ private struct DirectThreadRow: View {
                 }
             VStack(alignment: .leading, spacing: 2) {
                 Text(thread.displayName ?? thread.username ?? "User")
-                    .font(.system(.body, design: .rounded).weight(.bold))
+                    .font(.system(.body).weight(.bold))
                 if let lastMessage = thread.lastMessage {
                     Text(lastMessage).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -118,7 +118,7 @@ private struct DirectThreadRow: View {
                 }
                 if let unread = thread.unreadCount, unread > 0 {
                     Text("\(unread)")
-                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .font(.system(size: 11, weight: .heavy))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Color.accentColor, in: Capsule())
@@ -139,12 +139,12 @@ private struct GroupThreadRow: View {
                 .foregroundStyle(.white)
                 .frame(width: 48, height: 48)
                 .background(
-                    LinearGradient(colors: [Color.accentColor, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    LinearGradient(colors: [Color.accentColor, Nyx.ember], startPoint: .topLeading, endPoint: .bottomTrailing),
                     in: Circle()
                 )
             VStack(alignment: .leading, spacing: 2) {
                 Text(thread.displayName ?? thread.name ?? "Group")
-                    .font(.system(.body, design: .rounded).weight(.bold))
+                    .font(.system(.body).weight(.bold))
                 if let lastMessage = thread.lastMessage {
                     Text(lastMessage).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

@@ -30,7 +30,7 @@ struct CategoryChipsRow: View {
                     Image(systemName: "square.grid.3x3").imageScale(.small)
                     Text("More")
                 }
-                .font(.system(.footnote, design: .rounded).weight(.semibold))
+                .font(.system(.footnote).weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Capsule().strokeBorder(Nyx.hairline, lineWidth: 1))

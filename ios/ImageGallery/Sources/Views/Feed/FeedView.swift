@@ -1,12 +1,7 @@
 import SwiftUI
 
-/// Explore -- the app's front page.
-///
-/// Top to bottom: a header that knows what night it is (tonight's moon
-/// phase and a greeting), one search capsule into the unified Search,
-/// the Spotlight carousel of the week's trending posts, "Echoes" from
-/// this day in past years, then the feed itself as a staggered grid
-/// under a filter shelf that pins to the top while you scroll.
+/// Browse: every post as a poster grid, newest first, with search and a
+/// filter shelf that pins while you scroll -- the website's Browse page.
 struct FeedView: View {
     @StateObject private var viewModel = FeedViewModel()
     @EnvironmentObject private var session: SessionStore
@@ -34,11 +29,6 @@ struct FeedView: View {
                 header
                 searchCapsule
 
-                if !isFiltering {
-                    SpotlightCarousel(reloadKey: railsReloadKey)
-                    MemoriesRailView(reloadKey: railsReloadKey)
-                }
-
                 Section {
                     resultsSection
                 } header: {
@@ -48,13 +38,9 @@ struct FeedView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
-        .nyxScreen(stars: true)
-        .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            // Frosts the status-bar strip so the feed doesn't scroll
-            // under the clock unreadably (the nav bar is hidden here).
-            Color.clear.frame(height: 0).background(.ultraThinMaterial)
-        }
+        .nyxScreen()
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingFilters) {
             FeedFilterSheet(viewModel: viewModel)
                 .presentationDetents([.medium, .large])
@@ -91,57 +77,11 @@ struct FeedView: View {
     // MARK: Header
 
     private var header: some View {
-        let moon = MoonPhase.current()
-        return HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Image(systemName: moon.symbol)
-                        .symbolRenderingMode(.hierarchical)
-                    Text("\(moon.name) · \(Date().formatted(.dateTime.weekday(.wide)))".uppercased())
-                        .tracking(1.2)
-                }
-                .font(Nyx.eyebrow)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityElement(children: .combine)
-
-                Text(greeting)
-                    .font(Nyx.display(30))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-            }
-            Spacer(minLength: 0)
-            Button {
-                quickActionRouter.pendingDestination = .you
-            } label: {
-                AvatarView(
-                    urlString: session.currentUser?.avatarUrl,
-                    fallbackInitial: String((session.currentUser?.displayName?.nilIfEmpty ?? session.currentUser?.username ?? "?").prefix(1)),
-                    shape: AvatarShape(settings?.profileAvatarShape),
-                    size: 46
-                )
-                .overlay(
-                    Circle().strokeBorder(
-                        AngularGradient(colors: [Color.accentColor, .purple, Color.accentColor], center: .center),
-                        lineWidth: 2
-                    )
-                    .padding(-4)
-                )
-            }
-            .buttonStyle(NyxPressStyle())
-            .accessibilityLabel("Your profile")
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Browse").font(Nyx.display(32))
+            Text("Everything, newest first.").font(.subheadline).foregroundStyle(Nyx.mist)
         }
-        .padding(.horizontal, 20)
-    }
-
-    private var greeting: String {
-        let name = session.currentUser?.displayName?.nilIfEmpty ?? session.currentUser?.username ?? "there"
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<12: return "Morning, \(name)"
-        case 12..<17: return "Afternoon, \(name)"
-        case 17..<22: return "Evening, \(name)"
-        default: return "Still up, \(name)?"
-        }
+        .padding(.horizontal, 16)
     }
 
     // MARK: Search
@@ -164,7 +104,7 @@ struct FeedView: View {
                         .foregroundStyle(Nyx.mist)
                     Spacer()
                 }
-                .font(.system(.subheadline, design: .rounded))
+                .font(.system(.subheadline))
                 .padding(.horizontal, 16)
                 .frame(height: 50)
                 .nyxGlass(radius: 25)
@@ -263,7 +203,7 @@ struct FeedView: View {
                         Text(currentSort.label)
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                     }
-                    .font(.system(.footnote, design: .rounded).weight(.semibold))
+                    .font(.system(.footnote).weight(.semibold))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(Color.accentColor.opacity(0.16), in: Capsule())
@@ -317,28 +257,16 @@ struct FeedView: View {
                 SkeletonGridView(lanes: lanes)
             } else if viewModel.items.isEmpty {
                 ContentUnavailableCompat(
-                    title: "Nothing under these stars",
+                    title: "Nothing here",
                     systemImage: "sparkle.magnifyingglass",
                     hint: isFiltering ? "Try another category, or clear the filters." : nil
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
             } else {
-                MasonryGrid(
-                    items: viewModel.items,
-                    lanes: lanes,
-                    spacing: gridSpacing,
-                    aspectRatio: { GridRhythm.aspectRatio(for: $0, setting: settings?.cardAspectRatio) }
-                ) { item in
-                    NavigationLink(destination: MediaDetailView(mediaId: item.id)) {
-                        MediaCard(item: item, aspectRatio: GridRhythm.aspectRatio(for: item, setting: settings?.cardAspectRatio))
-                    }
-                    .buttonStyle(NyxPressStyle(scale: 0.97))
-                    .task {
-                        await viewModel.loadMoreIfNeeded(currentItem: item)
-                    }
+                NyxMediaGrid(items: viewModel.items) { item in
+                    await viewModel.loadMoreIfNeeded(currentItem: item)
                 }
-                .padding(.horizontal, 16)
 
                 if viewModel.isLoadingMore {
                     ProgressView().frame(maxWidth: .infinity).padding()

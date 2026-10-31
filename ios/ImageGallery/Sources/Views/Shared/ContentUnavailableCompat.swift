@@ -8,7 +8,7 @@ import SwiftUI
 /// trending window, an account with nothing in it yet) all have an
 /// obvious next step the viewer can't otherwise find.
 ///
-/// Nocturne treatment: the glyph sits in a soft accent halo, like a moon
+/// The glyph sits in a soft accent halo
 /// in haze, so empty states read as part of the sky rather than an error.
 struct ContentUnavailableCompat<Action: View>: View {
     let title: String
@@ -28,7 +28,7 @@ struct ContentUnavailableCompat<Action: View>: View {
             }
             .accessibilityHidden(true)
             Text(title)
-                .font(.system(.headline, design: .rounded))
+                .font(.system(.headline))
                 .multilineTextAlignment(.center)
             if let hint {
                 Text(hint)
