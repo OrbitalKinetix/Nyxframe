@@ -100,7 +100,7 @@ pub async fn media_random(req: Req) -> R<Reply> {
 }
 
 /// Related posts: tag overlap + same category, else newest in the category.
-async fn compute_similar(req: &Req, id: i64, item: &Value, adult: bool, limit: i64, offset: i64) -> Vec<Value> {
+pub async fn compute_similar(req: &Req, id: i64, item: &Value, adult: bool, limit: i64, offset: i64) -> Vec<Value> {
     let tags: Vec<String> = json_list(item.get("tags")).as_array().map(|a| a.iter().filter_map(|t| vstr(Some(t))).collect()).unwrap_or_default();
     let cat = item.i("category_id").unwrap_or(0);
     let adult_clause = if adult { "" } else { "AND m.is_adult=false" };

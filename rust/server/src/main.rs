@@ -16,6 +16,7 @@ mod http;
 mod jobs;
 mod media;
 mod media_files;
+mod pages;
 mod ratelimit;
 mod routes;
 mod serve;
@@ -197,6 +198,18 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/feed/user/{file}", get(feeds::user))
         .route("/feed/tag/{file}", get(feeds::tag))
         .route("/sitemap.xml", get(feeds::sitemap))
+        .route("/", get(pages::home))
+        .route("/media/{media_id}", get(pages::watch))
+        .route("/browse", get(pages::browse))
+        .route("/category/{category_id}", get(pages::category))
+        .route("/search", get(pages::search))
+        .route("/trending", get(pages::trending))
+        .route("/users/{username}", get(pages::profile))
+        .route("/library", get(pages::library))
+        .route("/login", get(pages::login))
+        .route("/upload", get(pages::upload))
+        .route("/site/site.css", get(pages::css))
+        .route("/site/site.js", get(pages::js))
 }
 
 /// Non-API GETs: the built SPA (crawlers get an Open Graph preview for /media/:id).

@@ -142,7 +142,7 @@ pub async fn suggested_users(req: Req) -> R<Reply> {
 }
 
 /// One profile with counts and the privacy toggles applied.
-async fn public_profile_row(req: &Req, username: &str, viewer: Option<i64>) -> Option<Value> {
+pub async fn public_profile_row(req: &Req, username: &str, viewer: Option<i64>) -> Option<Value> {
     let v = viewer.unwrap_or(0).to_string();
     let row = req
         .app
