@@ -212,6 +212,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/site/site.css", get(pages::css))
         .route("/site/site.js", get(pages::js))
         .route("/site/app.js", get(pages::app_js))
+        .route("/site/player/{file}", get(pages::player_file))
         .route("/following", get(pages::feeds::following))
         .route("/liked", get(pages::feeds::liked))
         .route("/for-you", get(pages::feeds::for_you))

@@ -28,6 +28,21 @@ pub async fn js(_req: Req) -> R<Reply> {
     Ok(Reply::text(200, SITE_JS, "application/javascript; charset=utf-8").header("Cache-Control", "public, max-age=3600"))
 }
 pub static APP_JS: &str = include_str!("../../static/app.js");
+pub static PLAYER_JS: &str = include_str!("../../static/player/nyx-player.js");
+pub static ENGINE_JS: &str = include_str!("../../static/player/nyxframe_player_web.js");
+pub static ENGINE_WASM: &[u8] = include_bytes!("../../static/player/nyxframe_player_web_bg.wasm");
+
+/// /site/player/*: the player UI, the engine's loader and the engine.
+pub async fn player_file(req: Req) -> R<Reply> {
+    let name = req.path.rsplit('/').next().unwrap_or("");
+    let (body, ctype): (Vec<u8>, &str) = match name {
+        "nyx-player.js" => (PLAYER_JS.as_bytes().to_vec(), "application/javascript; charset=utf-8"),
+        "nyxframe_player_web.js" => (ENGINE_JS.as_bytes().to_vec(), "application/javascript; charset=utf-8"),
+        "nyxframe_player_web_bg.wasm" => (ENGINE_WASM.to_vec(), "application/wasm"),
+        _ => return Err(Reply::err(404, "Not found")),
+    };
+    Ok(Reply { status: 200, payload: crate::http::Payload::Bytes(body, ctype.into()), headers: vec![("Cache-Control".into(), "public, max-age=3600".into())] })
+}
 pub async fn app_js(_req: Req) -> R<Reply> {
     Ok(Reply::text(200, APP_JS, "application/javascript; charset=utf-8").header("Cache-Control", "public, max-age=3600"))
 }
@@ -356,7 +371,7 @@ pub async fn home(req: Req) -> R<Reply> {
             @let bg = h.s("thumb_url").map(|t| big(&t, "1440")).unwrap_or_default();
             section.hero {
                 @if video {
-                    video.bg muted loop playsinline poster=(bg) data-src=(format!("/api/media/{id}/hls/480p/playlist.m3u8{}", h.s("url").and_then(|u| u.split_once('?').map(|(_, q)| format!("?{q}"))).unwrap_or_default())) data-autoplay="1" {}
+                    video.bg muted loop playsinline poster=(bg) data-stream=(format!("/api/media/{id}/hls/480p/playlist.m3u8{}", h.s("url").and_then(|u| u.split_once('?').map(|(_, q)| format!("?{q}"))).unwrap_or_default())) data-autoplay="1" {}
                 } @else {
                     div.bg style=(format!("background-image:url('{bg}')")) {}
                 }
@@ -431,15 +446,16 @@ pub async fn watch(req: Req) -> R<Reply> {
                 @if locked {
                     div.empty { "This post is marked 18+. " a.btn href="/settings" { "Verify your age" } " to view it." }
                 } @else if video {
-                    div.quality {
-                        select #quality aria-label="Quality" {
-                            option value="auto" { "Auto" }
-                            @if tobool(item.get("direct_play")) { option value="direct" { "Original (direct)" } }
-                            option value="original" { "Original" }
-                            @for q in ["1080p", "720p", "480p", "144p"] { option value=(q) { (q) } }
-                        }
+                    @let next = similar.iter().find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
+                    @let cfg = json!({
+                        "id": id, "qs": qs, "poster": poster, "resume": resume,
+                        "direct": item.s("url"), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
+                        "next": next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url") })),
+                    });
+                    div #nyx-player data-config=(cfg.to_string()) {
+                        @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; }
                     }
-                    video #player controls playsinline preload="metadata" poster=[poster.as_deref()] data-id=(id) data-qs=(qs) data-resume=(resume) data-direct=(item.s("url").unwrap_or_default()) {}
+                    script type="module" { (maud::PreEscaped("import { NyxPlayer } from '/site/player/nyx-player.js'; const el = document.getElementById('nyx-player'); window.nyxPlayer = new NyxPlayer(el, JSON.parse(el.dataset.config));")) }
                 } @else {
                     img src=(item.s("preview_url").map(|p| crate::util::append_query(&p, "size", "detail")).unwrap_or_default()) alt=(title_of(&item));
                 }

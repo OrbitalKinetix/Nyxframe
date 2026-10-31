@@ -31,6 +31,12 @@ enum PlaybackPreferences {
     /// Only ever written from an explicit pick in the quality menu -- never
     /// from a fallback the player chose for itself -- for the same reason
     /// web's MediaDetailPage gates this behind `userInitiated`.
+    /// Playback speed chosen in the player menu.
+    static var speed: Float {
+        get { let v = UserDefaults.standard.float(forKey: "playback_speed"); return v > 0 ? v : 1 }
+        set { UserDefaults.standard.set(newValue, forKey: "playback_speed") }
+    }
+
     static var quality: String {
         get { UserDefaults.standard.string(forKey: qualityKey) ?? "original" }
         set { UserDefaults.standard.set(newValue, forKey: qualityKey) }

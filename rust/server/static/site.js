@@ -32,66 +32,13 @@
     $$(".arrow", s).forEach((a) => a.addEventListener("click", () => t.scrollBy({ left: (a.classList.contains("l") ? -1 : 1) * t.clientWidth * 0.85, behavior: "smooth" })));
   });
 
-  // Hero trailer: muted loop of the featured video once the page is idle.
-  const hv = $(".hero video[data-src]");
+  // Hero trailer: muted loop of the featured video once the page is idle,
+  // streamed by the player engine.
+  const hv = $(".hero video[data-stream]");
   if (hv && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    setTimeout(() => attachHls(hv, hv.dataset.src, false), 900);
-  }
-
-  // ---- player ----
-  let hlsLib = null;
-  function loadHls() {
-    if (hlsLib) return hlsLib;
-    hlsLib = new Promise((res, rej) => {
-      const s = document.createElement("script");
-      s.src = "https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js";
-      s.onload = () => res(window.Hls);
-      s.onerror = rej;
-      document.head.appendChild(s);
-    });
-    return hlsLib;
-  }
-  async function attachHls(video, src, keepTime) {
-    const at = keepTime ? video.currentTime : 0;
-    const playing = keepTime && !video.paused;
-    if (video._hls) { video._hls.destroy(); video._hls = null; }
-    if (video.canPlayType("application/vnd.apple.mpegurl") || !src.includes(".m3u8")) {
-      video.src = src;
-    } else {
-      const Hls = await loadHls();
-      if (!Hls || !Hls.isSupported()) { video.src = src; return; }
-      const h = new Hls({ capLevelToPlayerSize: true, maxBufferLength: 30 });
-      h.loadSource(src);
-      h.attachMedia(video);
-      video._hls = h;
-    }
-    if (at) video.addEventListener("loadedmetadata", () => { video.currentTime = at; }, { once: true });
-    if (playing || video.dataset.autoplay) video.play().catch(() => {});
-  }
-  const player = $("video#player");
-  if (player) {
-    const id = player.dataset.id;
-    const qs = player.dataset.qs || "";
-    const resume = parseFloat(player.dataset.resume || "0");
-    const pick = $("#quality");
-    const srcFor = (q) => (q === "auto" ? `/api/media/${id}/hls/master.m3u8${qs}` : q === "direct" ? player.dataset.direct : `/api/media/${id}/hls/${q}/playlist.m3u8${qs}`);
-    const saved = localStorage.getItem("nyx.quality") || "auto";
-    if (pick && [...pick.options].some((o) => o.value === saved)) pick.value = saved;
-    attachHls(player, srcFor(pick ? pick.value : "auto"), false);
-    if (resume > 5) player.addEventListener("loadedmetadata", () => { if (player.currentTime < 1) player.currentTime = resume; }, { once: true });
-    if (pick) pick.addEventListener("change", () => { try { localStorage.setItem("nyx.quality", pick.value); } catch (_) {} attachHls(player, srcFor(pick.value), true); });
-    if (document.body.dataset.signedIn) {
-      let last = 0;
-      const save = () => {
-        if (!player.duration || Math.abs(player.currentTime - last) < 4) return;
-        last = player.currentTime;
-        api(`/api/media/${id}/watch-progress`, { json: { position_seconds: player.currentTime, duration_seconds: player.duration } }).catch(() => {});
-      };
-      setInterval(() => { if (!player.paused) save(); }, 10000);
-      player.addEventListener("pause", save);
-      window.addEventListener("pagehide", save);
-    }
-    setInterval(() => { if (!player.paused) api(`/api/media/${id}/viewing`, { json: {} }).catch(() => {}); }, 20000);
+    setTimeout(() => {
+      import("/site/player/nyx-player.js").then((m) => m.attachBackground(hv, hv.dataset.stream)).then(() => hv.play().catch(() => {})).catch(() => {});
+    }, 900);
   }
 
   // ---- like / bookmark ----

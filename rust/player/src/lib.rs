@@ -1,0 +1,23 @@
+//! Nyxframe's video player engine.
+//!
+//! Everything a player decides, in one place, shared by the website
+//! (compiled to WebAssembly in `player-web`) and the iOS/tvOS apps (through
+//! `nyxframe-core`):
+//!
+//! - [`m3u8`]: master and media playlists (including ones still growing
+//!   while a rendition encodes).
+//! - [`ts`] + [`fmp4`] + [`transmux`]: MPEG-TS segments repackaged into
+//!   fragmented MP4 so a browser's Media Source Extensions can play them.
+//! - [`abr`]: which quality to fetch next, from measured bandwidth and how
+//!   much is buffered.
+//! - [`vtt`]: scrub-preview thumbnails from the sprite sheet's WebVTT.
+//! - [`policy`]: when to resume, when to save progress, what counts as
+//!   finished.
+
+pub mod abr;
+pub mod fmp4;
+pub mod m3u8;
+pub mod policy;
+pub mod transmux;
+pub mod ts;
+pub mod vtt;

@@ -1,0 +1,7 @@
+[package]
+name = "nyxframe-player"
+version = "1.0.0"
+edition = "2024"
+description = "Nyxframe's video player engine: HLS playlists, MPEG-TS to fragmented MP4, adaptive quality, scrub thumbnails and resume rules. Shared by the website (WebAssembly) and the apps (through nyxframe-core)."
+
+[dependencies]

@@ -1,0 +1,287 @@
+//! The player engine for the website. JavaScript does the I/O (fetch,
+//! Media Source appends, DOM); this decides everything else: which
+//! playlist or segment to fetch next and at what quality, repackages
+//! MPEG-TS segments into fragmented MP4, and answers the UI's questions
+//! (scrub thumbnails, resume point, time formatting).
+
+use js_sys::{Array, Object, Reflect, Uint8Array};
+use nyxframe_player::abr::Abr;
+use nyxframe_player::m3u8::{self, MediaPlaylist, Variant};
+use nyxframe_player::transmux::Transmuxer;
+use nyxframe_player::{policy, vtt};
+use wasm_bindgen::prelude::*;
+
+fn set(o: &Object, k: &str, v: impl Into<JsValue>) {
+    let _ = Reflect::set(o, &JsValue::from_str(k), &v.into());
+}
+
+/// Seconds of media to keep buffered ahead of the playhead.
+const AHEAD: f64 = 30.0;
+
+#[wasm_bindgen]
+pub struct Engine {
+    master_url: String,
+    variants: Vec<Variant>,
+    playlists: Vec<Option<MediaPlaylist>>,
+    unsupported: Vec<bool>,
+    abr: Abr,
+    transmux: Transmuxer,
+    /// Fixed quality chosen by the viewer (None = automatic).
+    manual: Option<usize>,
+    /// Rendition being fetched and the index of its next segment.
+    variant: Option<usize>,
+    next: Option<usize>,
+    thumbs: Vec<vtt::Thumb>,
+    thumbs_base: String,
+    /// Where to resume fetching after a quality change.
+    restart_from: Option<f64>,
+}
+
+#[wasm_bindgen]
+impl Engine {
+    /// `master_text` is the master playlist fetched from `master_url`. A
+    /// media playlist works too (a single rendition).
+    #[wasm_bindgen(constructor)]
+    pub fn new(master_url: String, master_text: String) -> Engine {
+        let mut variants = m3u8::parse_master(&master_text);
+        if variants.is_empty() {
+            variants.push(Variant { name: "Auto".into(), bandwidth: 0, uri: master_url.clone() });
+        }
+        let n = variants.len();
+        let abr = Abr::new(variants.iter().map(|v| v.bandwidth).collect());
+        Engine { master_url, variants, playlists: vec![None; n], unsupported: vec![false; n], abr, transmux: Transmuxer::new(), manual: None, variant: None, next: None, thumbs: Vec::new(), thumbs_base: String::new(), restart_from: None }
+    }
+
+    /// Quality names in playlist order ("Original", "1080p", ...).
+    pub fn qualities(&self) -> Array {
+        self.variants.iter().map(|v| JsValue::from_str(&v.name)).collect()
+    }
+
+    /// Index of a quality by name, or -1.
+    pub fn quality_index(&self, name: &str) -> i32 {
+        self.variants.iter().position(|v| v.name.eq_ignore_ascii_case(name)).map(|i| i as i32).unwrap_or(-1)
+    }
+
+    pub fn playlist_url(&self, variant: usize) -> String {
+        m3u8::resolve(&self.master_url, &self.variants[variant].uri)
+    }
+
+    /// A media playlist arrived (first time or a reload of a growing one).
+    pub fn set_playlist(&mut self, variant: usize, text: &str) {
+        if let Some(slot) = self.playlists.get_mut(variant) {
+            *slot = Some(m3u8::parse_media(text));
+        }
+    }
+
+    /// Duration of the given (or current) rendition, and whether it's final.
+    pub fn duration(&self) -> f64 {
+        self.current_playlist().map(|p| p.duration()).unwrap_or(0.0)
+    }
+
+    pub fn ended(&self) -> bool {
+        self.current_playlist().is_some_and(|p| p.ended)
+    }
+
+    /// -1 for automatic, else the quality index.
+    pub fn set_quality(&mut self, index: i32) {
+        self.manual = (index >= 0 && (index as usize) < self.variants.len()).then_some(index as usize);
+    }
+
+    /// Change quality and refetch from `time` (the caller dropped what
+    /// was buffered after it).
+    pub fn switch_quality(&mut self, index: i32, time: f64) {
+        self.set_quality(index);
+        self.variant = None;
+        self.restart_from = Some(time);
+    }
+
+    /// The quality actually being fetched (-1 before the first pick).
+    pub fn active_quality(&self) -> i32 {
+        self.variant.map(|v| v as i32).unwrap_or(-1)
+    }
+
+    /// A rendition the browser can't play (codec); never pick it again.
+    pub fn mark_unsupported(&mut self, variant: usize) {
+        if let Some(u) = self.unsupported.get_mut(variant) {
+            *u = true;
+        }
+        if self.variant == Some(variant) {
+            self.variant = None;
+        }
+        if self.manual == Some(variant) {
+            self.manual = None;
+        }
+    }
+
+    /// False once every rendition was marked unsupported.
+    pub fn playable(&self) -> bool {
+        self.unsupported.iter().any(|u| !u)
+    }
+
+    /// The playhead jumped to `time` outside the buffer: fetch from there.
+    pub fn seek(&mut self, time: f64) {
+        self.next = self.current_playlist().and_then(|p| p.segment_at(time));
+    }
+
+    /// Record a finished download for the bandwidth estimate.
+    pub fn record_download(&mut self, bytes: f64, seconds: f64) {
+        self.abr.sample(bytes as u64, seconds);
+    }
+
+    /// Estimated bandwidth in bits per second (0 until measured).
+    pub fn bandwidth(&self) -> f64 {
+        self.abr.estimate().unwrap_or(0.0)
+    }
+
+    /// What to do next. `buffered_end` is where the buffer around the
+    /// playhead ends. Returns an object with `kind`:
+    /// - "playlist": fetch `url` and call set_playlist(`variant`, text)
+    /// - "segment": fetch `url`, then push(bytes, `variant`, `index`)
+    /// - "wait": nothing to do yet (buffer full, or the rendition is still
+    ///   encoding: reload its playlist after `seconds`)
+    /// - "end": everything is appended; end the stream
+    pub fn plan(&mut self, position: f64, buffered_end: f64) -> Object {
+        let o = Object::new();
+        let ahead = (buffered_end - position).max(0.0);
+        let want = self.pick(ahead);
+        let Some(want) = want else {
+            set(&o, "kind", "error");
+            return o;
+        };
+        if self.playlists[want].is_none() {
+            set(&o, "kind", "playlist");
+            set(&o, "variant", want as u32);
+            set(&o, "url", self.playlist_url(want));
+            return o;
+        }
+        if self.variant != Some(want) {
+            // Switch: continue from the end of what's buffered.
+            let from = self.restart_from.take().unwrap_or(buffered_end.max(position));
+            self.variant = Some(want);
+            self.next = self.playlists[want].as_ref().and_then(|p| p.segment_at(from + 0.05));
+            self.transmux.reset_timeline();
+        }
+        if ahead >= AHEAD {
+            set(&o, "kind", "wait");
+            set(&o, "seconds", 1.0);
+            return o;
+        }
+        let p = self.playlists[want].as_ref().unwrap();
+        let idx = self.next.unwrap_or(0);
+        if let Some(seg) = p.segments.get(idx) {
+            if seg.start > position + AHEAD {
+                // Never run far ahead of the playhead (e.g. past a gap).
+                set(&o, "kind", "wait");
+                set(&o, "seconds", 1.0);
+                return o;
+            }
+            set(&o, "kind", "segment");
+            set(&o, "variant", want as u32);
+            set(&o, "index", idx as u32);
+            set(&o, "url", m3u8::resolve(&self.playlist_url(want), &seg.uri));
+            set(&o, "start", seg.start);
+            set(&o, "duration", seg.duration);
+            return o;
+        }
+        if p.ended {
+            set(&o, "kind", "end");
+        } else {
+            set(&o, "kind", "wait");
+            set(&o, "reload", true);
+            set(&o, "variant", want as u32);
+            set(&o, "url", self.playlist_url(want));
+            set(&o, "seconds", (p.target_duration / 2.0).clamp(1.0, 4.0));
+        }
+        o
+    }
+
+    /// Repackage a fetched segment. Returns `{init, data, codecs, start,
+    /// end}` (`init` only when the stream setup changed) and advances to
+    /// the next segment. Throws "unsupported: <codec>" when the browser
+    /// path can't take this rendition.
+    pub fn push(&mut self, bytes: &[u8], variant: usize, index: usize) -> Result<Object, JsValue> {
+        let start = self.playlists.get(variant).and_then(|p| p.as_ref()).and_then(|p| p.segments.get(index)).map(|s| s.start).unwrap_or(0.0);
+        let name = self.variants.get(variant).map(|v| v.name.clone()).unwrap_or_default();
+        let out = self.transmux.push(bytes, &name, start).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        if self.variant == Some(variant) {
+            self.next = Some(index + 1);
+        }
+        let o = Object::new();
+        if let Some(init) = out.init {
+            set(&o, "init", Uint8Array::from(&init[..]));
+        }
+        set(&o, "data", Uint8Array::from(&out.data[..]));
+        set(&o, "codecs", out.codecs);
+        set(&o, "start", out.start);
+        set(&o, "end", out.end);
+        Ok(o)
+    }
+
+    /// Sprite-sheet WebVTT for scrub previews; `base` is the VTT's URL.
+    pub fn load_thumbnails(&mut self, text: &str, base: &str) {
+        self.thumbs = vtt::parse_sprites(text);
+        self.thumbs_base = base.to_string();
+    }
+
+    /// `{url, x, y, w, h}` for the thumbnail at `time`, or null.
+    pub fn thumbnail(&self, time: f64) -> JsValue {
+        match vtt::thumb_at(&self.thumbs, time) {
+            Some(t) => {
+                let o = Object::new();
+                set(&o, "url", m3u8::resolve(&self.thumbs_base, &t.url));
+                set(&o, "x", t.x);
+                set(&o, "y", t.y);
+                set(&o, "w", t.w);
+                set(&o, "h", t.h);
+                o.into()
+            }
+            None => JsValue::NULL,
+        }
+    }
+}
+
+impl Engine {
+    fn current_playlist(&self) -> Option<&MediaPlaylist> {
+        self.variant.or(self.manual).and_then(|v| self.playlists.get(v)).and_then(|p| p.as_ref()).or_else(|| self.playlists.iter().flatten().next())
+    }
+
+    fn pick(&mut self, ahead: f64) -> Option<usize> {
+        if let Some(m) = self.manual.filter(|m| !self.unsupported[*m]) {
+            return Some(m);
+        }
+        let usable: Vec<usize> = (0..self.variants.len()).filter(|i| !self.unsupported[*i]).collect();
+        if usable.is_empty() {
+            return None;
+        }
+        // Before anything is measured, assume a decent connection (lands on
+        // 720p); the first segment corrects it either way.
+        let choice = self.abr.choose(ahead, 5_000_000.0);
+        if !self.unsupported[choice] {
+            return Some(choice);
+        }
+        // The pick isn't playable here: nearest usable bandwidth below it.
+        let bw = self.variants[choice].bandwidth;
+        usable.iter().copied().filter(|&i| self.variants[i].bandwidth <= bw).max_by_key(|&i| self.variants[i].bandwidth).or_else(|| usable.first().copied())
+    }
+}
+
+/// Where to start playing given a saved position.
+#[wasm_bindgen]
+pub fn resume_position(saved: f64, duration: f64) -> f64 {
+    policy::resume_position(saved, duration)
+}
+
+#[wasm_bindgen]
+pub fn should_save(position: f64, last_saved: f64, playing: bool) -> bool {
+    policy::should_save(position, last_saved, playing)
+}
+
+#[wasm_bindgen]
+pub fn finished(position: f64, duration: f64) -> bool {
+    policy::finished(position, duration)
+}
+
+#[wasm_bindgen]
+pub fn format_time(seconds: f64) -> String {
+    policy::format_time(seconds)
+}

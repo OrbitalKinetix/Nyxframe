@@ -421,11 +421,12 @@ struct MediaDetailView: View {
         controller.setURL(url, quality: quality, preflightURL: variantPlaylistURL(media, quality: quality))
     }
 
-    private var qualityMenu: some View {
-        VideoQualityMenu(options: Self.qualityOptions, current: videoQuality) { value in
-            if let media = viewModel.media { changeQuality(value, media: media) }
-        }
+    /// "access=..." from the post's file URL, for the player's own requests.
+    static func accessQuery(_ media: MediaItem) -> String {
+        guard let u = media.url, let c = URLComponents(string: u), let a = c.queryItems?.first(where: { $0.name == "access" })?.value else { return "" }
+        return "access=\(a)"
     }
+
 
     @ViewBuilder
     private func mediaViewer(_ media: MediaItem) -> some View {
@@ -446,16 +447,17 @@ struct MediaDetailView: View {
             .frame(maxWidth: .infinity, minHeight: 240)
             .background(Color.black)
         } else if media.isVideo, let player = videoController {
-            AuthenticatedVideoPlayer(controller: player)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .background(Color.black)
-                .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 6) {
-                        qualityMenu
-                        expandButton
-                    }
-                    .padding(10)
-                }
+            NyxPlayerView(
+                controller: player,
+                mediaId: media.id,
+                accessQuery: Self.accessQuery(media),
+                qualityOptions: Self.qualityOptions,
+                quality: videoQuality,
+                onQualityChange: { changeQuality($0, media: media) },
+                onExpand: { showingFullScreen = true }
+            )
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .background(Color.black)
         } else if let urlString = media.previewUrl?.nilIfEmpty ?? media.url, let url = URL(string: urlString) {
             // `previewUrl` is a server-resized/recompressed WEBP (capped at
             // 1920px), not the raw original `url` — this inline viewer is

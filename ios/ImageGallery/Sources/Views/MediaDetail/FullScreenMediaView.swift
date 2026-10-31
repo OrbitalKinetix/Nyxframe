@@ -54,7 +54,15 @@ struct FullScreenMediaView: View {
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
                 } else if media.isVideo, let videoController {
-                    AuthenticatedVideoPlayer(controller: videoController)
+                    NyxPlayerView(
+                        controller: videoController,
+                        mediaId: media.id,
+                        accessQuery: MediaDetailView.accessQuery(media),
+                        qualityOptions: qualityOptions,
+                        quality: videoQuality,
+                        onQualityChange: { onQualityChange?($0) },
+                        fullscreen: true
+                    )
                 } else if let urlString = media.url, let url = URL(string: urlString) {
                     ZoomableAsyncImage(url: url, diagnostics: ImageLoadDiagnosticsContext(mediaId: media.id, mediaKind: media.mediaKind ?? "", context: "fullscreen"))
                 }
@@ -62,9 +70,6 @@ struct FullScreenMediaView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack(spacing: 4) {
-                if media.isVideo, !qualityOptions.isEmpty, let onQualityChange {
-                    VideoQualityMenu(options: qualityOptions, current: videoQuality, onSelect: onQualityChange)
-                }
                 Button {
                     dismiss()
                 } label: {

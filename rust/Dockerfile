@@ -6,6 +6,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY server server
 COPY core core
+COPY player player
+COPY player-web player-web
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 

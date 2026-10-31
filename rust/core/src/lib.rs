@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod player;
 mod transport;
 pub use transport::{FormFile, ProbeReply};
 

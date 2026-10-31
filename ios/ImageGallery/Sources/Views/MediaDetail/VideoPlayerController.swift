@@ -145,6 +145,7 @@ final class VideoPlayerController: ObservableObject {
 
     func pause() {
         player?.pause()
+        saveServerProgress(force: true)
     }
 
     func retry() {
@@ -168,6 +169,35 @@ final class VideoPlayerController: ObservableObject {
 
     func dismissResumeNotice() {
         resumedFrom = nil
+    }
+
+    /// The viewer's saved progress from the server (shared with the website
+    /// and the TV app), already passed through the player engine's resume
+    /// rules. Used when this device has nothing of its own and playback is
+    /// still at the start.
+    func applyServerResume(_ seconds: Double) {
+        guard seconds > 0, resumedFrom == nil, lastKnownTime < 2 else { return }
+        resumedFrom = seconds
+        if let player, player.currentItem?.status == .readyToPlay {
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        } else {
+            pendingSeek = seconds
+        }
+    }
+
+    /// Progress goes to the server on the engine's schedule (every ten
+    /// seconds of playback, and whenever playback stops), so resuming works
+    /// across devices.
+    private var lastServerSave: Double = 0
+
+    private func saveServerProgress(force: Bool) {
+        guard lastKnownDuration > 0, lastKnownTime.isFinite else { return }
+        let playing = (player?.rate ?? 0) > 0
+        guard playerShouldSave(position: lastKnownTime, lastSaved: lastServerSave, playing: playing && !force),
+              abs(lastKnownTime - lastServerSave) >= 1 else { return }
+        lastServerSave = lastKnownTime
+        let (id, position, duration) = (mediaId, lastKnownTime, lastKnownDuration)
+        Task { try? await NyxCoreBridge.shared.saveProgress(id: Int64(id), positionSeconds: position, durationSeconds: duration) }
     }
 
     private func startPlayback(autoplay: Bool) {
@@ -347,6 +377,10 @@ final class VideoPlayerController: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, elapsed.isFinite else { return }
                 NowPlayingCenter.shared.update(owner: self, elapsed: elapsed, duration: self.lastKnownDuration, rate: rate)
+                if rate == 0 {
+                    self.lastKnownTime = elapsed
+                    self.saveServerProgress(force: true)
+                }
             }
             guard player.rate > 0, let self else { return }
             DispatchQueue.main.async {
@@ -445,6 +479,7 @@ final class VideoPlayerController: ObservableObject {
         let duration = player.currentItem?.duration.seconds ?? .nan
         if duration.isFinite, duration > 0 { lastKnownDuration = duration }
         PlaybackPreferences.saveResumePosition(mediaId: mediaId, time: seconds, duration: lastKnownDuration)
+        saveServerProgress(force: false)
         NowPlayingCenter.shared.update(owner: self, elapsed: seconds, duration: lastKnownDuration, rate: player.rate)
     }
 

@@ -26,7 +26,7 @@ jobs:
 
       - name: Build and test the server and the app core
         working-directory: rust
-        run: cargo test -q -p nyxframe -p nyxframe-core
+        run: cargo test -q -p nyxframe -p nyxframe-core -p nyxframe-player
 
       - name: Check the site scripts parse
-        run: for f in rust/server/static/*.js rust/server/static/public/*.js; do node --check "$f"; done
+        run: for f in rust/server/static/*.js rust/server/static/public/*.js rust/server/static/player/*.js; do node --check "$f"; done

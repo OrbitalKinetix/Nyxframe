@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["server", "core"]
+members = ["server", "core", "player", "player-web"]
 
 [profile.release]
 opt-level = 3

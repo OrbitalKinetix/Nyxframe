@@ -1,0 +1,693 @@
+// Nyxframe player. The Rust engine (WebAssembly, nyxframe_player_web)
+// decides what to fetch, picks quality and repackages MPEG-TS into MP4;
+// this file does the browser I/O (fetch, Media Source) and draws the
+// controls. Works in three modes: engine (Media Source), native HLS
+// (Safari without Media Source) and the plain file.
+
+const ENGINE_URL = "/site/player/nyxframe_player_web.js";
+let enginePromise = null;
+function loadEngine() {
+  if (!enginePromise) enginePromise = import(ENGINE_URL).then(async (m) => { await m.default(); return m; });
+  return enginePromise;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MS = () => window.ManagedMediaSource || window.MediaSource;
+
+/// GET with retries: honours 503 + Retry-After (a rendition still
+/// starting to encode) and retries dropped connections.
+async function fetchRetry(url, { signal, binary = false, budget = 180000 } = {}) {
+  const until = Date.now() + budget;
+  let attempt = 0;
+  for (;;) {
+    let r;
+    try {
+      r = await fetch(url, { credentials: "same-origin", signal });
+    } catch (e) {
+      if (signal && signal.aborted) throw e;
+      if (Date.now() > until || attempt++ > 6) throw e;
+      await sleep(500 * attempt);
+      continue;
+    }
+    if (r.status === 503 && Date.now() < until) {
+      const wait = parseFloat(r.headers.get("retry-after") || "3");
+      await sleep(Math.min(15, Math.max(1, wait)) * 1000);
+      continue;
+    }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return binary ? new Uint8Array(await r.arrayBuffer()) : r.text();
+  }
+}
+
+/// Streams an HLS master playlist into a <video> through the Rust engine.
+export class Stream {
+  constructor(video, masterUrl, { onQualities, onError, onActive } = {}) {
+    this.video = video;
+    this.url = masterUrl;
+    this.onQualities = onQualities || (() => {});
+    this.onError = onError || (() => {});
+    this.onActive = onActive || (() => {});
+    this.queue = [];
+    this.busy = false;
+    this.stopped = false;
+    this.abort = null;
+    this.codecs = null;
+    this.mode = "none";
+  }
+
+  static supported() {
+    return !!MS();
+  }
+
+  async start(startAt = 0) {
+    const Source = MS();
+    if (!Source) throw new Error("no media source");
+    const [eng, master] = await Promise.all([loadEngine(), fetchRetry(this.url)]);
+    this.mod = eng;
+    this.engine = new eng.Engine(new URL(this.url, location.href).href, master);
+    this.onQualities(this.engine.qualities());
+    this.ms = new Source();
+    if (window.ManagedMediaSource && Source === window.ManagedMediaSource) this.video.disableRemotePlayback = true;
+    this.video.src = URL.createObjectURL(this.ms);
+    await new Promise((res) => this.ms.addEventListener("sourceopen", res, { once: true }));
+    this.mode = "engine";
+    this.startAt = startAt;
+    this.engine.seek(startAt);
+    this.video.addEventListener("seeking", () => this.onSeek());
+    this.video.addEventListener("timeupdate", () => this.kick());
+    this.loop();
+  }
+
+  async setQuality(index) {
+    if (!this.engine) return;
+    const t = this.video.currentTime;
+    // Stop the old quality's download, drop what's buffered past the
+    // playhead, and refetch from there at the new quality.
+    this.engine.switch_quality(index, t + 0.5);
+    if (this.abort) this.abort.abort();
+    if (this.sb) {
+      await this.whenIdle();
+      this.flushAhead(t + 0.5);
+      await this.whenIdle();
+    }
+    this.kick();
+  }
+
+  bufferedEnd(t) {
+    const b = this.video.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.3 && b.end(i) > t) return b.end(i);
+    return t;
+  }
+
+  onSeek() {
+    const t = this.video.currentTime;
+    if (this.bufferedEnd(t) - t > 0.5) return;
+    if (this.abort) this.abort.abort();
+    this.engine.seek(t);
+    this.ended = false;
+    this.kick();
+  }
+
+  /// Wake the loop early (seek, playhead moved, quality change).
+  kick() {
+    if (this.wake) this.wake();
+    else if (!this.running && !this.stopped) this.loop();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.abort) this.abort.abort();
+  }
+
+  async loop() {
+    if (this.running || this.stopped) return;
+    this.running = true;
+    try {
+      while (!this.stopped) {
+        const t = this.video.currentTime;
+        const plan = this.engine.plan(t, this.bufferedEnd(t));
+        if (plan.kind === "playlist") {
+          this.engine.set_playlist(plan.variant, await fetchRetry(plan.url));
+          this.updateDuration();
+          continue;
+        }
+        if (plan.kind === "segment") {
+          this.abort = new AbortController();
+          const t0 = performance.now();
+          let bytes;
+          try {
+            bytes = await fetchRetry(plan.url, { signal: this.abort.signal, binary: true });
+          } catch (e) {
+            if (this.abort.signal.aborted) continue;
+            throw e;
+          }
+          this.engine.record_download(bytes.length, (performance.now() - t0) / 1000);
+          let out;
+          try {
+            out = this.engine.push(bytes, plan.variant, plan.index);
+          } catch (e) {
+            if (String(e).startsWith("unsupported")) {
+              this.engine.mark_unsupported(plan.variant);
+              if (!this.engine.playable()) throw new Error(String(e));
+              this.engine.seek(this.video.currentTime);
+              continue;
+            }
+            throw e;
+          }
+          this.onActive(this.engine.active_quality());
+          await this.append(out);
+          this.trimBehind();
+          continue;
+        }
+        if (plan.kind === "end") {
+          this.updateDuration();
+          if (this.ms.readyState === "open" && !this.sb?.updating) {
+            try { this.ms.endOfStream(); } catch (_) {}
+          }
+          this.ended = true;
+          await this.idle(2000);
+          continue;
+        }
+        if (plan.kind === "wait") {
+          if (plan.reload) {
+            await this.idle(plan.seconds * 1000);
+            try { this.engine.set_playlist(plan.variant, await fetchRetry(plan.url)); this.updateDuration(); } catch (_) {}
+          } else {
+            await this.idle(plan.seconds * 1000);
+          }
+          continue;
+        }
+        throw new Error("This video can't play in this browser.");
+      }
+    } catch (e) {
+      if (!this.stopped) this.onError(e);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  idle(ms) {
+    return new Promise((res) => {
+      const t = setTimeout(() => { this.wake = null; res(); }, ms);
+      this.wake = () => { clearTimeout(t); this.wake = null; res(); };
+    });
+  }
+
+  updateDuration() {
+    const d = this.engine.duration();
+    if (d > 0 && this.ms.readyState === "open" && !(this.sb && this.sb.updating)) {
+      if (!isFinite(this.ms.duration) || this.ms.duration < d || this.engine.ended()) {
+        try { this.ms.duration = d; } catch (_) {}
+      }
+    }
+  }
+
+  async append(out) {
+    const type = `video/mp4; codecs="${out.codecs}"`;
+    if (!this.sb) {
+      this.sb = this.ms.addSourceBuffer(type);
+      this.sb.mode = "segments";
+      this.codecs = out.codecs;
+    } else if (out.codecs !== this.codecs && this.sb.changeType) {
+      await this.whenIdle();
+      this.sb.changeType(type);
+      this.codecs = out.codecs;
+    }
+    if (out.init) await this.appendBuffer(out.init);
+    await this.appendBuffer(out.data);
+    this.updateDuration();
+  }
+
+  whenIdle() {
+    return this.sb.updating ? new Promise((r) => this.sb.addEventListener("updateend", r, { once: true })) : Promise.resolve();
+  }
+
+  async appendBuffer(bytes) {
+    await this.whenIdle();
+    try {
+      this.sb.appendBuffer(bytes);
+    } catch (e) {
+      if (e.name !== "QuotaExceededError") throw e;
+      this.trimBehind(10);
+      await this.whenIdle();
+      this.sb.appendBuffer(bytes);
+    }
+    await this.whenIdle();
+  }
+
+  /// Keep about a minute behind the playhead; free the rest.
+  trimBehind(keep = 60) {
+    const t = this.video.currentTime;
+    if (!this.sb || this.sb.updating || t < keep + 10) return;
+    try { this.sb.remove(0, t - keep); } catch (_) {}
+  }
+
+  flushAhead(from) {
+    if (!this.sb || this.sb.updating) return;
+    const d = isFinite(this.ms.duration) ? this.ms.duration : 1e9;
+    if (from < d) try { this.sb.remove(from, d); } catch (_) {}
+  }
+}
+
+// ---- the player UI -----------------------------------------------------------------------------
+
+const ICONS = {
+  play: "M8 5v14l11-7z",
+  pause: "M7 5h4v14H7zM13 5h4v14h-4z",
+  back: "M11 7 6 12l5 5M18 7l-5 5 5 5",
+  fwd: "M13 7l5 5-5 5M6 7l5 5-5 5",
+  vol: "M5 9v6h4l5 4V5L9 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
+  mute: "M5 9v6h4l5 4V5L9 9zM17 9l5 6M22 9l-5 6",
+  cc: "M4 6h16v12H4zM10 10.5a2 2 0 1 0 0 3M16 10.5a2 2 0 1 0 0 3",
+  gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 12l2-1-1-3-2 .2-1.3-1.3L17 5l-3-1-1 2h-2L10 4 7 5l.3 2L6 8.3 4 8l-1 3 2 1v1.5L3 15l1 3 2-.2L7.3 19 7 21l3 1 1-2h2l1 2 3-1-.3-2 1.3-1.3 2 .3 1-3-2-1z",
+  pip: "M4 5h16v14H4zM12 12h6v5h-6z",
+  theater: "M3 7h18v10H3z",
+  full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  exit: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
+  replay: "M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5",
+};
+const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+const pref = {
+  get(k, d) { try { const v = localStorage.getItem(`nyx.player.${k}`); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem(`nyx.player.${k}`, JSON.stringify(v)); } catch (_) {} },
+};
+const fmt = (s) => {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
+};
+
+export class NyxPlayer {
+  /// opts: { id, qs, poster, resume, direct, directPlay, signedIn, next: {href, title, thumb} }
+  constructor(root, opts) {
+    this.root = root;
+    this.o = opts;
+    this.saved = 0;
+    this.lastSave = 0;
+    this.qualityNames = [];
+    root.classList.add("nyxp");
+    root.innerHTML = `
+      <video playsinline preload="metadata"${opts.poster ? ` poster="${opts.poster}"` : ""}></video>
+      <div class="nyxp-shade"></div>
+      <div class="nyxp-spin" hidden></div>
+      <button class="nyxp-big" aria-label="Play">${icon("play")}</button>
+      <div class="nyxp-flash" aria-hidden="true"></div>
+      <div class="nyxp-toast" hidden></div>
+      <div class="nyxp-error" hidden><p></p><button class="nyxp-retry">${icon("replay")} Try again</button></div>
+      <div class="nyxp-next" hidden></div>
+      <div class="nyxp-ui">
+        <div class="nyxp-bar" role="slider" aria-label="Seek" tabindex="0">
+          <div class="nyxp-track"><div class="nyxp-buf"></div><div class="nyxp-played"></div></div>
+          <div class="nyxp-knob"></div>
+          <div class="nyxp-hover" hidden><div class="nyxp-thumb"></div><span></span></div>
+        </div>
+        <div class="nyxp-row">
+          <button data-a="play" aria-label="Play">${icon("play")}</button>
+          <button data-a="back" aria-label="Back 10 seconds">${icon("back")}</button>
+          <button data-a="fwd" aria-label="Forward 10 seconds">${icon("fwd")}</button>
+          <div class="nyxp-vol"><button data-a="mute" aria-label="Mute">${icon("vol")}</button><input type="range" min="0" max="1" step="0.05" aria-label="Volume"></div>
+          <span class="nyxp-time">0:00 / 0:00</span>
+          <span class="nyxp-grow"></span>
+          <button data-a="cc" aria-label="Captions" hidden>${icon("cc")}</button>
+          <div class="nyxp-menuwrap"><button data-a="settings" aria-label="Settings">${icon("gear")}<b class="nyxp-badge"></b></button><div class="nyxp-menu" hidden></div></div>
+          <button data-a="pip" aria-label="Picture in picture">${icon("pip")}</button>
+          <button data-a="theater" aria-label="Theater mode">${icon("theater")}</button>
+          <button data-a="full" aria-label="Full screen">${icon("full")}</button>
+        </div>
+      </div>`;
+    this.v = root.querySelector("video");
+    this.$ = (s) => root.querySelector(s);
+    this.v.volume = pref.get("volume", 1);
+    this.v.muted = pref.get("muted", false);
+    this.v.playbackRate = pref.get("speed", 1);
+    if (!document.pictureInPictureEnabled) this.$("[data-a=pip]").hidden = true;
+    this.bind();
+    this.load();
+  }
+
+  masterUrl() {
+    return `/api/media/${this.o.id}/hls/master.m3u8${this.o.qs || ""}`;
+  }
+
+  async load() {
+    const startAt = this.o.resume || 0;
+    const wantDirect = pref.get("quality", "auto") === "direct" && this.o.direct;
+    try {
+      if (!wantDirect && Stream.supported()) {
+        this.stream = new Stream(this.v, this.masterUrl(), {
+          onQualities: (names) => { this.qualityNames = Array.from(names); this.applyQualityPref(); this.renderMenu(); },
+          onActive: (i) => { this.active = i; this.updateBadge(); },
+          onError: (e) => this.fallback(e),
+        });
+        await this.stream.start(startAt);
+      } else if (!wantDirect && this.v.canPlayType("application/vnd.apple.mpegurl")) {
+        this.v.src = this.masterUrl();
+        this.renderMenu();
+      } else {
+        this.playDirect();
+      }
+    } catch (e) {
+      this.fallback(e);
+    }
+    this.v.addEventListener("loadedmetadata", () => this.resume(startAt), { once: true });
+    this.loadExtras();
+    loadEngine().then((m) => { this.eng = m; }).catch(() => {});
+  }
+
+  playDirect() {
+    if (!this.o.direct) throw new Error("No playable source.");
+    if (this.stream) { this.stream.stop(); this.stream = null; }
+    const t = this.v.currentTime;
+    this.v.src = this.o.direct;
+    if (t) this.v.addEventListener("loadedmetadata", () => { this.v.currentTime = t; }, { once: true });
+    this.direct = true;
+    this.renderMenu();
+  }
+
+  fallback(err) {
+    if (!this.direct && this.o.direct && this.o.directPlay) {
+      try { this.playDirect(); this.v.play().catch(() => {}); return; } catch (_) {}
+    }
+    this.showError(err && err.message ? err.message : "This video couldn't load.");
+  }
+
+  showError(msg) {
+    this.$(".nyxp-error p").textContent = msg;
+    this.$(".nyxp-error").hidden = false;
+    this.$(".nyxp-spin").hidden = true;
+  }
+
+  async loadExtras() {
+    try {
+      const r = await fetch(`/api/media/${this.o.id}/playback-extras${this.o.qs || ""}`, { credentials: "same-origin" });
+      const x = await r.json();
+      if (x.sprite && x.sprite.status === "ready" && x.sprite.vtt_url) {
+        const text = await (await fetch(x.sprite.vtt_url, { credentials: "same-origin" })).text();
+        const m = await loadEngine();
+        this.thumbEngine = new m.Engine(location.href, "");
+        this.thumbEngine.load_thumbnails(text, new URL(x.sprite.vtt_url, location.href).href);
+      }
+      if (x.captions && x.captions.status === "ready" && x.captions.vtt_url) {
+        const tr = document.createElement("track");
+        Object.assign(tr, { kind: "subtitles", label: "English (auto)", srclang: "en", src: x.captions.vtt_url });
+        this.v.appendChild(tr);
+        this.$("[data-a=cc]").hidden = false;
+        if (pref.get("captions", false)) setTimeout(() => this.setCaptions(true), 300);
+      }
+    } catch (_) {}
+  }
+
+  resume(saved) {
+    const d = this.v.duration;
+    const at = this.eng ? this.eng.resume_position(saved, isFinite(d) ? d : 0) : (saved > 5 ? saved : 0);
+    if (at > 0) {
+      if (Math.abs(this.v.currentTime - at) > 1) this.v.currentTime = at;
+      this.toast(`Resumed at ${fmt(at)}`, "Start over", () => { this.v.currentTime = 0; });
+    }
+  }
+
+  // ---- quality ---------------------------------------------------------------------------------
+  applyQualityPref() {
+    const q = pref.get("quality", "auto");
+    if (!this.stream || q === "auto" || q === "direct") return;
+    const i = this.stream.engine.quality_index(q);
+    if (i >= 0) this.stream.engine.set_quality(i);
+  }
+
+  setQuality(name) {
+    pref.set("quality", name);
+    if (name === "direct") { this.playDirect(); this.v.play().catch(() => {}); }
+    else if (this.direct || !this.stream) { location.reload(); return; }
+    else this.stream.setQuality(name === "auto" ? -1 : this.stream.engine.quality_index(name));
+    this.renderMenu();
+    this.updateBadge();
+  }
+
+  updateBadge() {
+    const b = this.$(".nyxp-badge");
+    const name = this.direct ? "SRC" : this.qualityNames[this.active] || "";
+    b.textContent = /^(1080p|original)$/i.test(name) ? "HD" : name === "SRC" ? "SRC" : "";
+  }
+
+  renderMenu() {
+    const q = pref.get("quality", "auto");
+    const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const activeName = this.qualityNames[this.active];
+    const qualities = [["auto", `Auto${q === "auto" && activeName ? ` (${activeName})` : ""}`], ...this.qualityNames.map((n) => [n, n])];
+    if (this.o.direct && this.o.directPlay) qualities.push(["direct", "Source file"]);
+    this.$(".nyxp-menu").innerHTML = `
+      <div class="nyxp-mhead">Quality</div>
+      ${qualities.map(([k, l]) => `<button data-q="${k}" class="${(this.direct ? "direct" : q) === k ? "on" : ""}">${l}</button>`).join("")}
+      <div class="nyxp-mhead">Speed</div>
+      <div class="nyxp-speeds">${speeds.map((s) => `<button data-s="${s}" class="${this.v.playbackRate === s ? "on" : ""}">${s}×</button>`).join("")}</div>`;
+  }
+
+  // ---- interaction -----------------------------------------------------------------------------
+  bind() {
+    const v = this.v, root = this.root;
+    const act = {
+      play: () => (v.paused || v.ended ? v.play().catch(() => {}) : v.pause()),
+      back: () => this.skip(-10),
+      fwd: () => this.skip(10),
+      mute: () => { v.muted = !v.muted; },
+      cc: () => this.setCaptions(!this.captionsOn()),
+      settings: () => { const m = this.$(".nyxp-menu"); m.hidden = !m.hidden; root.classList.toggle("menu-open", !m.hidden); },
+      pip: () => (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => {}),
+      theater: () => { document.body.classList.toggle("theater"); pref.set("theater", document.body.classList.contains("theater")); },
+      full: () => this.toggleFull(),
+    };
+    if (pref.get("theater", false)) document.body.classList.add("theater");
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-a]");
+      if (b) { e.stopPropagation(); act[b.dataset.a](); this.poke(); return; }
+      const q = e.target.closest("[data-q]");
+      if (q) { e.stopPropagation(); this.setQuality(q.dataset.q); return; }
+      const s = e.target.closest("[data-s]");
+      if (s) { e.stopPropagation(); v.playbackRate = +s.dataset.s; pref.set("speed", v.playbackRate); this.renderMenu(); return; }
+      if (e.target.closest(".nyxp-retry")) { location.reload(); return; }
+      if (e.target.closest(".nyxp-ui, .nyxp-next, .nyxp-toast, .nyxp-menu")) return;
+      if (!this.$(".nyxp-menu").hidden) { act.settings(); return; }
+      // Taps toggle the controls on touch; clicks toggle playback.
+      if (e.pointerType === "touch" || this.touched) { this.touched = false; root.classList.toggle("idle"); if (!root.classList.contains("idle")) this.poke(); return; }
+      act.play();
+    });
+    this.$(".nyxp-big").addEventListener("click", (e) => { e.stopPropagation(); v.play().catch(() => {}); });
+    root.addEventListener("touchstart", () => { this.touched = true; }, { passive: true });
+    // Double-tap the left/right third to skip.
+    let lastTap = 0;
+    root.addEventListener("touchend", (e) => {
+      if (e.target.closest(".nyxp-ui, .nyxp-menu, .nyxp-next")) return;
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        const x = e.changedTouches[0].clientX - root.getBoundingClientRect().left;
+        const w = root.clientWidth;
+        if (x < w / 3) this.skip(-10);
+        else if (x > (2 * w) / 3) this.skip(10);
+        lastTap = 0;
+      } else lastTap = now;
+    });
+    root.addEventListener("dblclick", (e) => { if (!e.target.closest(".nyxp-ui")) this.toggleFull(); });
+    root.addEventListener("pointermove", () => this.poke());
+    root.addEventListener("pointerleave", () => { if (!v.paused) root.classList.add("idle"); });
+
+    const vol = this.$(".nyxp-vol input");
+    vol.value = v.muted ? 0 : v.volume;
+    vol.addEventListener("input", () => { v.volume = +vol.value; v.muted = v.volume === 0; });
+    v.addEventListener("volumechange", () => {
+      vol.value = v.muted ? 0 : v.volume;
+      this.$("[data-a=mute]").innerHTML = icon(v.muted || v.volume === 0 ? "mute" : "vol");
+      pref.set("volume", v.volume);
+      pref.set("muted", v.muted);
+    });
+
+    const playIcon = () => {
+      const p = v.paused || v.ended;
+      this.$("[data-a=play]").innerHTML = icon(p ? "play" : "pause");
+      this.$("[data-a=play]").setAttribute("aria-label", p ? "Play" : "Pause");
+      root.classList.toggle("paused", p);
+      if (p) root.classList.remove("idle");
+    };
+    v.addEventListener("play", () => { playIcon(); this.$(".nyxp-next").hidden = true; this.poke(); });
+    v.addEventListener("pause", () => { playIcon(); this.save(true); });
+    v.addEventListener("ended", () => { playIcon(); this.save(true); this.upNext(); });
+    v.addEventListener("waiting", () => { this.$(".nyxp-spin").hidden = false; });
+    v.addEventListener("playing", () => { this.$(".nyxp-spin").hidden = true; this.$(".nyxp-error").hidden = true; });
+    v.addEventListener("canplay", () => { this.$(".nyxp-spin").hidden = true; });
+    v.addEventListener("timeupdate", () => { this.paint(); this.save(false); });
+    v.addEventListener("progress", () => this.paint());
+    v.addEventListener("durationchange", () => this.paint());
+    v.addEventListener("error", () => { if (!this.stream) this.fallback(new Error("This video couldn't load.")); });
+    document.addEventListener("fullscreenchange", () => {
+      const on = document.fullscreenElement === root;
+      root.classList.toggle("full", on);
+      this.$("[data-a=full]").innerHTML = icon(on ? "exit" : "full");
+    });
+    window.addEventListener("pagehide", () => this.save(true));
+    setInterval(() => { if (!v.paused && this.o.id) fetch(`/api/media/${this.o.id}/viewing`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); }, 20000);
+    playIcon();
+
+    // Scrubbing with hover previews.
+    const bar = this.$(".nyxp-bar"), hover = this.$(".nyxp-hover");
+    const at = (x) => {
+      const r = bar.getBoundingClientRect();
+      return Math.min(1, Math.max(0, (x - r.left) / r.width)) * (v.duration || 0);
+    };
+    const preview = (x) => {
+      if (!isFinite(v.duration) || !v.duration) return;
+      const t = at(x), r = bar.getBoundingClientRect();
+      hover.hidden = false;
+      hover.querySelector("span").textContent = fmt(t);
+      const th = this.thumbEngine && this.thumbEngine.thumbnail(t);
+      const box = hover.querySelector(".nyxp-thumb");
+      if (th) {
+        box.hidden = false;
+        Object.assign(box.style, { width: `${th.w}px`, height: `${th.h}px`, backgroundImage: `url("${th.url}")`, backgroundPosition: `-${th.x}px -${th.y}px` });
+      } else box.hidden = true;
+      const w = hover.offsetWidth;
+      hover.style.left = `${Math.min(r.width - w / 2, Math.max(w / 2, x - r.left))}px`;
+    };
+    let dragging = false;
+    bar.addEventListener("pointerdown", (e) => { dragging = true; bar.setPointerCapture(e.pointerId); root.classList.add("scrubbing"); preview(e.clientX); this.scrubTo = at(e.clientX); this.paint(this.scrubTo); });
+    bar.addEventListener("pointermove", (e) => { preview(e.clientX); if (dragging) { this.scrubTo = at(e.clientX); this.paint(this.scrubTo); } });
+    bar.addEventListener("pointerup", (e) => { if (dragging) { dragging = false; v.currentTime = at(e.clientX); this.scrubTo = null; root.classList.remove("scrubbing"); } });
+    bar.addEventListener("pointerleave", () => { if (!dragging) hover.hidden = true; });
+    bar.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { this.skip(-5); e.preventDefault(); }
+      if (e.key === "ArrowRight") { this.skip(5); e.preventDefault(); }
+    });
+
+    // Keyboard shortcuts while the page (not a text field) has focus.
+    document.addEventListener("keydown", (e) => {
+      if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const run = {
+        " ": act.play, k: act.play, j: () => this.skip(-10), l: () => this.skip(10),
+        arrowleft: () => this.skip(-5), arrowright: () => this.skip(5),
+        arrowup: () => { v.volume = Math.min(1, v.volume + 0.1); v.muted = false; this.flash(`${Math.round(v.volume * 100)}%`); },
+        arrowdown: () => { v.volume = Math.max(0, v.volume - 0.1); this.flash(`${Math.round(v.volume * 100)}%`); },
+        m: act.mute, f: act.full, c: () => { if (!this.$("[data-a=cc]").hidden) act.cc(); }, t: act.theater, i: act.pip,
+        ">": () => this.speed(1), "<": () => this.speed(-1),
+      }[k] || (/^[0-9]$/.test(k) ? () => { v.currentTime = (v.duration || 0) * (+k / 10); } : null);
+      if (!run) return;
+      e.preventDefault();
+      run();
+      this.poke();
+    });
+  }
+
+  skip(s) {
+    const v = this.v;
+    v.currentTime = Math.min(Math.max(0, v.currentTime + s), (v.duration || 1e9) - 0.1);
+    this.flash(s > 0 ? `+${s}s` : `${s}s`);
+  }
+
+  speed(dir) {
+    const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const i = Math.max(0, Math.min(speeds.length - 1, speeds.indexOf(this.v.playbackRate) + dir));
+    this.v.playbackRate = speeds[i];
+    pref.set("speed", speeds[i]);
+    this.flash(`${speeds[i]}×`);
+    this.renderMenu();
+  }
+
+  captionsOn() {
+    const t = this.v.textTracks[0];
+    return !!t && t.mode === "showing";
+  }
+
+  setCaptions(on) {
+    const t = this.v.textTracks[0];
+    if (!t) return;
+    t.mode = on ? "showing" : "hidden";
+    pref.set("captions", on);
+    this.$("[data-a=cc]").classList.toggle("on", on);
+    this.flash(on ? "Captions on" : "Captions off");
+  }
+
+  toggleFull() {
+    const root = this.root;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+    else if (this.v.webkitEnterFullscreen) this.v.webkitEnterFullscreen();
+  }
+
+  flash(text) {
+    const f = this.$(".nyxp-flash");
+    f.textContent = text;
+    f.classList.remove("show");
+    void f.offsetWidth;
+    f.classList.add("show");
+  }
+
+  toast(text, action, fn) {
+    const t = this.$(".nyxp-toast");
+    t.innerHTML = `<span>${text}</span>${action ? `<button>${action}</button>` : ""}`;
+    t.hidden = false;
+    if (action) t.querySelector("button").onclick = (e) => { e.stopPropagation(); fn(); t.hidden = true; };
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+  }
+
+  poke() {
+    this.root.classList.remove("idle");
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => { if (!this.v.paused && this.$(".nyxp-menu").hidden) this.root.classList.add("idle"); }, 2800);
+  }
+
+  paint(scrub) {
+    const v = this.v, d = v.duration;
+    const t = scrub != null ? scrub : this.scrubTo != null ? this.scrubTo : v.currentTime;
+    const pct = d && isFinite(d) ? (t / d) * 100 : 0;
+    this.$(".nyxp-played").style.width = `${pct}%`;
+    this.$(".nyxp-knob").style.left = `${pct}%`;
+    let end = 0;
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.5) end = Math.max(end, v.buffered.end(i));
+    this.$(".nyxp-buf").style.width = d && isFinite(d) ? `${Math.min(100, (end / d) * 100)}%` : "0";
+    this.$(".nyxp-time").textContent = `${fmt(t)} / ${isFinite(d) ? fmt(d) : "--:--"}`;
+    this.$(".nyxp-bar").setAttribute("aria-valuenow", Math.round(t));
+  }
+
+  save(force) {
+    if (!this.o.signedIn || !this.o.id) return;
+    const v = this.v, d = v.duration;
+    if (!d || !isFinite(d)) return;
+    const pos = v.currentTime;
+    const ok = this.eng ? this.eng.should_save(pos, this.lastSave, !force && !v.paused) : force || Math.abs(pos - this.lastSave) >= 10;
+    if (!ok || Math.abs(pos - this.lastSave) < 1) return;
+    this.lastSave = pos;
+    fetch(`/api/media/${this.o.id}/watch-progress`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ position_seconds: pos, duration_seconds: d }) }).catch(() => {});
+  }
+
+  upNext() {
+    const n = this.o.next;
+    if (!n || !n.href) return;
+    const box = this.$(".nyxp-next");
+    let left = 8;
+    box.innerHTML = `<div class="nyxp-ncard">${n.thumb ? `<img src="${n.thumb}" alt="">` : ""}<div><small>Up next in <b>${left}</b></small><strong></strong><div class="nyxp-nacts"><button class="play">${icon("play")} Play now</button><button class="cancel">Cancel</button></div></div></div>`;
+    box.querySelector("strong").textContent = n.title || "Next video";
+    box.hidden = false;
+    const go = () => { location.href = n.href; };
+    const timer = setInterval(() => {
+      left -= 1;
+      const b = box.querySelector("b");
+      if (b) b.textContent = left;
+      if (left <= 0) { clearInterval(timer); go(); }
+    }, 1000);
+    box.querySelector(".play").onclick = (e) => { e.stopPropagation(); clearInterval(timer); go(); };
+    box.querySelector(".cancel").onclick = (e) => { e.stopPropagation(); clearInterval(timer); box.hidden = true; };
+  }
+}
+
+/// Muted background playback (home hero): the engine without controls.
+export async function attachBackground(video, masterUrl) {
+  if (Stream.supported()) {
+    const s = new Stream(video, masterUrl, {
+      onQualities: () => { const i = s.engine.quality_index("480p"); if (i >= 0) s.engine.set_quality(i); },
+    });
+    await s.start(0);
+    return s;
+  }
+  video.src = masterUrl;
+  return null;
+}

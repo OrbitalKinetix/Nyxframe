@@ -1,0 +1,154 @@
+//! HLS playlists: the master (one line per quality) and media playlists
+//! (the segment list). Media playlists of a rendition that is still
+//! encoding have no `#EXT-X-ENDLIST` yet and must be re-fetched.
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    /// "Original", "1080p", ... (from NAME=, else the resolution or index).
+    pub name: String,
+    pub bandwidth: u64,
+    pub uri: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub uri: String,
+    pub duration: f64,
+    /// Start time on the playlist timeline.
+    pub start: f64,
+    /// Media sequence number.
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MediaPlaylist {
+    pub target_duration: f64,
+    pub segments: Vec<Segment>,
+    /// True once the playlist is complete (ENDLIST or a VOD playlist).
+    pub ended: bool,
+}
+
+impl MediaPlaylist {
+    pub fn duration(&self) -> f64 {
+        self.segments.last().map(|s| s.start + s.duration).unwrap_or(0.0)
+    }
+
+    /// Index of the segment that contains `t` (the last one if past the end).
+    pub fn segment_at(&self, t: f64) -> Option<usize> {
+        if self.segments.is_empty() {
+            return None;
+        }
+        let i = self.segments.partition_point(|s| s.start + s.duration <= t + 1e-6);
+        Some(i.min(self.segments.len() - 1))
+    }
+}
+
+/// `KEY=VALUE,KEY="quoted, value"` attribute lists.
+fn attributes(s: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        let Some(eq) = rest.find('=') else { break };
+        let key = rest[..eq].trim().to_string();
+        rest = &rest[eq + 1..];
+        let value;
+        if let Some(r) = rest.strip_prefix('"') {
+            let end = r.find('"').unwrap_or(r.len());
+            value = r[..end].to_string();
+            rest = r.get(end + 1..).unwrap_or("");
+            rest = rest.strip_prefix(',').unwrap_or(rest);
+        } else {
+            let end = rest.find(',').unwrap_or(rest.len());
+            value = rest[..end].trim().to_string();
+            rest = rest.get(end + 1..).unwrap_or("");
+        }
+        out.push((key, value));
+    }
+    out
+}
+
+pub fn parse_master(text: &str) -> Vec<Variant> {
+    let mut out = Vec::new();
+    let mut pending: Option<(String, u64)> = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(a) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let attrs = attributes(a);
+            let get = |k: &str| attrs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+            let bandwidth = get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
+            let name = get("NAME").or_else(|| get("RESOLUTION").map(|r| format!("{}p", r.rsplit('x').next().unwrap_or(&r)))).unwrap_or_default();
+            pending = Some((name, bandwidth));
+        } else if !line.is_empty() && !line.starts_with('#') {
+            if let Some((name, bandwidth)) = pending.take() {
+                let name = if name.is_empty() { format!("Level {}", out.len() + 1) } else { name };
+                out.push(Variant { name, bandwidth, uri: line.to_string() });
+            }
+        }
+    }
+    out
+}
+
+pub fn parse_media(text: &str) -> MediaPlaylist {
+    let mut p = MediaPlaylist::default();
+    let mut seq: u64 = 0;
+    let mut start = 0.0;
+    let mut next_duration: Option<f64> = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(v) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            p.target_duration = v.trim().parse().unwrap_or(6.0);
+        } else if let Some(v) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            seq = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = line.strip_prefix("#EXTINF:") {
+            next_duration = v.split(',').next().and_then(|d| d.trim().parse().ok());
+        } else if line == "#EXT-X-ENDLIST" || line == "#EXT-X-PLAYLIST-TYPE:VOD" {
+            p.ended = true;
+        } else if !line.is_empty() && !line.starts_with('#') {
+            let duration = next_duration.take().unwrap_or(p.target_duration);
+            p.segments.push(Segment { uri: line.to_string(), duration, start, sequence: seq });
+            start += duration;
+            seq += 1;
+        }
+    }
+    p
+}
+
+/// Resolves a playlist line against the playlist's own URL.
+pub fn resolve(base: &str, uri: &str) -> String {
+    if uri.starts_with("http://") || uri.starts_with("https://") {
+        return uri.to_string();
+    }
+    let origin_end = base.find("://").map(|i| base[i + 3..].find('/').map(|j| i + 3 + j).unwrap_or(base.len())).unwrap_or(0);
+    if uri.starts_with('/') {
+        return format!("{}{}", &base[..origin_end], uri);
+    }
+    let path_end = base.find('?').unwrap_or(base.len());
+    let dir_end = base[..path_end].rfind('/').map(|i| i + 1).unwrap_or(path_end);
+    let mut out = format!("{}{}", &base[..dir_end], uri);
+    // Carry the access token (?access=...) over when the line has none.
+    if !uri.contains('?') {
+        if let Some(q) = base.get(path_end..).filter(|q| q.len() > 1) {
+            out.push_str(q);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_and_media() {
+        let m = parse_master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,NAME=\"Original\"\n/api/media/1/hls/original/playlist.m3u8?access=x\n#EXT-X-STREAM-INF:BANDWIDTH=2800000,NAME=\"720p\"\n/api/media/1/hls/720p/playlist.m3u8\n");
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[1].name, "720p");
+        assert_eq!(m[0].bandwidth, 8_000_000);
+        let p = parse_media("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:6.0,\nseg_00000.ts\n#EXTINF:4.5,\nseg_00001.ts\n");
+        assert!(!p.ended);
+        assert_eq!(p.segments[1].start, 6.0);
+        assert_eq!(p.duration(), 10.5);
+        assert_eq!(p.segment_at(7.0), Some(1));
+        assert_eq!(p.segment_at(0.0), Some(0));
+        assert_eq!(resolve("https://g/api/media/1/hls/720p/playlist.m3u8?access=a", "seg_00001.ts"), "https://g/api/media/1/hls/720p/seg_00001.ts?access=a");
+        assert_eq!(resolve("https://g/api/x/master.m3u8", "/api/media/1/hls/720p/playlist.m3u8?access=a"), "https://g/api/media/1/hls/720p/playlist.m3u8?access=a");
+    }
+}
