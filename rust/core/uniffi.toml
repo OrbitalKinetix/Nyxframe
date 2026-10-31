@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "NyxframeCore"
+ffi_module_name = "NyxframeCoreFFI"
+ffi_module_filename = "NyxframeCoreFFI"

@@ -31,12 +31,12 @@ struct NyxframeTVApp: App {
 }
 
 enum TVTab: Hashable {
-    case discover, trending, search, library, inbox, account
+    case watch, discover, trending, search, library, inbox, account
 }
 
 @MainActor
 final class TVTabRouter: ObservableObject {
-    @Published var selection: TVTab = .discover
+    @Published var selection: TVTab = .watch
 }
 
 struct TVRootView: View {
@@ -52,6 +52,9 @@ struct TVRootView: View {
                 TVSplashView()
             } else {
                 TabView(selection: $tabs.selection) {
+                    TVTabStack { TVWatchScreen() }
+                        .tabItem { Label("Watch", systemImage: "play.rectangle.fill") }
+                        .tag(TVTab.watch)
                     TVTabStack { DiscoverScreen() }
                         .tabItem { Label("Discover", systemImage: "sparkles") }
                         .tag(TVTab.discover)

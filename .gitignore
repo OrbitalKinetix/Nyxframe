@@ -29,3 +29,9 @@ result
 
 # local backups
 backups/
+
+# Rust core build outputs (ios/scripts/build-core.sh)
+ios/RustCore/
+rust/core/generated/
+rust/target/
+rust/.cargo-cache/

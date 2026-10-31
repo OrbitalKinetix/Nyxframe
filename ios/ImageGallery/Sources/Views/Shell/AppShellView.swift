@@ -140,7 +140,7 @@ struct AppShellView: View {
     @ViewBuilder
     private func root(for tab: AppTab) -> some View {
         switch tab {
-        case .explore: FeedView()
+        case .explore: ExploreRoot()
         case .library: LibraryView()
         case .inbox: InboxView(segment: $inboxSegment)
         case .you: YouView()

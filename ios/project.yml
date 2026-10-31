@@ -34,6 +34,9 @@ targets:
     platform: iOS
     sources:
       - path: ImageGallery/Sources
+      # UniFFI bindings for the Rust core (rust/core), built by
+      # scripts/build-core.sh into RustCore/ before XcodeGen runs.
+      - path: RustCore/NyxframeCore.swift
     resources:
       - path: ImageGallery/Resources/Assets.xcassets
     settings:
@@ -45,6 +48,11 @@ targets:
         CODE_SIGN_ENTITLEMENTS: ImageGallery/Resources/ImageGallery.entitlements
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+    dependencies:
+      - framework: RustCore/NyxframeCore.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
     scheme:
       buildAction:
         targets:
@@ -112,6 +120,7 @@ targets:
           - VisualSearchViewModel.swift
       - path: ImageGallery/Sources/Views/MediaDetail/VideoPlayerController.swift
       - path: NyxframeTV/Sources
+      - path: RustCore/NyxframeCore.swift
       # Listed under sources (XcodeGen has no separate `resources` key; it
       # files .xcassets into the Copy Bundle Resources phase by type), so
       # actool compiles the layered icon and Top Shelf into Assets.car.
@@ -127,6 +136,11 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+    dependencies:
+      - framework: RustCore/NyxframeCore.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
     scheme:
       buildAction:
         targets:

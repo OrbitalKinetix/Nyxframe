@@ -5,6 +5,7 @@ RUN apk add --no-cache musl-dev build-base
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY server server
+COPY core core
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 

@@ -1,0 +1,26 @@
+[package]
+name = "nyxframe-core"
+version = "1.0.0"
+edition = "2024"
+description = "Nyxframe app core (networking, session, feed models) for the Swift apps"
+
+[lib]
+name = "nyxframe_core"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+uniffi = { version = "=0.28.3" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+urlencoding = "2"
