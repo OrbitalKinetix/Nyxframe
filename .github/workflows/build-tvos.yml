@@ -59,7 +59,7 @@ jobs:
 
       - name: Build Rust core
         env:
-          PLATFORMS: "tvos"
+          PLATFORMS: "ios tvos"
         run: ios/scripts/build-core.sh
 
       - name: Generate Xcode project
