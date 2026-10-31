@@ -51,6 +51,9 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var createdAt: String?
     var deletedAt: String?
     var yearsAgo: Int?
+    /// Resume point (continue-watching rows only).
+    var watchPositionSeconds: Double?
+    var watchDurationSeconds: Double?
     /// True when the uploader picked their own thumbnail for this video.
     /// Only sent on single-post responses.
     var hasCustomThumbnail: Bool?
@@ -62,6 +65,12 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var directPlay: Bool?
 
     var isVideo: Bool { mediaKind == "video" }
+
+    /// 0...1 through the video, for continue-watching rows.
+    var watchProgress: Double? {
+        guard let p = watchPositionSeconds, let d = watchDurationSeconds, d > 0 else { return nil }
+        return min(max(p / d, 0), 1)
+    }
 
     static func == (lhs: MediaItem, rhs: MediaItem) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }

@@ -20,6 +20,17 @@ extension GalleryAPIClient {
         return response.media
     }
 
+    func savedFeed(limit: Int = 60, offset: Int = 0) async throws -> [MediaItem] {
+        let response: MediaListResponse = try await requestJSON("/api/me/bookmarks", query: ["limit": String(limit), "offset": String(offset)])
+        return response.media
+    }
+
+    /// Videos started but not finished, most recent first.
+    func continueWatching(limit: Int = 12) async throws -> [MediaItem] {
+        let response: MediaListResponse = try await requestJSON("/api/me/continue-watching", query: ["limit": String(limit)])
+        return response.media
+    }
+
     /// "On this day" -- has existed on the backend since 2026-08-03 but had
     /// no client anywhere (web or iOS) until now.
     func memories() async throws -> [MediaItem] {

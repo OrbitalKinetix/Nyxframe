@@ -1,264 +1,176 @@
 import SwiftUI
 
-/// Library -- everything you've kept, and the ways back into the archive
-/// that aren't the main feed. A bento of doors (collections, likes,
-/// follows, trending, categories) above two live shelves: what you liked
-/// most recently, and your own collections.
+/// Library: everything you've kept, as rows -- the same page as the
+/// website's My Library. Continue watching, saved, liked, people you
+/// follow, your uploads and your collections, with shortcuts on top.
 struct LibraryView: View {
-    @State private var recentLikes: [MediaItem] = []
-    @State private var myCollections: [CollectionSummary] = []
-    @State private var hasLoaded = false
+    @State private var resume: [MediaItem] = []
+    @State private var saved: [MediaItem] = []
+    @State private var liked: [MediaItem] = []
+    @State private var following: [MediaItem] = []
+    @State private var mine: [MediaItem] = []
+    @State private var collections: [CollectionSummary] = []
+    @State private var loaded = false
+
+    private let api = GalleryAPIClient.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                header
-                bento
-                recentLikesShelf
-                collectionsShelf
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("My Library").font(Nyx.display(32))
+                    Text("Pick up where you left off.").font(.subheadline).foregroundStyle(Nyx.mist)
+                }
+                .padding(.horizontal, 16)
+
+                shortcuts
+
+                CinemaRow(title: "Continue watching", items: resume) { CinemaSeeAll { ContinueWatchingGrid() } }
+                CinemaRow(title: "Saved", items: saved)
+                CinemaRow(title: "Liked", items: liked) { CinemaSeeAll { FollowingLikedView(mode: .liked) } }
+                CinemaRow(title: "From people you follow", items: following) { CinemaSeeAll { FollowingLikedView(mode: .following) } }
+                CinemaRow(title: "Your uploads", items: mine) { CinemaSeeAll { StudioView() } }
+                collectionsRow
+
+                if loaded && resume.isEmpty && saved.isEmpty && liked.isEmpty && following.isEmpty && mine.isEmpty && collections.isEmpty {
+                    Text("Like, save or watch something and it shows up here.")
+                        .font(.callout)
+                        .foregroundStyle(Nyx.mist)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
+                }
             }
             .padding(.top, 8)
-            .padding(.bottom, 24)
+            .padding(.bottom, 30)
         }
-        .nyxScreen(stars: true)
-        .navigationTitle("Library")
+        .nyxScreen()
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    SearchView()
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                }
-                .accessibilityLabel("Search")
+                NavigationLink { SearchView() } label: { Image(systemName: "magnifyingglass") }
+                    .accessibilityLabel("Search")
             }
         }
         .refreshable { await load() }
         .task {
-            guard !hasLoaded else { return }
-            hasLoaded = true
+            guard !loaded else { return }
             await load()
         }
     }
 
-    private func load() async {
-        async let likes = GalleryAPIClient.shared.likedFeed(limit: 12)
-        async let collections = GalleryAPIClient.shared.collections(mine: true)
-        recentLikes = (try? await likes) ?? recentLikes
-        myCollections = (try? await collections) ?? myCollections
+    private var shortcuts: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                shortcut("Collections", "square.stack") { CollectionsListView() }
+                shortcut("Liked", "heart") { FollowingLikedView(mode: .liked) }
+                shortcut("Following", "person.2") { FollowingLikedView(mode: .following) }
+                shortcut("Trending", "flame") { TrendingView() }
+                shortcut("Categories", "square.grid.2x2") { CategoryBrowserView() }
+                shortcut("Studio", "film") { StudioView() }
+            }
+            .padding(.horizontal, 16)
+        }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("YOUR VAULT")
-                .font(Nyx.eyebrow)
-                .tracking(1.4)
-                .foregroundStyle(Color.accentColor)
-            Text("Library")
-                .font(Nyx.display(34))
+    private func shortcut<D: View>(_ title: String, _ icon: String, @ViewBuilder destination: @escaping () -> D) -> some View {
+        NavigationLink(destination: destination) {
+            Label(title, systemImage: icon)
         }
-        .padding(.horizontal, 20)
-    }
-
-    // MARK: Bento
-
-    private var bento: some View {
-        VStack(spacing: 12) {
-            NavigationLink {
-                CollectionsListView()
-            } label: {
-                BentoTile(
-                    title: "Collections",
-                    subtitle: myCollections.isEmpty ? "Curate your own constellations" : "\(myCollections.count) of yours",
-                    systemImage: "square.stack.3d.up.fill",
-                    colors: [Color.accentColor, .indigo],
-                    height: 150,
-                    covers: myCollections.compactMap { $0.coverUrl }.prefix(3).map { $0 }
-                )
-            }
-            .buttonStyle(NyxPressStyle(scale: 0.98))
-
-            HStack(spacing: 12) {
-                NavigationLink {
-                    FollowingLikedView(mode: .liked)
-                } label: {
-                    BentoTile(title: "Liked", subtitle: "Hearts you've left", systemImage: "heart.fill", colors: [.pink, .purple])
-                }
-                .buttonStyle(NyxPressStyle())
-
-                NavigationLink {
-                    FollowingLikedView(mode: .following)
-                } label: {
-                    BentoTile(title: "Following", subtitle: "New from your people", systemImage: "person.2.fill", colors: [.blue, .indigo])
-                }
-                .buttonStyle(NyxPressStyle())
-            }
-
-            HStack(spacing: 12) {
-                NavigationLink {
-                    TrendingView()
-                } label: {
-                    BentoTile(title: "Trending", subtitle: "Rising tonight", systemImage: "flame.fill", colors: [.orange, .pink])
-                }
-                .buttonStyle(NyxPressStyle())
-
-                NavigationLink {
-                    CategoryBrowserView()
-                } label: {
-                    BentoTile(title: "Categories", subtitle: "Browse by kind", systemImage: "square.grid.3x3.fill", colors: [.teal, .blue])
-                }
-                .buttonStyle(NyxPressStyle())
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    // MARK: Shelves
-
-    @ViewBuilder
-    private var recentLikesShelf: some View {
-        if !recentLikes.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                NyxSectionHeader(eyebrow: "Recently", title: "Liked by you") {
-                    NavigationLink("See all") { FollowingLikedView(mode: .liked) }
-                        .font(.system(.footnote, design: .rounded).weight(.semibold))
-                }
-                SimilarMediaRail(items: recentLikes)
-            }
-        }
+        .buttonStyle(CinemaPillStyle())
     }
 
     @ViewBuilder
-    private var collectionsShelf: some View {
-        if !myCollections.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                NyxSectionHeader(eyebrow: "Curated", title: "Your collections")
+    private var collectionsRow: some View {
+        if !collections.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Collections").font(.title3.weight(.bold))
+                    Spacer()
+                    CinemaSeeAll { CollectionsListView() }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Nyx.mist)
+                }
+                .padding(.horizontal, 16)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(myCollections) { collection in
-                            NavigationLink {
-                                CollectionDetailView(collectionId: collection.id)
-                            } label: {
-                                CollectionCover(collection: collection)
-                            }
-                            .buttonStyle(NyxPressStyle())
+                        ForEach(collections) { c in
+                            NavigationLink { CollectionDetailView(collectionId: c.id) } label: { CollectionTile(collection: c) }
+                                .buttonStyle(NyxPressStyle())
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 16)
                 }
             }
         }
     }
-}
 
-/// One door in the Library bento: a gradient glyph, a title and a line of
-/// context, optionally fanned with up to three cover images.
-private struct BentoTile: View {
-    let title: String
-    let subtitle: String
-    let systemImage: String
-    let colors: [Color]
-    var height: CGFloat = 128
-    var covers: [String] = []
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            RoundedRectangle(cornerRadius: Nyx.Radius.card, style: .continuous)
-                .fill(LinearGradient(colors: colors.map { $0.opacity(0.22) }, startPoint: .topLeading, endPoint: .bottomTrailing))
-
-            if !covers.isEmpty {
-                HStack(spacing: -26) {
-                    ForEach(Array(covers.enumerated()), id: \.offset) { index, cover in
-                        CachedAsyncImage(url: URL(string: cover)) { phase in
-                            if case .success(let image) = phase {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Color.white.opacity(0.1)
-                            }
-                        }
-                        .frame(width: 64, height: 84)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
-                        .rotationEffect(.degrees(Double(index - 1) * 8))
-                        .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 4)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .padding(.trailing, 28)
-                .accessibilityHidden(true)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(color: (colors.first ?? .clear).opacity(0.5), radius: 8, x: 0, y: 4)
-                Spacer(minLength: 0)
-                Text(title)
-                    .font(.system(.headline, design: .rounded).weight(.bold))
-                    .foregroundStyle(.primary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(Nyx.mist)
-                    .lineLimit(1)
-            }
-            .padding(16)
-        }
-        .frame(height: height)
-        .frame(maxWidth: .infinity)
-        .nyxGlass(radius: Nyx.Radius.card)
-        .accessibilityElement(children: .combine)
+    private func load() async {
+        async let r = api.continueWatching(limit: 12)
+        async let s = api.savedFeed(limit: 20)
+        async let l = api.likedFeed(limit: 20)
+        async let f = api.followingFeed(limit: 20)
+        async let m = api.myMedia(includeDeleted: false)
+        async let c = api.collections(mine: true)
+        resume = (try? await r) ?? resume
+        saved = (try? await s) ?? saved
+        liked = (try? await l) ?? liked
+        following = (try? await f) ?? following
+        mine = Array(((try? await m) ?? mine).prefix(20))
+        collections = (try? await c) ?? collections
+        loaded = true
     }
 }
 
-/// A collection on the Library shelf: its cover (or a gradient when it has
-/// none) with the name over a scrim.
-private struct CollectionCover: View {
+/// A collection as a stacked card: cover, item badge, name.
+struct CollectionTile: View {
     let collection: CollectionSummary
+    var width: CGFloat = 200
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Group {
-                if let cover = collection.coverUrl, let url = URL(string: cover) {
-                    CachedAsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
-                            image.resizable().scaledToFill()
-                        } else {
-                            fallback
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                Group {
+                    if let cover = collection.coverUrl, let url = URL(string: cover) {
+                        CachedAsyncImage(url: url) { phase in
+                            if case .success(let image) = phase { image.resizable().scaledToFill() } else { blank }
                         }
+                    } else {
+                        blank
                     }
-                } else {
-                    fallback
                 }
-            }
-            .frame(width: 160, height: 120)
-            .clipped()
-
-            LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .bottom, endPoint: .center)
-
-            VStack(alignment: .leading, spacing: 2) {
+                .frame(width: width, height: width * 3 / 4)
+                .clipped()
                 if collection.isSmart == true {
                     Label("Smart", systemImage: "wand.and.stars")
-                        .font(.system(size: 9, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.7), in: Capsule())
+                        .foregroundStyle(Nyx.ember)
+                        .padding(8)
                 }
-                Text(collection.name)
-                    .font(.system(.subheadline, design: .rounded).weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
             }
-            .padding(12)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Nyx.panel)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Nyx.hairline))
+                    .offset(x: 6, y: -6)
+            )
+            .padding(.top, 6)
+            Text(collection.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            if let who = collection.displayName ?? collection.username {
+                Text("by \(who)").font(.caption).foregroundStyle(Nyx.dim).lineLimit(1)
+            }
         }
-        .frame(width: 160, height: 120)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.2), radius: 8, x: 0, y: 5)
+        .frame(width: width, alignment: .leading)
     }
 
-    private var fallback: some View {
-        LinearGradient(colors: [Nyx.glow, Nyx.glowAlt], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay(Image(systemName: "square.stack.3d.up").font(.title2).foregroundStyle(.white.opacity(0.7)))
+    private var blank: some View {
+        ZStack {
+            Nyx.panel
+            Image(systemName: "square.stack").font(.title2).foregroundStyle(Nyx.dim)
+        }
     }
 }

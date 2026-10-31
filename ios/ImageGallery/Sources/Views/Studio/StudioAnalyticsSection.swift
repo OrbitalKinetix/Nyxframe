@@ -1,86 +1,79 @@
 import Charts
 import SwiftUI
 
-/// Real server-side creator analytics (GET /api/me/stats), distinct from
-/// `StudioStatsHeader`'s pure client-side aggregation of already-loaded
-/// items -- this adds a 30-day new-viewer chart and a top-posts table the
-/// client-side totals alone can't produce. Mirrors the web app's
-/// StudioPage.jsx analytics section (round 1). Uses the system Charts
-/// framework (iOS 16+, matches this app's deployment target) rather than a
-/// hand-rolled shape, unlike the web version's inline SVG bars.
+/// Studio's dashboard, as on the website: totals (views, likes, saves,
+/// posts), new viewers over the last 30 days and the top posts.
 struct StudioAnalyticsSection: View {
+    let postCount: Int
     @State private var stats: CreatorStatsResponse?
-    @State private var isLoading = true
 
     var body: some View {
-        Group {
-            if let stats, !stats.dailyNewViewers.isEmpty || !stats.topPosts.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !stats.dailyNewViewers.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("New viewers, last 30 days").font(.subheadline.weight(.semibold))
-                            Chart(stats.dailyNewViewers) { day in
-                                BarMark(
-                                    x: .value("Day", DateFormatting.parse(day.day) ?? Date(), unit: .day),
-                                    y: .value("New viewers", day.newViewers)
-                                )
-                                .foregroundStyle(Color.accentColor)
-                            }
-                            .frame(height: 120)
-                            .chartXAxis {
-                                AxisMarks(values: .stride(by: .day, count: 7))
-                            }
-                        }
-                        .padding(12)
-                        .softCard()
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                CinemaStat(label: "Views", value: CinemaFormat.compact(stats?.totals.totalViews ?? 0))
+                CinemaStat(label: "Likes", value: CinemaFormat.compact(stats?.totals.totalLikes ?? 0))
+                CinemaStat(label: "Saves", value: CinemaFormat.compact(stats?.totals.totalSaves ?? 0))
+                CinemaStat(label: "Posts", value: "\(postCount)")
+            }
+            if let stats {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(stats.dailyNewViewers.reduce(0) { $0 + $1.newViewers })").font(Nyx.display(22))
+                        Text("new viewers in the last 30 days").font(.footnote).foregroundStyle(Nyx.mist)
                     }
-
-                    if !stats.topPosts.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Top posts").font(.subheadline.weight(.semibold))
-                            ForEach(stats.topPosts.prefix(10)) { post in
-                                HStack(spacing: 10) {
-                                    thumbnail(post.thumbUrl)
-                                    Text(post.title?.nilIfEmpty ?? "Untitled")
-                                        .font(.footnote)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text("\(post.views) views · \(post.likeCount) likes")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .padding(12)
-                        .softCard()
+                    Chart(stats.dailyNewViewers) { day in
+                        BarMark(x: .value("Day", DateFormatting.parse(day.day) ?? Date(), unit: .day), y: .value("New viewers", day.newViewers))
+                            .foregroundStyle(Color.accentColor)
+                            .cornerRadius(2)
                     }
+                    .chartXScale(domain: Calendar.current.date(byAdding: .day, value: -29, to: Date())! ... Date())
+                    .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()) } }
+                    .chartYAxis(.hidden)
+                    .frame(height: 130)
                 }
-            } else if isLoading {
-                ProgressView().frame(maxWidth: .infinity).padding()
+                .padding(14)
+                .nyxGlass(radius: Nyx.Radius.panel)
+
+                if !stats.topPosts.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Top posts").font(.headline)
+                        ForEach(Array(stats.topPosts.prefix(5).enumerated()), id: \.element.id) { index, post in
+                            NavigationLink { MediaDetailView(mediaId: post.id) } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(index + 1)").font(.headline).foregroundStyle(Nyx.dim).frame(width: 18)
+                                    thumbnail(post.thumbUrl)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(post.title?.nilIfEmpty ?? "Untitled").font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                                        Text("\(CinemaFormat.compact(post.views)) views · \(post.likeCount) likes · \(post.commentCount) comments")
+                                            .font(.caption).foregroundStyle(Nyx.dim).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(14)
+                    .nyxGlass(radius: Nyx.Radius.panel)
+                }
             }
         }
-        .task { await load() }
+        .task { stats = try? await GalleryAPIClient.shared.creatorStats() }
     }
 
     @ViewBuilder
     private func thumbnail(_ urlString: String?) -> some View {
-        if let urlString, let url = URL(string: urlString) {
-            CachedAsyncImage(url: url) { phase in
-                if case .success(let image) = phase {
-                    image.resizable().scaledToFill()
-                } else {
-                    Color.secondary.opacity(0.15)
+        Group {
+            if let urlString, let url = URL(string: urlString) {
+                CachedAsyncImage(url: url) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { Nyx.panel }
                 }
+            } else {
+                Nyx.panel
             }
-            .frame(width: 32, height: 32)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-        } else {
-            RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.15)).frame(width: 32, height: 32)
         }
-    }
-
-    private func load() async {
-        stats = try? await GalleryAPIClient.shared.creatorStats()
-        isLoading = false
+        .frame(width: 72, height: 40)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

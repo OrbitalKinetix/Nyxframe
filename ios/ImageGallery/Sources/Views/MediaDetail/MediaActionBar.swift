@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// A row of equal-width action tiles (like, save, share, more), with
-/// view/download/file-size counts demoted to a lighter caption line
-/// underneath (comment count stays visible via the Comments section
-/// header below, so isn't duplicated here).
+/// The pill row under a post's title, as on the website: like (with the
+/// count), save, collect, share and a menu with the rest.
 struct MediaActionBar: View {
     let media: MediaItem
     let isTogglingLike: Bool
@@ -15,66 +13,50 @@ struct MediaActionBar: View {
     let onDownload: () -> Void
 
     @State private var likeBounce = false
+    @State private var showingCollect = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                actionTile(
-                    icon: media.likedByMe == true ? "heart.fill" : "heart",
-                    caption: (media.likeCount ?? 0) > 0 ? "\(media.likeCount ?? 0)" : "Like",
-                    active: media.likedByMe == true,
-                    activeTint: .pink,
-                    action: onLike
-                )
-                .scaleEffect(likeBounce ? 1.12 : 1.0)
+                Button(action: onLike) {
+                    Label("\(media.likeCount ?? 0)", systemImage: media.likedByMe == true ? "heart.fill" : "heart")
+                }
+                .buttonStyle(CinemaPillStyle(active: media.likedByMe == true))
+                .scaleEffect(likeBounce ? 1.1 : 1.0)
                 .disabled(isTogglingLike)
                 .accessibilityLabel(media.likedByMe == true ? "Unlike" : "Like")
 
-                actionTile(
-                    icon: media.bookmarkedByMe == true ? "bookmark.fill" : "bookmark",
-                    caption: media.bookmarkedByMe == true ? "Saved" : "Save",
-                    active: media.bookmarkedByMe == true,
-                    activeTint: Color.accentColor,
-                    action: onBookmark
-                )
+                Button(action: onBookmark) {
+                    Label(media.bookmarkedByMe == true ? "Saved" : "Save", systemImage: media.bookmarkedByMe == true ? "bookmark.fill" : "bookmark")
+                }
+                .buttonStyle(CinemaPillStyle(active: media.bookmarkedByMe == true))
                 .disabled(isTogglingBookmark)
 
+                Button { showingCollect = true } label: {
+                    Label("Collect", systemImage: "square.stack")
+                }
+                .buttonStyle(CinemaPillStyle())
+
                 if let downloadUrl = media.downloadUrl, let url = URL(string: downloadUrl) {
-                    ShareLink(item: url) {
-                        tileLabel(icon: "square.and.arrow.up", caption: "Share", active: false, activeTint: .accentColor)
-                    }
-                    .buttonStyle(NyxPressStyle())
+                    ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(CinemaPillStyle())
                 }
 
                 Menu {
-                    Button {
-                        onOpenOriginal()
-                    } label: {
-                        Label("Open Original", systemImage: "arrow.up.forward.square")
-                    }
-                    Button {
-                        onDownload()
-                    } label: {
-                        Label("Download to Device", systemImage: "square.and.arrow.down")
-                    }
-                    Button(role: .destructive, action: onReport) {
-                        Label("Report", systemImage: "flag")
-                    }
+                    Button(action: onOpenOriginal) { Label("Open original", systemImage: "arrow.up.forward.square") }
+                    Button(action: onDownload) { Label("Download to device", systemImage: "square.and.arrow.down") }
+                    Button(role: .destructive, action: onReport) { Label("Report", systemImage: "flag") }
                 } label: {
-                    tileLabel(icon: "ellipsis", caption: "More", active: false, activeTint: .accentColor)
+                    Image(systemName: "ellipsis")
+                        .frame(width: 18, height: 18)
                 }
+                .buttonStyle(CinemaPillStyle())
                 .accessibilityLabel("More options")
             }
-
-            HStack(spacing: 14) {
-                Label("\(media.views ?? 0)", systemImage: "eye")
-                Label("\(media.downloads ?? 0)", systemImage: "arrow.down.circle")
-                if let fileSize = media.fileSize {
-                    Label(ByteCountFormatter.string(fromByteCount: Int64(fileSize), countStyle: .file), systemImage: "internaldrive")
-                }
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(Nyx.mist)
+        }
+        .sheet(isPresented: $showingCollect) {
+            CollectSheet(mediaId: media.id)
+                .presentationDetents([.medium, .large])
         }
         .onChange(of: media.likedByMe) { _ in
             withAnimation(.spring(response: 0.22, dampingFraction: 0.4)) { likeBounce = true }
@@ -83,32 +65,91 @@ struct MediaActionBar: View {
             }
         }
     }
+}
 
-    private func actionTile(icon: String, caption: String, active: Bool, activeTint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            tileLabel(icon: icon, caption: caption, active: active, activeTint: activeTint)
+/// Add or remove a post from your collections, or start a new one with it.
+struct CollectSheet: View {
+    let mediaId: Int
+    @Environment(\.dismiss) private var dismiss
+    @State private var collections: [CollectionSummary] = []
+    @State private var contains: Set<Int> = []
+    @State private var newName = ""
+    @State private var errorMessage: String?
+    @State private var loaded = false
+
+    private let api = GalleryAPIClient.shared
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        TextField("New collection", text: $newName)
+                        Button("Create") { Task { await create() } }
+                            .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                Section("Your collections") {
+                    if loaded && collections.isEmpty {
+                        Text("No collections yet.").foregroundStyle(Nyx.mist)
+                    }
+                    ForEach(collections) { c in
+                        Button { Task { await toggle(c) } } label: {
+                            HStack {
+                                Text(c.name).foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: contains.contains(c.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(contains.contains(c.id) ? Color.accentColor : Nyx.dim)
+                            }
+                        }
+                    }
+                }
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.red).font(.footnote)
+                }
+            }
+            .nyxScreen()
+            .navigationTitle("Collect")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await load() }
         }
-        .buttonStyle(NyxPressStyle())
     }
 
-    private func tileLabel(icon: String, caption: String, active: Bool, activeTint: Color) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
-            Text(caption)
-                .font(.system(.caption2, design: .rounded).weight(.bold))
-                .lineLimit(1)
+    private func load() async {
+        let mine = ((try? await api.collections(mine: true)) ?? []).filter { $0.isSmart != true }
+        collections = mine
+        var found: Set<Int> = []
+        for c in mine {
+            if let detail = try? await api.collectionDetail(id: c.id), (detail.media ?? []).contains(where: { $0.id == mediaId }) {
+                found.insert(c.id)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(active ? activeTint.opacity(0.18) : Color.primary.opacity(0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(active ? activeTint.opacity(0.5) : Nyx.hairline, lineWidth: 1)
-        )
-        .foregroundStyle(active ? activeTint : Color.primary)
+        contains = found
+        loaded = true
+    }
+
+    private func toggle(_ c: CollectionSummary) async {
+        let on = !contains.contains(c.id)
+        do {
+            try await api.setCollectionItem(collectionId: c.id, mediaId: mediaId, saved: on)
+            if on { contains.insert(c.id) } else { contains.remove(c.id) }
+            Haptics.light()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func create() async {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        do {
+            let c = try await api.createCollection(name: name, description: nil, isPublic: true, isSmart: false, filter: DiscoverFilterPayload())
+            try await api.setCollectionItem(collectionId: c.id, mediaId: mediaId, saved: true)
+            newName = ""
+            collections.insert(c, at: 0)
+            contains.insert(c.id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }

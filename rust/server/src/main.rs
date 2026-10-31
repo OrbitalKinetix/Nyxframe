@@ -66,6 +66,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/me/stats", get(brw::creator_stats))
         .route("/api/me/year-recap", get(brw::year_recap))
         .route("/api/me/likes", get(brw::feed_liked))
+        .route("/api/me/bookmarks", get(brw::feed_saved))
         .route("/api/feed/following", get(brw::feed_following))
         .route("/api/feed/signal", get(brw::feed_signal))
         .route("/api/feed/for-you", get(brw::feed_for_you))

@@ -280,6 +280,16 @@ pub async fn feed_following(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "media": rows, "limit": limit, "offset": offset })))
 }
 
+/// Posts the viewer saved (bookmarked), newest first.
+pub async fn feed_saved(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let id = uid(&user);
+    let max = req.app.settings.media_page_limit;
+    let (limit, offset) = (bounded_limit(req.qi("limit"), 60, max), bounded_offset(req.qi("offset")));
+    let rows = fetch_feed(&req, Some(id), |q| Some(format!("EXISTS (SELECT 1 FROM media_bookmarks mb WHERE mb.media_id=m.id AND mb.user_id={})", q.bind(id))), RECENT, limit, offset).await.map_err(query_failed)?;
+    Ok(Reply::ok(json!({ "media": rows, "limit": limit, "offset": offset })))
+}
+
 pub async fn feed_liked(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let id = uid(&user);

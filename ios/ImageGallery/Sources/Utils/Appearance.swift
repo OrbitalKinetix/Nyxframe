@@ -6,7 +6,7 @@ import UIKit
 /// mirrors what `frontend/src/utils/appearance.js` does for the web app, kept
 /// deliberately small since iOS only supports a handful of these settings.
 enum Appearance {
-    static let defaultAccentHex = "#37c9a7"
+    static let defaultAccentHex = "#e8455f"
 
     /// "spotlight" (the web default) and anything unrecognized render as the
     /// standard native layout; "mosaic" renders as the grid-first layout.

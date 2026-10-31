@@ -1,13 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// "Nocturne" -- the app's visual language, named for the goddess the
-/// product is named after. Night is the default mood: a deep indigo sky
-/// with a faint violet glow and a scattering of stars in dark mode, and a
-/// pale "dawn" lavender in light mode. The viewer's own accent color
-/// (`user_settings.accent_color`, applied via `.tint` at the root) stays
-/// the one saturated color on screen, so personalization still reads
-/// first.
+/// "Cinema" -- the app's visual language, shared with the website: a
+/// near-black screen, flat dark panels, poster rows and one warm ember
+/// accent (the viewer's own `accent_color` when they set one, applied via
+/// `.tint` at the root). Dark only.
 ///
 /// iOS-only on purpose: lives under Views/ (not Utils/, which the tvOS
 /// target also compiles), since the TV app has its own focus-driven look.
@@ -15,32 +12,38 @@ enum Nyx {
     // MARK: Palette
 
     /// Base of the backdrop gradient (top).
-    static let skyTop = dynamic(light: 0xF7F5FC, dark: 0x0A0A18)
+    static let skyTop = dynamic(light: 0x07080C, dark: 0x07080C)
     /// Base of the backdrop gradient (bottom).
-    static let skyBottom = dynamic(light: 0xECE8F7, dark: 0x15132E)
+    static let skyBottom = dynamic(light: 0x0A0B10, dark: 0x0A0B10)
     /// The soft glow behind headers -- moonlight in dark mode, a faint
     /// sunrise in light mode.
-    static let glow = dynamic(light: 0xD9CCF5, dark: 0x3B2C7A)
+    static let glow = dynamic(light: 0x3A1520, dark: 0x3A1520)
     /// Secondary glow, offset from `glow` so the backdrop never reads as a
     /// flat two-stop gradient.
-    static let glowAlt = dynamic(light: 0xC8E9F0, dark: 0x163A55)
+    static let glowAlt = dynamic(light: 0x2E1A12, dark: 0x2E1A12)
     /// Raised surface tint layered under the glass material.
-    static let surface = dynamic(light: 0xFFFFFF, dark: 0x1C1A38, lightAlpha: 0.72, darkAlpha: 0.66)
+    static let surface = dynamic(light: 0x12141C, dark: 0x12141C)
     /// Hairline used on every glass edge.
-    static let hairline = dynamic(light: 0x1B1640, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.09)
+    static let hairline = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.08)
     /// Muted text that still holds contrast on the backdrop.
-    static let mist = dynamic(light: 0x5F5A7A, dark: 0xA9A5C9)
+    static let mist = dynamic(light: 0x9AA1B5, dark: 0x9AA1B5)
     /// Stars -- only drawn in dark mode, but defined for both so callers
     /// don't need to branch.
-    static let star = dynamic(light: 0x8E86B8, dark: 0xF4F1FF)
+    static let star = dynamic(light: 0xF4F1FF, dark: 0xF4F1FF)
+    /// Raised panel (cards, rows of settings).
+    static let panel = dynamic(light: 0x141722, dark: 0x141722)
+    /// The second accent the website uses for kickers and gradients.
+    static let ember = dynamic(light: 0xFF8A5C, dark: 0xFF8A5C)
+    /// Dimmest text: timestamps, counts.
+    static let dim = dynamic(light: 0x6B7286, dark: 0x6B7286)
 
     // MARK: Shape
 
     enum Radius {
-        static let chip: CGFloat = 14
-        static let card: CGFloat = 22
-        static let panel: CGFloat = 28
-        static let hero: CGFloat = 32
+        static let chip: CGFloat = 999
+        static let card: CGFloat = 10
+        static let panel: CGFloat = 16
+        static let hero: CGFloat = 18
     }
 
     // MARK: Type
@@ -48,11 +51,11 @@ enum Nyx {
     /// Display type for screen headers -- rounded and heavy so the large
     /// titles feel like the app's own rather than stock UIKit.
     static func display(_ size: CGFloat = 32) -> Font {
-        .system(size: size, weight: .heavy, design: .rounded)
+        .system(size: size, weight: .bold, design: .default)
     }
 
     /// Small all-caps eyebrow labels above headers ("TONIGHT", "YOUR VAULT").
-    static let eyebrow: Font = .system(size: 11, weight: .bold, design: .rounded)
+    static let eyebrow: Font = .system(size: 11, weight: .bold, design: .default)
 
     private static func dynamic(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(uiColor: UIColor { traits in
@@ -115,11 +118,7 @@ struct NyxBackdrop: View {
         } else {
             ZStack {
                 LinearGradient(colors: [Nyx.skyTop, Nyx.skyBottom], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Nyx.glow.opacity(0.55), .clear], center: UnitPoint(x: 0.12, y: -0.05), startRadius: 10, endRadius: 420)
-                RadialGradient(colors: [Nyx.glowAlt.opacity(0.35), .clear], center: UnitPoint(x: 1.05, y: 0.32), startRadius: 10, endRadius: 360)
-                if showsStars && colorScheme == .dark {
-                    StarfieldView()
-                }
+                RadialGradient(colors: [Nyx.glow.opacity(0.7), .clear], center: UnitPoint(x: 0.15, y: -0.08), startRadius: 10, endRadius: 380)
             }
         }
     }
@@ -226,11 +225,7 @@ private struct NyxGlass: ViewModifier {
         content
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(Nyx.surface)
-                    )
+                    .fill(LinearGradient(colors: [Nyx.panel, Nyx.surface], startPoint: .top, endPoint: .bottom))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -284,7 +279,7 @@ struct NyxSectionHeader<Accessory: View>: View {
                         .foregroundStyle(Color.accentColor)
                 }
                 Text(title)
-                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .font(.title3.weight(.bold))
             }
             Spacer(minLength: 8)
             accessory()
@@ -314,15 +309,15 @@ struct NyxChip: View {
                 }
                 Text(title).lineLimit(1)
             }
-            .font(.system(.footnote, design: .rounded).weight(.semibold))
+            .font(.footnote.weight(.semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background {
                 if isSelected {
                     Capsule().fill(Color.accentColor)
                 } else {
-                    Capsule().fill(.ultraThinMaterial)
-                        .overlay(Capsule().strokeBorder(Nyx.hairline, lineWidth: 1))
+                    Capsule().fill(Color.clear)
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
                 }
             }
             .foregroundStyle(isSelected ? Color.white : Color.primary)
@@ -349,17 +344,11 @@ struct NyxPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.headline, design: .rounded))
+            .font(.headline)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(isEnabled
-                          ? AnyShapeStyle(LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                          : AnyShapeStyle(Color.secondary.opacity(0.3)))
-            )
+            .padding(.vertical, 14)
+            .background(Capsule().fill(isEnabled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.3))))
             .foregroundStyle(.white)
-            .shadow(color: Color.accentColor.opacity(isEnabled ? 0.35 : 0), radius: 14, x: 0, y: 6)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }

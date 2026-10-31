@@ -150,13 +150,8 @@ struct RootView: View {
         }
     }
 
-    private var colorScheme: ColorScheme? {
-        switch themeMode {
-        case "light": return .light
-        case "dark": return .dark
-        default: return nil
-        }
-    }
+    /// The cinema look is dark only, like the website.
+    private var colorScheme: ColorScheme? { .dark }
 
     private func updatePolling() {
         if session.currentUser != nil {

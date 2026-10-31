@@ -37,14 +37,13 @@ struct MediaDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 22) {
                 if let media = viewModel.media {
                     mediaViewer(media)
-                        .padding(.horizontal, 12)
 
                     infoPanel(media)
-                    commentsPanel
                     similarSection
+                    commentsPanel
                 } else if viewModel.isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity)
@@ -54,14 +53,14 @@ struct MediaDetailView: View {
                         .padding(.top, 40)
                 }
             }
-            .padding(.top, 8)
             .padding(.bottom, 32)
         }
         .background(ambientBackdrop)
         .hidesDock()
         .navigationTitle(viewModel.media?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .task {
             await viewModel.load()
             setUpVideoControllerIfNeeded()
@@ -136,30 +135,14 @@ struct MediaDetailView: View {
         }
     }
 
-    // MARK: Nocturne layout
+    // MARK: Theatre layout
 
-    /// "Ambient mode": the post's own thumbnail, blown up and blurred into
-    /// a glow behind the page, so every post tints the sky it sits on.
+    /// The theatre: black around the stage, the page's usual dark below.
     private var ambientBackdrop: some View {
-        ZStack(alignment: .top) {
-            NyxBackdrop(showsStars: false)
-            if let urlString = viewModel.media?.thumbUrl, viewModel.media?.locked != true, let url = URL(string: urlString) {
-                CachedAsyncImage(url: url) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(height: 560)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .blur(radius: 70)
-                .opacity(0.55)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
+        VStack(spacing: 0) {
+            Color.black.frame(height: 340)
+            LinearGradient(colors: [.black, Nyx.skyTop], startPoint: .top, endPoint: .bottom).frame(height: 120)
+            Nyx.skyTop
         }
         .ignoresSafeArea()
     }
@@ -167,27 +150,20 @@ struct MediaDetailView: View {
     private func infoPanel(_ media: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                if let eyebrow = metaLine(media) {
-                    Text(eyebrow.uppercased())
-                        .font(Nyx.eyebrow)
-                        .tracking(1.2)
-                        .foregroundStyle(Color.accentColor)
-                }
                 Text(media.title?.nilIfEmpty ?? "Untitled")
-                    .font(Nyx.display(26))
+                    .font(Nyx.display(24))
                     .fixedSize(horizontal: false, vertical: true)
+                Text(statsLine(media))
+                    .font(.footnote)
+                    .foregroundStyle(Nyx.mist)
             }
 
             UploaderRow(media: media)
 
-            // Only once there are at least 2 (the viewer's own heartbeat
-            // always counts as 1, so "viewing now: 1" would just describe
-            // the viewer to themselves) -- matches web's `viewingNow >= 2`
-            // gate exactly.
             if let viewingNow = viewModel.viewingNow, viewingNow >= 2 {
-                Label("\(viewingNow) people viewing this now", systemImage: "eye")
+                Label("\(viewingNow) people watching now", systemImage: "eye")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(Nyx.mist)
+                    .foregroundStyle(Nyx.ember)
             }
 
             MediaActionBar(
@@ -201,27 +177,37 @@ struct MediaDetailView: View {
                 onDownload: { viewModel.downloadToDevice() }
             )
 
-            if let description = media.description, !description.isEmpty {
-                Text(description)
-                    .font(.callout)
-                    .foregroundStyle(Color.primary.opacity(0.9))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let tags = media.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.system(.caption, design: .rounded).weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.accentColor.opacity(0.12), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
+            // Description card, like the website's: stats line, text, tags.
+            VStack(alignment: .leading, spacing: 10) {
+                if let eyebrow = metaLine(media) {
+                    Text(eyebrow).font(.footnote.weight(.semibold)).foregroundStyle(Nyx.mist)
+                }
+                if let description = media.description, !description.isEmpty {
+                    Text(description)
+                        .font(.callout)
+                        .foregroundStyle(Color.primary.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("No description.").font(.callout).foregroundStyle(Nyx.dim)
+                }
+                if let tags = media.tags, !tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(tags, id: \.self) { tag in
+                                Text("#\(tag)")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Nyx.skyTop, in: Capsule())
+                                    .foregroundStyle(Nyx.mist)
+                            }
                         }
                     }
                 }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nyxGlass(radius: 12)
 
             ReactionTray(reactions: viewModel.reactions) { emoji in
                 Task { await viewModel.react(emoji: emoji) }
@@ -231,45 +217,70 @@ struct MediaDetailView: View {
                 PersonalTagsSection(viewModel: viewModel)
             }
 
-            // Owner-only, same gate as the Edit toolbar button above.
             if let viewerId = session.currentUser?.id, media.userId == viewerId {
                 DisclosureGroup("Edit history") {
                     MediaEditHistoryView(viewModel: viewModel)
                         .padding(.top, 8)
                 }
                 .font(.subheadline.weight(.semibold))
+                .tint(Nyx.mist)
             }
         }
-        .padding(18)
-        .nyxGlass(radius: Nyx.Radius.panel)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
     }
 
     private var commentsPanel: some View {
-        CommentsSection(viewModel: viewModel)
-            .padding(18)
-            .nyxGlass(radius: Nyx.Radius.panel)
-            .padding(.horizontal, 12)
+        VStack(alignment: .leading, spacing: 12) {
+            Rectangle().fill(Nyx.hairline).frame(height: 1)
+            CommentsSection(viewModel: viewModel)
+        }
+        .padding(.horizontal, 16)
     }
 
+    /// "Up next": the related posts as a list, like the website's sidebar.
     @ViewBuilder
     private var similarSection: some View {
         if !viewModel.similar.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                NyxSectionHeader(eyebrow: "Constellation", title: "More like this") {
-                    // Reuses the already-stored perceptual hash rather than
-                    // re-uploading this post's own image -- image posts
-                    // only, same restriction the backend's visual-similar
-                    // route enforces (videos have no fingerprint).
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Up next").font(.title3.weight(.bold))
+                    Spacer()
                     if viewModel.media?.isVideo == false {
-                        NavigationLink("Find visually similar") { VisualSearchView(seedMediaId: viewModel.mediaId) }
-                            .font(.system(.footnote, design: .rounded).weight(.semibold))
+                        NavigationLink("Looks similar") { VisualSearchView(seedMediaId: viewModel.mediaId) }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Nyx.mist)
                     }
                 }
-                SimilarMediaRail(items: viewModel.similar)
+                ForEach(viewModel.similar.prefix(8)) { item in
+                    NavigationLink { MediaDetailView(mediaId: item.id) } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            CinemaPosterImage(item: item)
+                                .frame(width: 150, height: 84)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title?.nilIfEmpty ?? "Untitled")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(CinemaFormat.byline(item)).font(.caption).foregroundStyle(Nyx.dim).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NyxPressStyle(scale: 0.98))
+                }
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 16)
         }
+    }
+
+    /// "1.2K views · 3 days ago"
+    private func statsLine(_ media: MediaItem) -> String {
+        var parts = ["\(CinemaFormat.compact(media.views ?? 0)) views"]
+        if media.createdAt != nil { parts.append(DateFormatting.relative(media.createdAt)) }
+        return parts.joined(separator: " · ")
     }
 
     /// "Wallpapers · 3 days ago", from whichever of the two is known.
@@ -420,10 +431,10 @@ struct MediaDetailView: View {
     private func mediaViewer(_ media: MediaItem) -> some View {
         if media.locked == true {
             VStack(spacing: 14) {
-                Image(systemName: "moon.haze.fill")
+                Image(systemName: "eye.slash")
                     .font(.system(size: 40))
                     .foregroundStyle(Color.accentColor)
-                Text("This 18+ post is veiled until you verify your age.")
+                Text("This post is marked 18+. Verify your age to view it.")
                     .font(.callout)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Nyx.mist)
@@ -432,12 +443,12 @@ struct MediaDetailView: View {
                     .frame(maxWidth: 220)
             }
             .padding(24)
-            .frame(maxWidth: .infinity, minHeight: 260)
-            .nyxGlass(radius: Nyx.Radius.hero)
+            .frame(maxWidth: .infinity, minHeight: 240)
+            .background(Color.black)
         } else if media.isVideo, let player = videoController {
             AuthenticatedVideoPlayer(controller: player)
                 .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: Nyx.Radius.panel, style: .continuous))
+                .background(Color.black)
                 .overlay(alignment: .topTrailing) {
                     HStack(spacing: 6) {
                         qualityMenu
@@ -445,7 +456,6 @@ struct MediaDetailView: View {
                     }
                     .padding(10)
                 }
-                .shadow(color: .black.opacity(0.35), radius: 24, x: 0, y: 14)
         } else if let urlString = media.previewUrl?.nilIfEmpty ?? media.url, let url = URL(string: urlString) {
             // `previewUrl` is a server-resized/recompressed WEBP (capped at
             // 1920px), not the raw original `url` — this inline viewer is
@@ -460,12 +470,11 @@ struct MediaDetailView: View {
                 // page stays reachable.
                 .frame(maxHeight: 540)
                 .frame(maxWidth: .infinity)
+                .background(Color.black)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: Nyx.Radius.panel, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     expandButton.padding(10)
                 }
-                .shadow(color: .black.opacity(0.35), radius: 24, x: 0, y: 14)
         }
     }
 

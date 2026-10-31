@@ -2,11 +2,11 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// The four places the dock can take you. Creating isn't one of them --
-/// it's an action, so the dock's center orb opens it as a sheet over
-/// whatever you were looking at instead of making it a destination you
-/// have to leave.
+/// The app's destinations. Home, Watch, Inbox and Library sit in the tab
+/// bar; You opens from the avatar in the Home header. Uploading is an
+/// action (the bar's center button), not a destination.
 enum AppTab: String, CaseIterable, Identifiable {
+    case home
     case explore
     case library
     case inbox
@@ -16,7 +16,8 @@ enum AppTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .explore: return "Explore"
+        case .home: return "Home"
+        case .explore: return "Watch"
         case .library: return "Library"
         case .inbox: return "Inbox"
         case .you: return "You"
@@ -25,18 +26,20 @@ enum AppTab: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .explore: return "sparkles"
+        case .home: return "house"
+        case .explore: return "play.rectangle"
         case .library: return "books.vertical"
-        case .inbox: return "tray"
+        case .inbox: return "bell"
         case .you: return "person.crop.circle"
         }
     }
 
     var selectedIcon: String {
         switch self {
-        case .explore: return "sparkles"
+        case .home: return "house.fill"
+        case .explore: return "play.rectangle.fill"
         case .library: return "books.vertical.fill"
-        case .inbox: return "tray.fill"
+        case .inbox: return "bell.fill"
         case .you: return "person.crop.circle.fill"
         }
     }
@@ -64,8 +67,8 @@ struct AppShellView: View {
     @EnvironmentObject private var unreadCounts: UnreadCountsService
 
     @StateObject private var dock = DockController()
-    @State private var selection: AppTab = .explore
-    @State private var mounted: Set<AppTab> = [.explore]
+    @State private var selection: AppTab = .home
+    @State private var mounted: Set<AppTab> = [.home]
     /// Bumped when the already-selected tab is tapped again, which
     /// rebuilds that tab's stack -- back to its root, scrolled to the top.
     @State private var stackIds: [AppTab: UUID] = [:]
@@ -92,7 +95,7 @@ struct AppShellView: View {
         .environment(\.dockController, dock)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsDock {
-                OrbitDock(
+                CinemaTabBar(
                     selection: selection,
                     inboxBadge: unreadCounts.notifications + unreadCounts.messages,
                     onSelect: select,
@@ -140,6 +143,7 @@ struct AppShellView: View {
     @ViewBuilder
     private func root(for tab: AppTab) -> some View {
         switch tab {
+        case .home: CinemaHomeView(onOpenYou: { select(.you) }, onCreate: { showingCreate = true })
         case .explore: ExploreRoot()
         case .library: LibraryView()
         case .inbox: InboxView(segment: $inboxSegment)
@@ -160,8 +164,8 @@ struct AppShellView: View {
     private func route(to destination: QuickActionRouter.Destination) {
         switch destination {
         case .discover:
-            mounted.insert(.explore)
-            selection = .explore
+            mounted.insert(.home)
+            selection = .home
         case .messages:
             inboxSegment = .messages
             mounted.insert(.inbox)
@@ -206,7 +210,7 @@ private struct DockControllerKey: EnvironmentKey {
 }
 
 private struct DockTabKey: EnvironmentKey {
-    static let defaultValue: AppTab = .explore
+    static let defaultValue: AppTab = .home
 }
 
 private struct TabIsActiveKey: EnvironmentKey {

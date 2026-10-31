@@ -627,6 +627,14 @@ extension GalleryAPIClient {
         try await requestJSON("/api/collections/\(id)", requiresAuth: false)
     }
 
+    struct CollectionItemBody: Encodable { var mediaId: Int; var saved: Bool }
+
+    /// Adds a post to (or removes it from) one of your collections.
+    func setCollectionItem(collectionId: Int, mediaId: Int, saved: Bool) async throws {
+        struct Response: Decodable { var collection: CollectionSummary? }
+        let _: Response = try await requestJSON("/api/collections/\(collectionId)/items", body: CollectionItemBody(mediaId: mediaId, saved: saved))
+    }
+
     func savedSearches() async throws -> [SavedSearch] {
         let response: SavedSearchesResponse = try await requestJSON("/api/saved-searches")
         return response.savedSearches
