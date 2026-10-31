@@ -19,6 +19,10 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_BITCODE: "NO"
     DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+    # The Rust core (RustCore/NyxframeCore.xcframework) ships arm64
+    # simulator slices only.
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
   configs:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: "-Onone"
