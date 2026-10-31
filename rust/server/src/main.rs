@@ -210,32 +210,41 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/upload", get(pages::upload))
         .route("/site/site.css", get(pages::css))
         .route("/site/site.js", get(pages::js))
+        .route("/site/app.js", get(pages::app_js))
+        .route("/following", get(pages::feeds::following))
+        .route("/liked", get(pages::feeds::liked))
+        .route("/for-you", get(pages::feeds::for_you))
+        .route("/media/{media_id}/similar", get(pages::feeds::similar))
+        .route("/visual-search", get(pages::feeds::visual_search))
+        .route("/users", get(pages::social::users))
+        .route("/friends", get(pages::social::friends))
+        .route("/notifications", get(pages::social::notifications))
+        .route("/messages", get(pages::social::messages))
+        .route("/collections", get(pages::social::collections))
+        .route("/collections/{collection_id}", get(pages::social::collection))
+        .route("/studio", get(pages::studio::studio))
+        .route("/settings", get(pages::settings::settings))
+        .route("/admin", get(pages::admin::admin))
+        .route("/status", get(pages::info::status))
+        .route("/api-docs", get(pages::info::api_docs))
+        .route("/other-projects", get(pages::info::other_projects))
+        .route("/year-recap", get(pages::info::year_recap))
+        .route("/profile", get(pages::info::my_profile))
+        .route("/favicon.ico", get(pages::info::static_file))
+        .route("/apple-touch-icon.png", get(pages::info::static_file))
+        .route("/pwa-192.png", get(pages::info::static_file))
+        .route("/pwa-512.png", get(pages::info::static_file))
+        .route("/manifest.webmanifest", get(pages::info::static_file))
+        .route("/service-worker.js", get(pages::info::static_file))
+        .route("/site/img/{name}", get(pages::info::static_file))
 }
 
-/// Non-API GETs: the built SPA (crawlers get an Open Graph preview for /media/:id).
+/// Anything unmatched: JSON 404 for the API, the site's 404 page otherwise.
 async fn fallback(req: http::Req) -> http::R<http::Reply> {
     if req.method != axum::http::Method::GET || req.path.starts_with("/api/") {
         return Err(http::Reply::err(404, "Not found"));
     }
-    if let Some(id) = req.path.strip_prefix("/media/").and_then(|i| i.parse::<i64>().ok()) {
-        if routes::feeds::is_crawler(req.header("user-agent")) {
-            if let Some(html) = routes::feeds::media_preview(&req, id).await {
-                return Ok(http::Reply::html(html));
-            }
-        }
-    }
-    let root = format!("{}/react", req.app.settings.static_dir);
-    let rel = match req.path.as_str() {
-        "/favicon.ico" | "/service-worker.js" => req.path[1..].to_string(),
-        p if p.starts_with("/static/react/") && !p.contains("..") => p["/static/react/".len()..].to_string(),
-        _ => "index.html".into(),
-    };
-    let path = format!("{root}/{rel}");
-    let path = if media_files::exists(&path) { path } else { format!("{root}/index.html") };
-    let ctype = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-    let hashed = rel.starts_with("assets/") && rel.rsplit_once('-').is_some();
-    let cc = if hashed { "public, max-age=31536000, immutable" } else if rel == "index.html" || rel.ends_with("service-worker.js") { "no-cache" } else { "public, max-age=300" };
-    serve::file_reply(&req, &path, &ctype, &[("Cache-Control", cc.to_string())], false).await
+    pages::not_found(&req).await
 }
 
 #[tokio::main]

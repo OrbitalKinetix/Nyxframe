@@ -80,7 +80,6 @@ pub struct Settings {
     pub smtp_from_email: String,
     pub smtp_use_tls: bool,
     pub gh_token: String,
-    pub static_dir: String,
 }
 
 impl Settings {
@@ -152,7 +151,6 @@ impl Settings {
             smtp_from_email: env_or("SMTP_FROM_EMAIL", ""),
             smtp_use_tls: env_b("SMTP_USE_TLS", true),
             gh_token: env_or("GH_TOKEN", ""),
-            static_dir: env_or("GALLERY_STATIC_DIR", "/static"),
         }
     }
 }

@@ -1,0 +1,726 @@
+// Nyxframe app pages: notifications, messages, collections, Studio,
+// Settings, Admin and the smaller interactive bits (follow, friends,
+// report, collect). Pages are rendered by the server; this wires them up.
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const signedIn = !!document.body.dataset.signedIn;
+  const me = Number(document.body.dataset.userId || 0);
+  const api = async (path, opts = {}) => {
+    const init = { method: opts.method || "GET", headers: {}, credentials: "same-origin" };
+    if (opts.json !== undefined) { init.method = opts.method || "POST"; init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.json); }
+    if (opts.body !== undefined) { init.method = opts.method || "POST"; init.body = opts.body; }
+    const r = await fetch(path, init);
+    let data = null;
+    try { data = await r.json(); } catch (_) {}
+    if (!r.ok) throw new Error((data && data.detail) || `Request failed (${r.status})`);
+    return data;
+  };
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const boot = (() => { try { return JSON.parse(($("#boot") || {}).textContent || "{}"); } catch (_) { return {}; } })();
+  const ago = (ts) => {
+    if (!ts) return "";
+    const t = Date.parse(String(ts).replace(" ", "T") + (/[zZ+]/.test(String(ts).slice(19)) ? "" : "Z"));
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+    return new Date(t).toLocaleDateString();
+  };
+  const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.floor(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n || 0));
+  const bytes = (n) => (n >= 2 ** 40 ? `${(n / 2 ** 40).toFixed(2)} TB` : n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.round((n || 0) / 1024)} KB`);
+  const initials = (n) => (String(n || "?").match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
+  const avatar = (u, cls = "") => u && u.avatar_url ? `<img class="avatar ${cls}" src="${esc(u.avatar_url)}" alt="" loading="lazy">` : `<span class="avatar ${cls}">${esc(initials(u && (u.display_name || u.username)))}</span>`;
+  const card = (m) => {
+    const img = m.thumb_url || m.preview_url;
+    const who = m.display_name || m.username || "";
+    return `<a class="card" href="/media/${m.id}"><div class="poster${m.locked ? " locked" : ""}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ""}${m.locked ? '<div class="lock">18+</div>' : ""}${m.media_kind === "video" ? '<span class="badge play">▶</span>' : ""}</div><div class="t">${esc(m.title || "Untitled")}</div><div class="s">${esc(who)} · ${compact(m.views)} views</div></a>`;
+  };
+  const grid = (items) => (items && items.length ? `<div class="grid">${items.map(card).join("")}</div>` : '<div class="empty">Nothing found.</div>');
+
+  // Toasts.
+  const toastBox = document.createElement("div");
+  toastBox.className = "toasts";
+  document.body.appendChild(toastBox);
+  const toast = (msg, kind = "") => {
+    const t = document.createElement("div");
+    t.className = `toast ${kind}`;
+    t.textContent = msg;
+    toastBox.appendChild(t);
+    setTimeout(() => t.classList.add("out"), 3200);
+    setTimeout(() => t.remove(), 3700);
+  };
+  const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, "bad"); } };
+  const needLogin = () => { location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`; };
+
+  // Service worker (web push only).
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+
+  // Site announcement banner.
+  api("/api/site/announcement").then((a) => {
+    const msg = a && a.announcement_active && a.announcement_message;
+    if (!msg) return;
+    const key = `nyx.ann.${msg.length}.${msg.slice(0, 24)}`;
+    try { if (localStorage.getItem(key)) return; } catch (_) {}
+    const b = document.createElement("div");
+    b.className = `announce ${esc(a.announcement_level || "info")}`;
+    b.innerHTML = `<span>${esc(msg)}</span><button aria-label="Dismiss">×</button>`;
+    b.querySelector("button").onclick = () => { b.remove(); try { localStorage.setItem(key, "1"); } catch (_) {} };
+    document.body.prepend(b);
+  }).catch(() => {});
+
+  // ---- notifications bell + unread dots ----
+  const noteText = (n) => {
+    const who = n.actor_display_name || n.actor_username || "Someone";
+    const what = { like: "liked your post", comment: "commented on your post", reply: "replied to your comment", follow: "started following you", friend_request: "sent you a friend request", friend_accept: "accepted your friend request", message: "sent you a message", mention: "mentioned you", upload: "posted something new", saved_search: "matched one of your saved searches", reaction: "reacted to your post" }[n.kind] || "sent you an update";
+    const href = n.media_id ? `/media/${n.media_id}` : n.kind === "message" ? `/messages?user=${n.actor_id}` : /^friend/.test(n.kind) ? "/friends" : n.actor_username ? `/users/${n.actor_username}` : "/notifications";
+    return { text: `${who} ${what}`, href };
+  };
+  const bell = $(".menu.bell");
+  const refreshDots = async () => {
+    if (!signedIn) return;
+    try {
+      const c = await api("/api/notifications/unread-count");
+      const d = $("#bell-dot");
+      if (d) { d.hidden = !c.unread_count; d.textContent = c.unread_count > 9 ? "9+" : c.unread_count || ""; }
+    } catch (_) {}
+    try {
+      const t = await api("/api/messages/threads");
+      const n = (t.threads || []).reduce((a, x) => a + (x.unread_count || 0), 0);
+      const d = $("#msg-dot");
+      if (d) { d.hidden = !n; d.textContent = n > 9 ? "9+" : n || ""; }
+    } catch (_) {}
+  };
+  if (signedIn) { refreshDots(); setInterval(() => { if (!document.hidden) refreshDots(); }, 60000); }
+  if (bell) {
+    const btn = $("button.iconbtn", bell);
+    btn.addEventListener("click", guard(async (e) => {
+      e.stopPropagation();
+      $$(".menu.open").forEach((m) => m !== bell && m.classList.remove("open"));
+      bell.classList.toggle("open");
+      if (!bell.classList.contains("open")) return;
+      const d = await api("/api/notifications?limit=12");
+      const list = $("#bell-list");
+      list.innerHTML = (d.notifications || []).length ? d.notifications.map((n) => { const t = noteText(n); return `<a class="note${n.read_at ? "" : " unread"}" href="${t.href}" data-note="${n.id}"><span class="avatar">${esc(initials(n.actor_display_name || n.actor_username))}</span><div><b>${esc(t.text)}</b>${n.preview ? `<p>${esc(n.preview.slice(0, 120))}</p>` : ""}<span class="dim">${ago(n.created_at)}</span></div></a>`; }).join("") : '<p class="dim">You\'re all caught up.</p>';
+    }));
+    $("#bell-panel").addEventListener("click", (e) => e.stopPropagation());
+  }
+  document.addEventListener("click", (e) => {
+    const n = e.target.closest("[data-note]");
+    if (n && n.classList.contains("unread")) navigator.sendBeacon ? fetch(`/api/notifications/${n.dataset.note}/read`, { method: "POST", credentials: "same-origin", keepalive: true }) : null;
+  });
+  $$("[data-read-all]").forEach((b) => b.addEventListener("click", guard(async () => {
+    await api("/api/notifications/read-all", { json: {} });
+    $$(".note.unread").forEach((n) => n.classList.remove("unread"));
+    refreshDots();
+  })));
+
+  // ---- follow / friends / block (any page) ----
+  document.addEventListener("click", guard(async (e) => {
+    const f = e.target.closest("[data-follow]");
+    if (f) {
+      if (!signedIn) return needLogin();
+      const on = f.dataset.on !== "true";
+      const d = await api(`/api/users/${f.dataset.follow}/follow`, { json: { following: on } });
+      f.dataset.on = String(d.following);
+      f.textContent = d.following ? "Following" : "Follow";
+      f.classList.toggle("primary", !d.following);
+      const fc = $("[data-follower-count]");
+      if (fc && d.follower_count != null) fc.textContent = d.follower_count;
+      return;
+    }
+    const fr = e.target.closest("[data-friend-respond]");
+    if (fr) {
+      await api(`/api/friends/requests/${fr.dataset.friendRespond}`, { json: { action: fr.dataset.action } });
+      toast(fr.dataset.action === "accept" ? "You're now friends." : "Done.", "good");
+      setTimeout(() => location.reload(), 500);
+      return;
+    }
+    const fq = e.target.closest("[data-friend-request]");
+    if (fq) {
+      const d = await api(`/api/users/${fq.dataset.friendRequest}/friend-request`, { json: {} });
+      fq.textContent = d.status === "friends" ? "Friends" : "Request sent";
+      fq.disabled = true;
+      return;
+    }
+    const bl = e.target.closest("[data-block]");
+    if (bl) {
+      const kind = bl.dataset.kind || "block";
+      const active = bl.dataset.active !== "true";
+      if (active && kind === "block" && !confirm("Block this person? They won't be able to see your posts or message you.")) return;
+      await api(`/api/users/${bl.dataset.block}/block`, { json: { kind, active } });
+      toast(active ? (kind === "block" ? "Blocked." : "Muted.") : "Undone.", "good");
+      setTimeout(() => location.reload(), 500);
+    }
+  }));
+
+  // ---- watch page: collect, report, delete comment ----
+  const collectBtn = $("[data-collect]");
+  if (collectBtn) {
+    const mid = Number(collectBtn.dataset.collect);
+    const menu = collectBtn.parentElement;
+    collectBtn.addEventListener("click", guard(async (e) => {
+      e.stopPropagation();
+      if (!signedIn) return needLogin();
+      menu.classList.toggle("open");
+      if (!menu.classList.contains("open")) return;
+      const box = $(".panel", menu);
+      const d = await api("/api/collections?mine=true");
+      const own = (d.collections || []).filter((c) => !c.is_smart);
+      box.innerHTML = `${own.map((c) => `<label class="check"><input type="checkbox" data-cid="${c.id}"> ${esc(c.name)}</label>`).join("") || '<p class="dim">No collections yet.</p>'}<form class="inline" id="quick-coll"><input name="name" placeholder="New collection" maxlength="100" required><button class="btn sm">Add</button></form>`;
+      // Mark the ones that already contain this post.
+      await Promise.all(own.map(async (c) => {
+        try { const det = await api(`/api/collections/${c.id}`); if ((det.media || []).some((m) => m.id === mid)) $(`[data-cid="${c.id}"]`, box).checked = true; } catch (_) {}
+      }));
+      $$("input[data-cid]", box).forEach((cb) => cb.addEventListener("change", guard(async () => {
+        await api(`/api/collections/${cb.dataset.cid}/items`, { json: { media_id: mid, saved: cb.checked } });
+        toast(cb.checked ? "Added to collection." : "Removed.", "good");
+      })));
+      $("#quick-coll", box).addEventListener("submit", guard(async (ev) => {
+        ev.preventDefault();
+        const name = new FormData(ev.target).get("name");
+        const c = await api("/api/collections", { json: { name, is_public: true } });
+        await api(`/api/collections/${c.collection.id}/items`, { json: { media_id: mid, saved: true } });
+        toast(`Saved to ${name}.`, "good");
+        menu.classList.remove("open");
+      }));
+    }));
+    $(".panel", menu).addEventListener("click", (e) => e.stopPropagation());
+  }
+  const reportBtn = $("[data-report]");
+  if (reportBtn) reportBtn.addEventListener("click", guard(async () => {
+    if (!signedIn) return needLogin();
+    const reason = prompt("What's wrong with this post? (spam, harassment, illegal, mislabeled 18+, other)");
+    if (!reason) return;
+    await api(`/api/media/${reportBtn.dataset.report}/report`, { json: { reason: reason.slice(0, 40), details: reason } });
+    toast("Thanks — an admin will take a look.", "good");
+  }));
+  $$("[data-delete-comment]").forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!confirm("Delete this comment?")) return;
+    await api(`/api/comments/${b.dataset.deleteComment}`, { method: "DELETE" });
+    b.closest(".comment").remove();
+  })));
+  $$("[data-delete-post]").forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!confirm("Delete this post? You can restore it from Studio.")) return;
+    await api(`/api/media/${b.dataset.deletePost}`, { method: "DELETE" });
+    location.href = "/studio";
+  })));
+
+  // ---- app downloads ----
+  $$("[data-ipa]").forEach((a) => a.addEventListener("click", guard(async (e) => {
+    e.preventDefault();
+    a.classList.add("busy");
+    const old = a.innerHTML;
+    a.textContent = "Fetching…";
+    try {
+      for (let i = 0; i < 40; i++) {
+        const r = await fetch(a.href, { credentials: "same-origin" });
+        const type = r.headers.get("content-type") || "";
+        if (r.ok && !type.includes("json")) {
+          const blob = await r.blob();
+          const name = ((r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/) || [])[1] || "app.ipa";
+          const u = URL.createObjectURL(blob);
+          const l = document.createElement("a");
+          l.href = u; l.download = name; l.click();
+          setTimeout(() => URL.revokeObjectURL(u), 10000);
+          return;
+        }
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok && r.status !== 202) throw new Error(d.detail || "Download failed.");
+        await new Promise((res) => setTimeout(res, 3000));
+      }
+      throw new Error("Still preparing — try again in a minute.");
+    } finally { a.innerHTML = old; a.classList.remove("busy"); }
+  })));
+
+  const page = ($("[data-page]") || {}).dataset ? $("[data-page]").dataset.page : "";
+
+  // ---- visual search ----
+  if (page === "visual") {
+    const form = $("#visual"), drop = $(".drop", form), input = $("input[type=file]", form), err = $(".err", form), out = $("#visual-results");
+    const run = guard(async (file) => {
+      if (!file) return;
+      err.textContent = "";
+      $("span", drop).textContent = `Searching with ${file.name}…`;
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const d = await api("/api/search/visual", { body: fd });
+        out.innerHTML = `<h2 class="sub">${(d.media || []).length} look-alikes</h2>${grid(d.media)}`;
+      } catch (x) { err.textContent = x.message; }
+      $("span", drop).textContent = "Drop another image or click to choose";
+    });
+    drop.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => run(input.files[0]));
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); run(e.dataTransfer.files[0]); });
+    document.addEventListener("paste", (e) => { const f = [...(e.clipboardData || {}).files || []][0]; if (f) run(f); });
+  }
+
+  // ---- messages ----
+  if (page === "messages") {
+    let threads = boot.threads || [], groups = boot.groups || [];
+    const friends = boot.friends || [];
+    let current = null, timer = null, lastId = 0;
+    const listEl = $("#thread-list"), msgs = $("#msgs"), head = $("#convo-head"), composer = $("#composer"), filter = $("#thread-filter");
+    const renderList = () => {
+      const q = (filter.value || "").toLowerCase();
+      const seen = new Set(threads.map((t) => t.user_id));
+      const extra = friends.filter((f) => !seen.has(f.id)).map((f) => ({ user_id: f.id, username: f.username, display_name: f.display_name, avatar_url: f.avatar_url, last_message: "", friend: true }));
+      const rows = [
+        ...groups.map((g) => ({ kind: "group", id: g.id, name: g.display_name, sub: g.last_message || `${(g.members || []).length} members` })),
+        ...threads.concat(extra).map((t) => ({ kind: "dm", id: t.user_id, name: t.display_name || t.username, u: t, sub: t.last_message ? `${t.last_sender_id === me ? "You: " : ""}${t.last_message}` : "Say hi", unread: t.unread_count, online: t.is_online, at: t.last_message_at })),
+      ].filter((r) => !q || r.name.toLowerCase().includes(q));
+      listEl.innerHTML = rows.map((r) => `<button class="thread${current && current.kind === r.kind && current.id === r.id ? " on" : ""}" data-kind="${r.kind}" data-id="${r.id}">${r.kind === "group" ? `<span class="avatar">${esc(initials(r.name))}</span>` : avatar(r.u)}${r.online ? '<i class="online"></i>' : ""}<div><b>${esc(r.name)}</b><span>${esc(String(r.sub).slice(0, 60))}</span></div>${r.unread ? `<em>${r.unread}</em>` : r.at ? `<small>${ago(r.at)}</small>` : ""}</button>`).join("") || '<p class="dim pad">No conversations yet. Make friends to message them.</p>';
+    };
+    const bubble = (m) => {
+      const mine = m.sender_id === me;
+      return `<div class="bubble${mine ? " mine" : ""}" data-mid="${m.id}">${!mine && current.kind === "group" ? `<b>${esc(m.display_name || m.username)}</b>` : ""}<p>${esc(m.body)}</p><span>${ago(m.created_at)}</span></div>`;
+    };
+    const load = async (scroll) => {
+      if (!current) return;
+      const path = current.kind === "group" ? `/api/threads/${current.id}/messages` : `/api/messages/${current.id}`;
+      const d = await api(path);
+      const list = d.messages || [];
+      const newest = list.length ? list[list.length - 1].id : 0;
+      if (newest === lastId && !scroll) return;
+      lastId = newest;
+      const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+      msgs.innerHTML = list.length ? list.map(bubble).join("") : '<div class="empty"><p>No messages yet.</p></div>';
+      if (scroll || atBottom) msgs.scrollTop = msgs.scrollHeight;
+    };
+    const open = guard(async (kind, id) => {
+      current = { kind, id: Number(id) };
+      lastId = 0;
+      document.querySelector(".chat").classList.add("in-convo");
+      if (kind === "group") {
+        const g = groups.find((x) => x.id === current.id) || { display_name: "Group", members: [] };
+        head.innerHTML = `<button class="iconbtn back" aria-label="Back">‹</button><span class="avatar">${esc(initials(g.display_name))}</span><div><b>${esc(g.display_name)}</b><span class="dim">${(g.members || []).map((m) => esc(m.display_name || m.username)).join(", ")}</span></div>`;
+      } else {
+        const t = threads.find((x) => x.user_id === current.id) || friends.find((f) => f.id === current.id) || {};
+        head.innerHTML = `<button class="iconbtn back" aria-label="Back">‹</button>${avatar(t)}<div><b>${esc(t.display_name || t.username || "Conversation")}</b><a class="dim" href="/users/${esc(t.username || "")}">@${esc(t.username || "")}${t.is_online ? " · online" : ""}</a></div>`;
+        const th = threads.find((x) => x.user_id === current.id);
+        if (th) th.unread_count = 0;
+      }
+      $(".back", head).onclick = () => { document.querySelector(".chat").classList.remove("in-convo"); };
+      composer.hidden = false;
+      renderList();
+      await load(true);
+      $("textarea", composer).focus();
+      history.replaceState(null, "", kind === "group" ? `/messages?group=${id}` : `/messages?user=${id}`);
+      clearInterval(timer);
+      timer = setInterval(() => { if (!document.hidden) load(false).catch(() => {}); }, 4000);
+      refreshDots();
+    });
+    listEl.addEventListener("click", (e) => { const b = e.target.closest(".thread"); if (b) open(b.dataset.kind, b.dataset.id); });
+    filter.addEventListener("input", renderList);
+    const ta = $("textarea", composer);
+    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`; });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); composer.requestSubmit(); } });
+    composer.addEventListener("submit", guard(async (e) => {
+      e.preventDefault();
+      const body = ta.value.trim();
+      if (!body || !current) return;
+      ta.value = "";
+      ta.style.height = "auto";
+      const path = current.kind === "group" ? `/api/threads/${current.id}/messages` : `/api/messages/${current.id}`;
+      await api(path, { json: { body } });
+      await load(true);
+      if (current.kind === "dm") { const t = await api("/api/messages/threads"); threads = t.threads || []; renderList(); }
+    }));
+    const dlg = $("#group-dialog");
+    $("#new-group").addEventListener("click", () => {
+      $("#group-members").innerHTML = friends.map((f) => `<label class="check"><input type="checkbox" value="${f.id}"> ${esc(f.display_name || f.username)}</label>`).join("") || '<p class="dim">Add friends first.</p>';
+      dlg.showModal();
+    });
+    $("#group-form").addEventListener("submit", guard(async (e) => {
+      if (e.submitter && e.submitter.value === "cancel") return;
+      e.preventDefault();
+      const ids = $$("#group-members input:checked").map((i) => Number(i.value));
+      const name = new FormData(e.target).get("name");
+      const d = await api("/api/threads", { json: { member_ids: ids, name } });
+      groups = [d.thread, ...groups];
+      dlg.close();
+      open("group", d.thread.id);
+    }));
+    renderList();
+    if (boot.open_group) open("group", boot.open_group);
+    else if (boot.open_user) open("dm", boot.open_user);
+  }
+
+  // ---- collections ----
+  if (page === "collections") {
+    const dlg = $("#collection-dialog"), form = $("#collection-form");
+    const smart = $("[name=is_smart]", form);
+    smart.addEventListener("change", () => { $(".smart-fields", form).hidden = !smart.checked; });
+    const openNew = (prefill = {}) => {
+      form.reset();
+      Object.entries(prefill).forEach(([k, v]) => { const el = form.elements[k]; if (el) { if (el.type === "checkbox") el.checked = !!v; else el.value = v; } });
+      $(".smart-fields", form).hidden = !smart.checked;
+      $(".err", form).textContent = "";
+      dlg.showModal();
+    };
+    const nb = $("#new-collection");
+    if (nb) nb.addEventListener("click", () => openNew());
+    $$("[data-suggest]").forEach((b) => b.addEventListener("click", () => {
+      const s = JSON.parse(b.dataset.suggest);
+      const f = s.filter_json || {};
+      openNew({ name: s.name || s.label || "", is_smart: true, is_public: true, q: f.q || s.q || "", sort: f.sort || "new", media_kind: f.media_kind || "", category_id: f.category_id || "" });
+    }));
+    form.addEventListener("submit", guard(async (e) => {
+      if (e.submitter && e.submitter.value === "cancel") return;
+      e.preventDefault();
+      const f = new FormData(form);
+      const body = { name: f.get("name"), description: f.get("description"), is_public: !!f.get("is_public"), is_smart: !!f.get("is_smart") };
+      if (body.is_smart) body.filter_json = { q: f.get("q") || "", uploader: f.get("uploader") || "", media_kind: f.get("media_kind") || "", category_id: f.get("category_id") ? Number(f.get("category_id")) : null, sort: f.get("sort") || "new" };
+      try {
+        const d = await api("/api/collections", { json: body });
+        location.href = `/collections/${d.collection.id}`;
+      } catch (x) { $(".err", form).textContent = x.message; }
+    }));
+  }
+  if (page === "collection") {
+    const cid = $("[data-page=collection]").dataset.id;
+    $$("[data-uncollect]").forEach((b) => b.addEventListener("click", guard(async (e) => {
+      e.preventDefault();
+      await api(`/api/collections/${cid}/items`, { json: { media_id: Number(b.dataset.uncollect), saved: false } });
+      b.closest(".removable").remove();
+    })));
+  }
+
+  // ---- studio ----
+  if (page === "studio") {
+    const byId = new Map((boot.media || []).map((m) => [m.id, m]));
+    const filter = $("#studio-filter"), status = $("#studio-status"), kind = $("#studio-kind");
+    const rows = $$(".tr[data-row]");
+    const apply = () => {
+      const q = filter.value.trim().toLowerCase(), st = status.value, k = kind.value;
+      rows.forEach((r) => { r.hidden = (q && !r.dataset.text.includes(q)) || (st && r.dataset.vis !== st) || (k && r.dataset.kind !== k); });
+    };
+    [filter, status, kind].forEach((el) => el.addEventListener("input", apply));
+    const selected = () => $$("[data-select]:checked").filter((c) => !c.closest(".tr").hidden).map((c) => Number(c.dataset.select));
+    const bar = $("#bulkbar");
+    const sync = () => { const n = selected().length; bar.hidden = !n; $("#bulk-count").textContent = `${n} selected`; };
+    document.addEventListener("change", (e) => { if (e.target.matches("[data-select]")) sync(); });
+    $("#select-all").addEventListener("change", (e) => { rows.forEach((r) => { if (!r.hidden) $("[data-select]", r).checked = e.target.checked; }); sync(); });
+    $("#bulk-clear").addEventListener("click", () => { $$("[data-select]").forEach((c) => { c.checked = false; }); $("#select-all").checked = false; sync(); });
+    const bulkReport = (d) => { const bad = (d.results || []).filter((r) => !r.ok); toast(bad.length ? `${bad.length} couldn't be changed.` : "Done.", bad.length ? "bad" : "good"); setTimeout(() => location.reload(), 600); };
+    $("#bulk-vis").addEventListener("change", guard(async (e) => {
+      if (!e.target.value) return;
+      bulkReport(await api("/api/media/bulk", { json: { ids: selected(), patch: { visibility: e.target.value } } }));
+    }));
+    $("#bulk-tag").addEventListener("click", guard(async () => {
+      const tag = prompt("Tag to add to the selected posts:");
+      if (!tag) return;
+      bulkReport(await api("/api/media/bulk", { json: { ids: selected(), patch: { add_tag: tag } } }));
+    }));
+    $("#bulk-delete").addEventListener("click", guard(async () => {
+      const ids = selected();
+      if (!confirm(`Delete ${ids.length} posts? You can restore them later.`)) return;
+      bulkReport(await api("/api/media/bulk-delete", { json: { ids } }));
+    }));
+    $("#bulk-download").addEventListener("click", guard(async () => {
+      const r = await fetch("/api/media/download-batch", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ media_ids: selected() }) });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).detail) || "Download failed.");
+      const u = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = u; a.download = "nyxframe-posts.zip"; a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 10000);
+    }));
+    $$("[data-restore]").forEach((b) => b.addEventListener("click", guard(async () => { await api(`/api/media/${b.dataset.restore}/restore`, { json: {} }); toast("Restored.", "good"); setTimeout(() => location.reload(), 500); })));
+
+    const dlg = $("#edit-dialog"), form = $("#edit-form");
+    let editing = null;
+    const toLocal = (v) => { if (!v) return ""; const d = new Date(String(v).replace(" ", "T") + (/[zZ+]/.test(String(v).slice(19)) ? "" : "Z")); if (isNaN(d)) return ""; const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+    const tagList = (t) => (Array.isArray(t) ? t : (() => { try { return JSON.parse(t || "[]"); } catch (_) { return []; } })());
+    $$("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+      const m = byId.get(Number(b.dataset.edit));
+      if (!m) return;
+      editing = m;
+      const f = form.elements;
+      f.title.value = m.title || "";
+      f.description.value = m.description || "";
+      f.tags.value = tagList(m.tags).join(", ");
+      f.category_id.value = m.category_id || "";
+      f.visibility.value = m.visibility || "public";
+      f.publish_at.value = toLocal(m.publish_at);
+      f.source_url.value = m.source_url || "";
+      f.comments_enabled.checked = m.comments_enabled !== false;
+      f.downloads_enabled.checked = !!m.downloads_enabled;
+      f.pinned.checked = !!m.pinned;
+      f.is_adult.checked = !!m.is_adult;
+      $("#edit-thumb").src = m.thumb_url || "";
+      $(".err", form).textContent = "";
+      $("#edit-history").innerHTML = '<p class="dim">Loading…</p>';
+      $("details.history", form).open = false;
+      dlg.showModal();
+    }));
+    $("details.history", form).addEventListener("toggle", guard(async (e) => {
+      if (!e.target.open || !editing) return;
+      const d = await api(`/api/media/${editing.id}/history`);
+      $("#edit-history").innerHTML = (d.history || []).map((h) => `<div class="li"><b>${esc(h.display_name || h.username || "Someone")}</b><span class="dim"> · ${ago(h.created_at)}</span><p class="dim">${esc(Object.keys(typeof h.changes === "string" ? JSON.parse(h.changes || "{}") : h.changes || {}).join(", ") || "edited")}</p></div>`).join("") || '<p class="dim">No edits yet.</p>';
+    }));
+    $("#edit-thumb-file").addEventListener("change", guard(async (e) => {
+      const file = e.target.files[0];
+      if (!file || !editing) return;
+      const fd = new FormData(); fd.append("file", file);
+      const d = await api(`/api/media/${editing.id}/thumbnail`, { body: fd });
+      if (d.media && d.media.thumb_url) $("#edit-thumb").src = d.media.thumb_url;
+      toast("Thumbnail updated.", "good");
+    }));
+    $("#edit-delete").addEventListener("click", guard(async () => {
+      if (!editing || !confirm("Delete this post? You can restore it later.")) return;
+      await api(`/api/media/${editing.id}`, { method: "DELETE" });
+      dlg.close();
+      location.reload();
+    }));
+    form.addEventListener("submit", guard(async (e) => {
+      if (e.submitter && e.submitter.value === "cancel") return;
+      e.preventDefault();
+      const f = form.elements;
+      const body = {
+        title: f.title.value, description: f.description.value,
+        tags: f.tags.value.split(",").map((t) => t.trim()).filter(Boolean),
+        category_id: f.category_id.value ? Number(f.category_id.value) : null,
+        visibility: f.visibility.value, source_url: f.source_url.value || null,
+        publish_at: f.publish_at.value ? new Date(f.publish_at.value).toISOString() : null,
+        comments_enabled: f.comments_enabled.checked, downloads_enabled: f.downloads_enabled.checked,
+        pinned: f.pinned.checked, is_adult: f.is_adult.checked,
+      };
+      try {
+        await api(`/api/media/${editing.id}`, { method: "PATCH", json: body });
+        dlg.close();
+        toast("Saved.", "good");
+        setTimeout(() => location.reload(), 400);
+      } catch (x) { $(".err", form).textContent = x.message; }
+    }));
+  }
+
+  // ---- settings ----
+  if (page === "settings") {
+    const done = (form, msg = "Saved.") => { const e = $(".err", form); if (e) e.textContent = ""; toast(msg, "good"); };
+    const fail = (form, x) => { const e = $(".err", form); if (e) e.textContent = x.message; else toast(x.message, "bad"); };
+    const handlers = {
+      profile: (f, form) => api("/api/me/profile", { method: "PATCH", json: {
+        display_name: f.get("display_name"), profile_headline: f.get("profile_headline"), bio: f.get("bio"), profile_quote: f.get("profile_quote"),
+        website_url: f.get("website_url"), location_label: f.get("location_label"), profile_color: f.get("profile_color"),
+        featured_tags: String(f.get("featured_tags") || "").split(",").map((t) => t.trim()).filter(Boolean),
+        public_profile: !!f.get("public_profile"), show_liked_count: !!f.get("show_liked_count"), show_collections: !!f.get("show_collections"),
+        show_recent_uploads: !!f.get("show_recent_uploads"), show_friends: !!f.get("show_friends"),
+      } }).then(() => done(form)),
+      prefs: (f, form) => {
+        const body = {};
+        $$("input", form).forEach((el) => { body[el.name] = el.type === "checkbox" ? el.checked : el.value; });
+        return api("/api/me/settings", { method: "PATCH", json: body }).then(() => { done(form); if (body.accent_color) document.documentElement.style.setProperty("--accent", body.accent_color); });
+      },
+      age: (f, form) => api("/api/me/age-verification", { json: { birthdate: f.get("birthdate"), confirm_over_18: !!f.get("confirm_over_18") } }).then(() => { done(form, "Verified."); setTimeout(() => location.reload(), 600); }),
+      password: (f, form) => api("/api/me/password", { json: { old_password: f.get("old_password"), new_password: f.get("new_password") } }).then(() => { form.reset(); done(form, "Password changed."); }),
+      "totp-confirm": (f, form) => api("/api/me/2fa/confirm", { json: { code: f.get("code") } }).then((d) => {
+        const pre = $("#totp-codes");
+        pre.hidden = false;
+        pre.textContent = `Two-factor is on. Save these recovery codes somewhere safe — each works once:\n\n${(d.recovery_codes || []).join("\n")}`;
+        $("#totp-enroll").hidden = true;
+        done(form, "Two-factor is on.");
+      }),
+      "totp-disable": (f, form) => api("/api/me/2fa/disable", { json: { password: f.get("password") } }).then(() => { done(form, "Two-factor is off."); setTimeout(() => location.reload(), 600); }),
+      "discord-confirm": (f, form) => api("/api/me/discord/verify/confirm", { json: { code: f.get("code") } }).then(() => { done(form, "Discord verified."); setTimeout(() => location.reload(), 600); }),
+      "api-key": (f, form) => api("/api/me/api-keys", { json: { label: f.get("label") || "API key" } }).then((d) => {
+        const pre = $("#new-key");
+        pre.hidden = false;
+        pre.textContent = `New key (shown once — copy it now):\n${d.key}`;
+        form.reset();
+        done(form, "Key created.");
+      }),
+    };
+    $$("form[data-form]").forEach((form) => form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const h = handlers[form.dataset.form];
+      if (!h) return;
+      const b = $("button:not([type=button])", form);
+      if (b) b.disabled = true;
+      try { await h(new FormData(form), form); } catch (x) { fail(form, x); }
+      if (b) b.disabled = false;
+    }));
+    const av = $("#avatar-file");
+    if (av) av.addEventListener("change", guard(async () => {
+      const fd = new FormData(); fd.append("file", av.files[0]);
+      const d = await api("/api/me/avatar", { body: fd });
+      $$(".avatar-row .avatar, .top .avatar").forEach((el) => { if (el.tagName === "IMG") el.src = `${d.user.avatar_url}?t=${Date.now()}`; });
+      toast("Photo updated.", "good");
+      setTimeout(() => location.reload(), 600);
+    }));
+    const ts = $("#totp-start");
+    if (ts) ts.addEventListener("click", guard(async () => {
+      const d = await api("/api/me/2fa/enroll", { json: {} });
+      $("#totp-enroll").hidden = false;
+      $("#totp-secret").value = d.secret;
+      $("#totp-uri").href = d.uri;
+      ts.hidden = true;
+    }));
+    $$("[data-discord-start]").forEach((b) => b.addEventListener("click", guard(async () => {
+      const id = $("#discord-id");
+      await api("/api/me/discord/verify/start", { json: { method: b.dataset.discordStart, discord_user_id: id ? id.value.trim() : undefined } });
+      $("form[data-form=discord-confirm]").hidden = false;
+      toast("Code sent — it's valid for 10 minutes.", "good");
+    })));
+    const du = $("#discord-unlink");
+    if (du) du.addEventListener("click", guard(async () => { await api("/api/me/discord/unlink", { json: {} }); location.reload(); }));
+    $$("[data-unblock]").forEach((b) => b.addEventListener("click", guard(async () => { await api(`/api/users/${b.dataset.unblock}/block`, { json: { kind: b.dataset.kind, active: false } }); b.closest(".person").remove(); })));
+    $$("[data-saved-mute]").forEach((b) => b.addEventListener("click", guard(async () => {
+      const muted = b.dataset.muted !== "true";
+      await api(`/api/saved-searches/${b.dataset.savedMute}/mute`, { method: "PATCH", json: { muted } });
+      b.dataset.muted = String(muted); b.textContent = muted ? "Unmute" : "Mute";
+    })));
+    $$("[data-saved-delete]").forEach((b) => b.addEventListener("click", guard(async () => { await api(`/api/saved-searches/${b.dataset.savedDelete}`, { method: "DELETE" }); b.closest(".li").remove(); })));
+    $$("[data-revoke-key]").forEach((b) => b.addEventListener("click", guard(async () => { if (!confirm("Revoke this key? Scripts using it stop working.")) return; await api(`/api/me/api-keys/${b.dataset.revokeKey}`, { method: "DELETE" }); b.closest(".li").remove(); })));
+
+    // Web push on this device.
+    const pt = $("#push-toggle"), ps = $("#push-state");
+    const pushOk = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+    const b64 = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4); const raw = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+    const pushState = async () => {
+      if (!pushOk) { pt.disabled = true; ps.textContent = "This browser doesn't support push."; return null; }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      pt.lastChild.textContent = sub ? "Turn off push on this device" : "Enable push on this device";
+      ps.textContent = sub ? "On for this device." : "";
+      return sub;
+    };
+    if (pt) {
+      pushState().catch(() => {});
+      pt.addEventListener("click", guard(async () => {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) { await api("/api/push/unsubscribe", { json: { endpoint: sub.endpoint } }); await sub.unsubscribe(); }
+        else {
+          if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked for this site.");
+          const k = await api("/api/push/vapid-public-key");
+          if (!k.key) throw new Error("Push isn't set up on this server.");
+          const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(k.key) });
+          await api("/api/push/subscribe", { json: s.toJSON() });
+        }
+        await pushState();
+      }));
+    }
+    // Highlight the section in view.
+    const links = $$(".set-nav a");
+    const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.getAttribute("href") === `#${en.target.id}`)); }), { rootMargin: "-40% 0px -55% 0px" });
+    $$(".set-card").forEach((c) => io.observe(c));
+  }
+
+  // ---- admin ----
+  if (page === "admin") {
+    const loaded = new Set();
+    const show = (tab) => {
+      $$("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+      $$("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== tab; });
+      if (!loaded.has(tab) && loaders[tab]) { loaded.add(tab); loaders[tab]().catch((e) => toast(e.message, "bad")); }
+      history.replaceState(null, "", `#${tab}`);
+    };
+    const table = (cols, rows) => `<div class="table simple"><div class="tr th">${cols.map((c) => `<span>${c}</span>`).join("")}</div>${rows.join("") || '<div class="empty small">Nothing here.</div>'}</div>`;
+    let userOffset = 0;
+    const loadUsers = async (reset) => {
+      if (reset) userOffset = 0;
+      const q = encodeURIComponent($("#admin-user-q").value.trim());
+      const d = await api(`/api/admin/users?q=${q}&sort=${$("#admin-user-sort").value}&limit=40&offset=${userOffset}`);
+      const html = (d.users || []).map((u) => `<div class="tr urow" data-uid="${u.id}">${avatar(u)}<span><b>${esc(u.display_name || u.username)}</b><br><a class="dim" href="/users/${esc(u.username)}">@${esc(u.username)}</a></span><span>${u.banned || u.banned_at ? '<span class="pill bad">Banned</span>' : ""}${u.site_owner ? '<span class="pill">Owner</span>' : ""}</span><span class="num">${u.post_count || 0} posts</span><span class="num">${bytes(u.storage_bytes || 0)}</span><span class="dim">${ago(u.last_seen_at) || "never"}</span><span class="rowacts"><button class="btn sm" data-user-open="${u.id}">Manage</button></span></div>`).join("");
+      const box = $("#admin-users");
+      if (reset) box.innerHTML = `<p class="dim">${d.total_users || 0} users</p><div class="table simple" id="admin-user-rows">${html}</div>`;
+      else $("#admin-user-rows").insertAdjacentHTML("beforeend", html);
+      userOffset += 40;
+      $("#admin-users-more").hidden = !d.has_more;
+    };
+    let reportStatus = "open";
+    const loaders = {
+      overview: async () => {
+        const rows = (boot.request_stats || []).slice(0, 15).map((v) => ({ k: v.route, n: v.count, avg: v.avg_ms, p95: v.p95_ms, err: v.error_count }));
+        $("#endpoint-table").innerHTML = table(["Endpoint", "Requests", "Avg", "p95", "Errors"], rows.map((r) => `<div class="tr"><code>${esc(r.k)}</code><span class="num">${compact(r.n)}</span><span class="num">${r.avg || 0} ms</span><span class="num">${r.p95 || 0} ms</span><span class="num">${r.err || 0}</span></div>`));
+      },
+      users: () => loadUsers(true),
+      reports: async () => {
+        const d = await api(`/api/admin/reports?status=${reportStatus}&limit=60`);
+        $("#admin-reports").innerHTML = (d.reports || []).map((r) => `<div class="report">${r.media_thumb_url ? `<img src="${esc(r.media_thumb_url)}" alt="">` : ""}<div><b><a href="/media/${r.media_id}">${esc(r.media_title || "Untitled")}</a></b><span class="dim"> by @${esc(r.media_owner_username || "")}</span><p><span class="pill">${esc(r.reason || "")}</span> ${esc(r.details || "")}</p><span class="dim">Reported by @${esc(r.reporter_username || "")} · ${ago(r.created_at)}</span></div>${r.status === "open" ? `<div class="acts"><button class="btn sm" data-report-resolve="${r.id}" data-status="dismissed">Dismiss</button><button class="btn sm" data-report-resolve="${r.id}" data-status="reviewed">Mark reviewed</button><button class="btn sm danger" data-report-resolve="${r.id}" data-status="reviewed" data-delete="1">Delete post</button></div>` : ""}</div>`).join("") || '<div class="empty small">No reports.</div>';
+      },
+      flagged: async () => {
+        const d = await api("/api/admin/flagged-media");
+        $("#admin-flagged").innerHTML = (d.media || []).length ? `<div class="grid">${d.media.map((m) => `<div class="removable">${card(m)}<div class="acts"><button class="btn sm" data-flag="${m.id}" data-decision="clear">Fine</button><button class="btn sm danger" data-flag="${m.id}" data-decision="adult">Mark 18+</button></div></div>`).join("")}</div>` : '<div class="empty small">Nothing flagged.</div>';
+      },
+      music: async () => {
+        const d = await api("/api/admin/background-music");
+        $("#admin-music").innerHTML = `<p class="dim">${(d.tracks || []).length} of ${d.max_tracks} tracks</p>` + ((d.tracks || []).map((t) => `<div class="li"><b>${esc(t.title)}</b><audio controls preload="none" src="/api/background-music/${t.id}/file"></audio><span class="grow"></span><button class="iconbtn" data-music-delete="${t.id}" aria-label="Delete">✕</button></div>`).join("") || "");
+      },
+      storage: async () => {
+        const d = await api("/api/admin/storage");
+        $("#admin-storage").innerHTML = `<div class="kpis"><div class="kpi"><span>Originals</span><b>${bytes(d.total_bytes)}</b></div><div class="kpi"><span>Posts</span><b>${compact(d.total_items)}</b></div><div class="kpi"><span>Caches</span><b>${bytes(d.cache_total_bytes)}</b></div><div class="kpi"><span>Orphaned</span><b>${bytes(d.orphan_bytes)}</b></div></div>${d.orphan_count ? `<button class="btn" id="purge-orphans">Delete ${d.orphan_count} orphaned files</button>` : ""}<h3>Largest accounts</h3>` + table(["Account", "Posts", "Size"], (d.by_user || []).map((u) => `<div class="tr"><a href="/users/${esc(u.username)}">${esc(u.display_name)}</a><span class="num">${u.item_count}</span><span class="num">${bytes(u.total_bytes)}</span></div>`));
+        const p = $("#purge-orphans");
+        if (p) p.onclick = guard(async () => { if (!confirm("Delete orphaned cache files?")) return; const r = await api("/api/admin/storage/purge-orphans", { json: {} }); toast(`Freed ${bytes(r.freed_bytes)}.`, "good"); loaders.storage(); });
+      },
+      audit: async () => {
+        const d = await api("/api/admin/audit-log?limit=100");
+        $("#admin-audit").innerHTML = table(["When", "Who", "Action", "Target", "Detail"], (d.entries || []).map((e) => `<div class="tr"><span class="dim">${ago(e.created_at)}</span><span>${esc(e.actor_username || "system")}</span><code>${esc(e.action)}</code><span>${esc(e.target_type || "")} ${e.target_id || ""}</span><span class="dim">${esc(String(e.detail || "").slice(0, 120))}</span></div>`));
+      },
+    };
+    $$("[data-tab]").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+    $("#admin-user-q").addEventListener("input", () => { clearTimeout(loadUsers.t); loadUsers.t = setTimeout(() => loadUsers(true).catch(() => {}), 250); });
+    $("#admin-user-sort").addEventListener("change", () => loadUsers(true));
+    $("#admin-users-more").addEventListener("click", () => loadUsers(false));
+    $$("[data-report-status]").forEach((b) => b.addEventListener("click", () => { reportStatus = b.dataset.reportStatus; $$("[data-report-status]").forEach((x) => x.classList.toggle("on", x === b)); loaders.reports(); }));
+    document.addEventListener("click", guard(async (e) => {
+      const rr = e.target.closest("[data-report-resolve]");
+      if (rr) { await api(`/api/admin/reports/${rr.dataset.reportResolve}/resolve`, { json: { status: rr.dataset.status, delete_media: !!rr.dataset.delete } }); toast("Done.", "good"); return loaders.reports(); }
+      const fl = e.target.closest("[data-flag]");
+      if (fl) { e.preventDefault(); await api(`/api/admin/flagged-media/${fl.dataset.flag}/resolve`, { json: { decision: fl.dataset.decision } }); fl.closest(".removable").remove(); return; }
+      const md = e.target.closest("[data-music-delete]");
+      if (md) { if (!confirm("Remove this track?")) return; await api(`/api/admin/background-music/${md.dataset.musicDelete}`, { method: "DELETE" }); return loaders.music(); }
+      const ri = e.target.closest("[data-resolve-incident]");
+      if (ri) { await api(`/api/admin/incidents/${ri.dataset.resolveIncident}/resolve`, { json: {} }); location.reload(); return; }
+      const uo = e.target.closest("[data-user-open]");
+      if (uo) {
+        const d = await api(`/api/admin/users/${uo.dataset.userOpen}`);
+        const u = d.user || {}, c = d.counts || {};
+        const banned = !!(u.banned || u.banned_at);
+        const dlg = document.createElement("dialog");
+        dlg.className = "drawer";
+        dlg.innerHTML = `<form method="dialog"><div class="drawer-head"><h2>${esc(u.display_name || u.username)}</h2><button class="iconbtn" value="close">✕</button></div><p class="dim">@${esc(u.username)} · ${esc(u.email || "no email")} · joined ${ago(u.created_at)}</p><div class="kpis">${Object.entries(c).slice(0, 8).map(([k, v]) => `<div class="kpi"><span>${esc(k.replace(/_/g, " "))}</span><b>${typeof v === "number" ? compact(v) : esc(v)}</b></div>`).join("")}</div>${banned ? `<p class="bad">Banned${u.ban_reason ? `: ${esc(u.ban_reason)}` : ""}</p><button class="btn" type="button" data-act="unban">Unban</button>` : `<div class="field"><label>Ban reason</label><input name="reason"></div><div class="field"><label>Until (blank = forever)</label><input type="date" name="until"></div><button class="btn" type="button" data-act="ban">Ban</button>`}<hr><div class="field"><label>Type the username to delete this account and everything it posted</label><input name="confirm"></div><button class="btn danger" type="button" data-act="delete">Delete account</button></form>`;
+        document.body.appendChild(dlg);
+        dlg.addEventListener("close", () => dlg.remove());
+        dlg.addEventListener("click", guard(async (ev) => {
+          const act = ev.target.closest("[data-act]");
+          if (!act) return;
+          const f = $("form", dlg).elements;
+          if (act.dataset.act === "ban") await api(`/api/admin/users/${u.id}/ban`, { json: { reason: f.reason.value || null, until: f.until.value || null } });
+          if (act.dataset.act === "unban") await api(`/api/admin/users/${u.id}/unban`, { json: {} });
+          if (act.dataset.act === "delete") { if (!confirm(`Permanently delete @${u.username}?`)) return; await api(`/api/admin/users/${u.id}/delete`, { json: { confirm_username: f.confirm.value } }); }
+          toast("Done.", "good");
+          dlg.close();
+          loadUsers(true);
+        }));
+        dlg.showModal();
+      }
+    }));
+    const forms = {
+      site: (f) => api("/api/admin/site-settings", { method: "PATCH", json: { announcement_message: f.get("announcement_message"), announcement_level: f.get("announcement_level"), announcement_active: !!f.get("announcement_active"), maintenance_message: f.get("maintenance_message"), maintenance_mode: !!f.get("maintenance_mode") } }),
+      incident: (f) => api("/api/admin/incidents", { json: { title: f.get("title"), severity: f.get("severity"), description: f.get("description") } }).then(() => location.reload()),
+      "music-import": (f) => api("/api/admin/background-music/import-playlist", { json: { url: f.get("url") } }).then(() => loaders.music()),
+      "tag-rename": (f) => api("/api/admin/tags/rename", { json: { from: f.get("from"), to: f.get("to") } }).then((d) => toast(`Updated ${d.affected} posts.`, "good")),
+    };
+    $$("form[data-form]").forEach((form) => form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $(".err", form);
+      if (err) err.textContent = "";
+      try { await forms[form.dataset.form](new FormData(form)); toast("Saved.", "good"); } catch (x) { if (err) err.textContent = x.message; else toast(x.message, "bad"); }
+    }));
+    const tagFrom = $("form[data-form=tag-rename] [name=from]");
+    tagFrom.addEventListener("change", guard(async () => { const t = tagFrom.value.trim(); if (!t) return; const d = await api(`/api/admin/tags/${encodeURIComponent(t)}/usage`); $("#tag-usage").textContent = `${d.count} posts use #${t}`; }));
+    $("#music-file").addEventListener("change", guard(async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData(); fd.append("file", file); fd.append("title", file.name.replace(/\.[^.]+$/, ""));
+      await api("/api/admin/background-music", { body: fd });
+      toast("Track added.", "good");
+      loaders.music();
+    }));
+    show((location.hash || "#overview").slice(1));
+  }
+})();

@@ -1,49 +1,33 @@
 # Nyxframe
 
-![Witch Knot site icon](favicon.ico)
+A self-hosted site for watching and sharing videos and art, with native iPhone and Apple TV apps.
 
-Nyxframe is the React and FastAPI media site for uploaded images, GIFs, wallpapers, profile pictures, memes, and videos. It is built around a MySQL-backed account system, local or tunnel-backed media delivery, AI-assisted tagging, and social profile discovery.
+Everything runs on Rust:
 
-## What It Does
+- **`rust/server`** (crate `nyxframe`): the web server. It serves the JSON API, the website (server-rendered with maud, plus `static/site.js` and `static/app.js`), streaming (HLS with VAAPI encodes), uploads, background jobs, RSS and web push. Postgres holds all data.
+- **`rust/core`** (crate `nyxframe-core`): the app core shared by the iOS and tvOS apps through UniFFI (Swift module `NyxframeCore`). It owns sign-in state and every network call the apps make.
+- **`ios/`**: the SwiftUI apps (`ImageGallery` for iPhone, `NyxframeTV` for Apple TV). CI builds the Rust core into an XCFramework with `ios/scripts/build-core.sh` before building the apps.
 
-- Uploads and serves images, GIFs, and videos with thumbnail, preview, and quality variants.
-- Keeps video playback inside the React app without background refreshes interrupting the player.
-- Provides protected media controls: copy media address, copy post link, open original, and download when allowed.
-- Blocks browser right-click menus across the app to reduce casual saving of uploaded media.
-- Uses age verification gates for 18+ posts and replaces the verification form with a verified state after approval.
-- Supports public user profiles with avatars, display names, bios, links, profile colors, cover styling, privacy, and online or inactive presence.
-- Lets users browse other profiles, follow creators, send friend requests, message accounts, save media, and build collections.
-- Uses AI-assisted upload analysis for categories, tags, character hints, franchise hints, adult-safety checks, and smarter search metadata.
-- Generates real thumbnails for uploaded videos from the source file instead of showing a generic placeholder.
-- Stores gallery settings, profile customization, social data, media metadata, reports, and account state in the `image_gallery` schema.
-- Publishes a static GitHub Pages frontend that reads `live-config.json` for the current live backend URL.
+## Website
 
-## Main Surfaces
+| Area | Pages |
+| --- | --- |
+| Watch | `/`, `/media/:id`, `/browse`, `/category/:id`, `/search`, `/trending`, `/visual-search`, `/media/:id/similar` |
+| You | `/library`, `/for-you`, `/following`, `/liked`, `/collections`, `/notifications`, `/messages`, `/friends`, `/year-recap` |
+| Create | `/upload`, `/studio`, `/settings` |
+| People | `/users`, `/users/:username` |
+| Site | `/status`, `/api-docs`, `/other-projects`, `/admin` (owner only) |
 
-- **Gallery Feed:** fast browsing, filters, reactions, media actions, locked previews, and responsive card layouts.
-- **Media Detail:** large media viewer, comments, collections, direct address tools, related metadata, and stable video playback.
-- **Profiles:** avatar, presence, bio, customization, uploads, social actions, and public account details.
-- **Creator Studio:** upload history, media stats, owner actions, visibility controls, and deletion.
-- **Settings:** theme, accent, density, media behavior, age state, profile customization, and account preferences.
-- **Admin and Health:** health route, request tracing, storage reporting, Telegram operator alerts, and backend diagnostics.
+## Develop
 
-## Servers And Data
+```sh
+cd rust
+cargo test -p nyxframe -p nyxframe-core     # tests
+cargo run -p nyxframe                       # server (reads GALLERY_* env vars, see .env.example)
+```
 
-- Frontend: React and Vite, deployable to GitHub Pages.
-- Backend: FastAPI app served from `app.main`.
-- Database: MySQL schema `image_gallery`.
-- Media storage: local filesystem by default, with app-level storage abstractions.
-- Optional AI: Ollama, Gemini, or OpenAI-compatible vision providers.
-- Operator alerts: Telegram bridge for scoped health and database notices.
+The server runs in Docker in production (`rust/Dockerfile`), with the GPU passed through for video encodes.
 
-## Guardrails
+## Database changes
 
-- Secrets belong in ignored environment files, never in committed code.
-- Media route responses include security and cache headers.
-- Right-click is disabled in-app, but this should be treated as a deterrent rather than DRM.
-- AI character recognition uses local guide hints as suggestions, not proof.
-- Age-gated content stays hidden until the account is verified.
-
-## Copyright
-
-(c) HollowHeavenXR. Discord: <https://discord.com/users/1304564041863266347>
+`scripts/pg_add_*.sql` are the schema migrations, applied by hand with `psql`.

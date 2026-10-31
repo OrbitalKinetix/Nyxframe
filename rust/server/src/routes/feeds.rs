@@ -92,30 +92,3 @@ pub async fn sitemap(req: Req) -> R<Reply> {
     let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{}\n</urlset>", urls.join("\n"));
     Ok(Reply::text(200, xml, "application/xml; charset=utf-8"))
 }
-
-const CRAWLERS: &[&str] = &["discordbot", "twitterbot", "facebookexternalhit", "slackbot", "telegrambot", "whatsapp", "linkedinbot", "pinterestbot", "redditbot", "skypeuripreview", "vkshare", "embedly", "googlebot", "bingbot"];
-
-pub fn is_crawler(ua: Option<&str>) -> bool {
-    let ua = ua.unwrap_or("").to_lowercase();
-    !ua.is_empty() && CRAWLERS.iter().any(|c| ua.contains(c))
-}
-
-/// Link-preview HTML for a public, non-adult post (None otherwise).
-pub async fn media_preview(req: &Req, id: i64) -> Option<String> {
-    let r = req.app.db.opt("SELECT m.id, m.title, m.description, m.is_adult, m.visibility, m.deleted_at, m.media_kind, u.username FROM media_items m JOIN users u ON u.id = m.user_id WHERE m.id=$1", &[id.into()]).await?;
-    if !r["deleted_at"].is_null() || r.s("visibility").as_deref() != Some("public") || tobool(r.get("is_adult")) {
-        return None;
-    }
-    let origin = req.origin();
-    let user = r.s("username").unwrap_or_default();
-    let title = esc(&r.s("title").filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Post by @{user}")));
-    let desc = esc(&r.s("description").filter(|d| !d.is_empty()).unwrap_or_else(|| format!("Shared by @{user} on Nyxframe")));
-    let thumb = esc(&format!("{origin}/api/media/{id}/thumb?w=1200"));
-    let url = esc(&format!("{origin}/media/{id}"));
-    Some(format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:site_name\" content=\"Nyxframe\">\n\
-         <meta property=\"og:title\" content=\"{title}\">\n<meta property=\"og:description\" content=\"{desc}\">\n<meta property=\"og:image\" content=\"{thumb}\">\n<meta property=\"og:url\" content=\"{url}\">\n\
-         <meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"{title}\">\n<meta name=\"twitter:description\" content=\"{desc}\">\n<meta name=\"twitter:image\" content=\"{thumb}\">\n\
-         <link rel=\"canonical\" href=\"{url}\">\n</head>\n<body><p><a href=\"{url}\">{title}</a></p></body>\n</html>"
-    ))
-}

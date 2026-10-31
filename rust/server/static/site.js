@@ -22,7 +22,7 @@
   onScroll();
 
   // Account menu.
-  $$(".menu > .avatar, .menu > button").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); b.parentElement.classList.toggle("open"); }));
+  $$(".menu:not(.bell):not(.collect) > .avatar, .menu:not(.bell):not(.collect) > button").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); b.parentElement.classList.toggle("open"); }));
   document.addEventListener("click", () => $$(".menu.open").forEach((m) => m.classList.remove("open")));
   $$("[data-logout]").forEach((b) => b.addEventListener("click", async () => { try { await api("/api/auth/logout", { json: {} }); } catch (_) {} location.href = "/"; }));
 

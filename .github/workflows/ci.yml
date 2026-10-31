@@ -3,102 +3,30 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: ["rust/**", ".github/workflows/ci.yml"]
   pull_request:
     branches: [main]
 
 jobs:
-  test:
+  rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install LuaJIT
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends luajit
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Syntax-check every Lua module (loadfile, no execution)
-        run: |
-          cd lua
-          status=0
-          for f in $(find . -name '*.lua' -not -path './lib/*'); do
-            # `if ! out=$(...)` (not a plain assignment followed by a `$?`
-            # check) -- this whole workflow runs under `bash -e`, and a
-            # plain `out=$(failing_cmd)` statement aborts the script right
-            # there under errexit, before the `if [ $? -ne 0 ]` below it
-            # ever runs. Confirmed live: a real syntax error at
-            # routes.lua:5471 made this step fail with a bare "exit code 1"
-            # and zero diagnostic output for 3 pushes in a row -- errexit
-            # doesn't apply to a command tested directly by `if`, so this
-            # form actually reaches the echo.
-            if ! out=$(luajit -e "local f, err = loadfile('$f'); if not f then print(err); os.exit(1) end" 2>&1); then
-              echo "SYNTAX ERROR in $f: $out"
-              status=1
-            fi
-          done
-          exit $status
-
-      - name: Syntax-check top-level Lua tooling scripts (scripts/*.lua)
-        run: |
-          for f in $(find scripts -name '*.lua' 2>/dev/null); do
-            if ! out=$(luajit -e "local f, err = loadfile('$f'); if not f then print(err); os.exit(1) end" 2>&1); then
-              echo "SYNTAX ERROR in $f: $out"
-              exit 1
-            fi
-          done
-
-      - name: Node syntax check (tooling scripts, if any remain)
-        run: |
-          for f in $(find scripts -name '*.mjs' 2>/dev/null); do
-            node --check "$f" || exit 1
-          done
-
-  mock-ui:
-    # Drives the real React app in headless Chromium against mocked API
-    # responses (scripts/mock-ui-test.mjs): signed-out login/register, the
-    # Discover homepage, media detail, collections, users, feeds, friends,
-    # studio, upload, settings, and the phone layout's bottom bar + "More"
-    # sheet. No backend or database needed -- every /api call is answered
-    # by the test itself.
-    #
-    # Pinned (not ubuntu-latest): GitHub moved that floating tag to
-    # ubuntu-26.04, which Playwright 1.60.0 doesn't recognize at all
-    # ("ERROR: Playwright does not support chromium on ubuntu26.04-x64") --
-    # broke this job on every run since, unrelated to any app change.
-    # ubuntu-24.04 is Playwright's current supported LTS.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - name: Cache cargo
+        uses: actions/cache@v4
         with:
-          node-version: 22
-          cache: npm
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: cargo-linux-${{ hashFiles('rust/Cargo.lock') }}
 
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+      - name: Build and test the server and the app core
+        working-directory: rust
+        run: cargo test -q -p nyxframe -p nyxframe-core
 
-      - name: Install Chromium for Playwright
-        run: npx playwright install --with-deps chromium
-
-      - name: Start the Vite dev server
-        run: |
-          nohup npm run dev > vite.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sf -o /dev/null http://127.0.0.1:5174/static/react/; then
-              echo "Vite is up"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Vite did not start within 60s"
-          cat vite.log
-          exit 1
-
-      - name: Run the mock UI test
-        run: npm run test:mock-ui
-        env:
-          IMAGE_GALLERY_TEST_URL: http://127.0.0.1:5174/static/react
-
-      - name: Show the Vite log on failure
-        if: failure()
-        run: cat vite.log || true
+      - name: Check the site scripts parse
+        run: for f in rust/server/static/*.js rust/server/static/public/*.js; do node --check "$f"; done
