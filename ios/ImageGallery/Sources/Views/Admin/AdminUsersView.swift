@@ -352,7 +352,7 @@ struct AdminUserDetailView: View {
         defer { isBusy = false }
         do {
             _ = try await GalleryAPIClient.shared.adminDeleteUser(id: userId, confirmUsername: confirmText)
-            await APIResponseCache.shared.invalidate(pathPrefix: "/api/")
+            NyxCoreBridge.shared.clearCache(prefix: "/api/")
             Haptics.light()
             onChange(.deleted(userId))
             dismiss()

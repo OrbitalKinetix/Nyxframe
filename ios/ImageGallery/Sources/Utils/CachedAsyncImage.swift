@@ -127,21 +127,6 @@ enum ImageDecoding {
 actor ImageCache {
     static let shared = ImageCache()
 
-    /// Images get their own session: no URLCache (the disk tier above
-    /// already keeps every image, so URLSession's cache only stored a
-    /// second copy), several connections per host for a screenful of
-    /// thumbnails, and no waiting for connectivity -- a placeholder is
-    /// better than a cell that spins indefinitely.
-    static let session: URLSession = {
-        let configuration = URLSessionConfiguration.default
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpMaximumConnectionsPerHost = 6
-        configuration.timeoutIntervalForRequest = 30
-        configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
-    }()
-
     private var inFlight: [URL: Task<UIImage, Error>] = [:]
     private var storesSinceLastPrune = 0
 
@@ -183,10 +168,7 @@ actor ImageCache {
                 DecodedImageMemoryCache.shared.store(image, for: url)
                 return image
             }
-            let (data, response) = try await ImageCache.session.data(from: url)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                throw URLError(.badServerResponse)
-            }
+            let data = try await GalleryAPIClient.shared.fetch(url, timeout: 30)
             guard let image = ImageDecoding.decode(data) else {
                 throw URLError(.cannotDecodeContentData)
             }

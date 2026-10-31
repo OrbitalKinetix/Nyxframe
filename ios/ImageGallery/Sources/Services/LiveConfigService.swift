@@ -71,10 +71,7 @@ final class LiveConfigService {
         let override = manualOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         if !override.isEmpty { return normalizeOrigin(override) }
         do {
-            var request = URLRequest(url: Self.liveConfigURL)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.timeoutInterval = 8
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let data = try await NyxCoreBridge.shared.fetchUrl(url: Self.liveConfigURL.absoluteString, timeoutSeconds: 8)
             let config = try JSONDecoder().decode(LiveConfigPayload.self, from: data)
             let origin = normalizeOrigin(config.gallery_url ?? config.api_url ?? "")
             if !origin.isEmpty {

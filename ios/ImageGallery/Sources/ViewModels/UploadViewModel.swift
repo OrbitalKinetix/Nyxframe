@@ -279,7 +279,7 @@ final class UploadViewModel: ObservableObject {
         // that), but invalidating now means the list is already fresh by
         // the time it does land instead of sitting stale for the rest of
         // the cache's TTL.
-        Task { await APIResponseCache.shared.invalidate(pathPrefix: "/api/me/media") }
+        Task { NyxCoreBridge.shared.clearCache(prefix: "/api/me/media") }
         Haptics.light()
         return true
     }

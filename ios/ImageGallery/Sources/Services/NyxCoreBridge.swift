@@ -1,16 +1,15 @@
 import Foundation
 
-/// The Rust app core (rust/core, module NyxframeCore): feed, post detail,
-/// likes/bookmarks, comments and playback progress. Shared by the iOS and
-/// Apple TV apps. It reads the same Keychain session the rest of the app
-/// writes, so signing in once covers both.
+/// The Rust app core (rust/core, module NyxframeCore). It makes every
+/// network call the iOS and Apple TV apps do and holds the session token
+/// (kept in the Keychain through `KeychainTokenStore`).
 enum NyxCoreBridge {
     private static let core = NyxCore(baseUrl: LiveConfigService.shared.currentOrigin, store: KeychainTokenStore())
 
-    /// The core, pointed at the current backend origin and session.
+    /// The core, pointed at the current backend origin (it can rotate).
     static var shared: NyxCore {
-        core.setBaseUrl(url: LiveConfigService.shared.currentOrigin)
-        core.reloadToken()
+        let origin = LiveConfigService.shared.currentOrigin
+        if core.baseUrl() != origin { core.setBaseUrl(url: origin) }
         return core
     }
 }

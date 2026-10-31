@@ -132,15 +132,15 @@ extension GalleryAPIClient {
     func setMediaThumbnail(mediaId: Int, jpegData: Data) async throws -> MediaItem {
         let file = MultipartFile(fieldName: "file", fileName: "thumbnail.jpg", mimeType: "image/jpeg", source: .data(jpegData))
         let response: MediaResponse = try await upload("/api/media/\(mediaId)/thumbnail", fields: [:], file: file)
-        await APIResponseCache.shared.invalidate(pathPrefix: "/api/media")
-        await APIResponseCache.shared.invalidate(pathPrefix: "/api/me/media")
+        NyxCoreBridge.shared.clearCache(prefix: "/api/media")
+        NyxCoreBridge.shared.clearCache(prefix: "/api/me/media")
         return response.media
     }
 
     func clearMediaThumbnail(mediaId: Int) async throws -> MediaItem {
         let response: MediaResponse = try await requestJSON("/api/media/\(mediaId)/thumbnail", method: "DELETE")
-        await APIResponseCache.shared.invalidate(pathPrefix: "/api/media")
-        await APIResponseCache.shared.invalidate(pathPrefix: "/api/me/media")
+        NyxCoreBridge.shared.clearCache(prefix: "/api/media")
+        NyxCoreBridge.shared.clearCache(prefix: "/api/me/media")
         return response.media
     }
 }

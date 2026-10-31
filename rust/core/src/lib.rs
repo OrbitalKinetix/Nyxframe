@@ -5,6 +5,9 @@
 
 uniffi::setup_scaffolding!();
 
+mod transport;
+pub use transport::{FormFile, ProbeReply};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::future::Future;
@@ -13,7 +16,7 @@ use std::time::Duration;
 
 static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("nyxframe-core").enable_all().build().expect("tokio runtime"));
 
-async fn on_rt<F, T>(f: F) -> T
+pub(crate) async fn on_rt<F, T>(f: F) -> T
 where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
@@ -157,16 +160,17 @@ pub enum FeedKind {
 }
 
 // ---- client -------------------------------------------------------------------------------------------
-struct Inner {
-    store: Arc<dyn PlatformStore>,
-    http: reqwest::Client,
-    base: RwLock<String>,
-    token: RwLock<Option<String>>,
+pub(crate) struct Inner {
+    pub(crate) store: Arc<dyn PlatformStore>,
+    pub(crate) http: reqwest::Client,
+    pub(crate) base: RwLock<String>,
+    pub(crate) token: RwLock<Option<String>>,
+    pub(crate) cache: transport::Cache,
 }
 
 #[derive(uniffi::Object)]
 pub struct NyxCore {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 #[derive(Deserialize)]
@@ -177,26 +181,13 @@ struct MediaList {
 
 impl Inner {
     async fn send(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, CoreError> {
-        let url = format!("{}{}", self.base.read().unwrap().trim_end_matches('/'), path);
-        let mut r = self.http.request(method, &url).timeout(Duration::from_secs(30));
-        if let Some(t) = self.token.read().unwrap().clone() {
-            r = r.bearer_auth(t);
-        }
-        if let Some(b) = body {
-            r = r.json(&b);
-        }
-        let resp = r.send().await.map_err(|e| CoreError::Network { message: e.to_string() })?;
-        let status = resp.status().as_u16();
-        let text = resp.text().await.map_err(|e| CoreError::Network { message: e.to_string() })?;
-        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if status == 401 {
-            return Err(CoreError::Unauthorized);
-        }
-        if !(200..300).contains(&status) {
-            let message = v.get("detail").and_then(Value::as_str).unwrap_or("Something went wrong.").to_string();
-            return Err(CoreError::Server { status_code: status, message });
-        }
-        Ok(v)
+        let (path, query) = match path.split_once('?') {
+            Some((p, q)) => (p.to_string(), q.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), urlencoding::decode(v).map(|c| c.into_owned()).unwrap_or_default())).collect()),
+            None => (path.to_string(), std::collections::HashMap::new()),
+        };
+        let payload = body.map(|b| b.to_string().into_bytes());
+        let bytes = transport_send(self, method.as_str(), &path, &query, payload).await?;
+        Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
     async fn media(&self, path: &str) -> Result<Vec<FeedItem>, CoreError> {
@@ -204,6 +195,10 @@ impl Inner {
         let list: MediaList = serde_json::from_value(v).map_err(|e| CoreError::Decoding { message: e.to_string() })?;
         Ok(list.media.into_iter().map(FeedItem::finish).collect())
     }
+}
+
+async fn transport_send(i: &Inner, method: &str, path: &str, query: &std::collections::HashMap<String, String>, json: Option<Vec<u8>>) -> Result<Vec<u8>, CoreError> {
+    i.exchange_json(method, path, query, json).await
 }
 
 fn item_of(v: &Value) -> Result<FeedItem, CoreError> {
@@ -216,7 +211,7 @@ impl NyxCore {
     pub fn new(base_url: String, store: Arc<dyn PlatformStore>) -> Arc<Self> {
         let token = store.load_token();
         let http = reqwest::Client::builder().pool_idle_timeout(Duration::from_secs(90)).build().expect("http client");
-        Arc::new(Self { inner: Arc::new(Inner { store, http, base: RwLock::new(base_url), token: RwLock::new(token) }) })
+        Arc::new(Self { inner: Arc::new(Inner { store, http, base: RwLock::new(base_url), token: RwLock::new(token), cache: transport::Cache::new() }) })
     }
 
     /// The backend origin (it can rotate; the app passes the current one).

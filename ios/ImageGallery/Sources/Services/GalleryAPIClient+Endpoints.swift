@@ -451,8 +451,8 @@ extension GalleryAPIClient {
     /// introduce for the one person editing their own content in the first
     /// place.
     private func invalidateMediaListCaches() async {
-        await APIResponseCache.shared.invalidate(pathPrefix: "/api/media")
-        await APIResponseCache.shared.invalidate(pathPrefix: "/api/me/media")
+        NyxCoreBridge.shared.clearCache(prefix: "/api/media")
+        NyxCoreBridge.shared.clearCache(prefix: "/api/me/media")
     }
 
     func updateMedia(mediaId: Int, body: UpdateMediaBody) async throws -> MediaItem {

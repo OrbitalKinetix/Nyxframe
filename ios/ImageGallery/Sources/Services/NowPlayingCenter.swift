@@ -149,7 +149,7 @@ final class NowPlayingCenter {
         artworkTask?.cancel()
         guard let url else { return }
         artworkTask = Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
+            guard let data = try? await GalleryAPIClient.shared.fetch(url),
                   let image = UIImage(data: data),
                   !Task.isCancelled
             else { return }

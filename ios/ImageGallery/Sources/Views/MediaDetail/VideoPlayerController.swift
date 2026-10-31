@@ -204,7 +204,7 @@ final class VideoPlayerController: ObservableObject {
         // recognized it as retryable and the player just failed permanently
         // with an opaque "resource unavailable" -- on literally the very
         // first watch of any quality, not something rare. Preflight the
-        // playlist with a plain URLSession request and retry through a 503
+        // playlist (through the Rust core) and retry through a 503
         // BEFORE ever handing the URL to AVPlayer, so by the time AVPlayer
         // sees it, the playlist genuinely exists.
         //
@@ -250,43 +250,26 @@ final class VideoPlayerController: ObservableObject {
             guard let self else { return }
             let probeURL = preflightURL ?? url
             var probeReady = false
-            var request = URLRequest(url: probeURL)
-            for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-
             let deadline = Date().addingTimeInterval(180)
             var resolvedURL: URL?
             while !Task.isCancelled {
                 do {
-                    let (_, response) = try await URLSession.shared.data(for: request)
-                    let http = response as? HTTPURLResponse
-                    let status = http?.statusCode ?? 200
-                    if status == 503 && Date() < deadline {
-                        let retryAfter = (http?.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init) ?? 3
-                        try await Task.sleep(nanoseconds: UInt64(retryAfter * 1_000_000_000))
+                    // Probed through the Rust core (status, Retry-After and
+                    // the URL after redirects), retrying while the server
+                    // is still encoding this rendition (503 + Retry-After).
+                    let probe = try await NyxCoreBridge.shared.probeUrl(url: probeURL.absoluteString)
+                    if probe.status == 503 && Date() < deadline {
+                        try await Task.sleep(nanoseconds: UInt64((probe.retryAfter ?? 3) * 1_000_000_000))
                         continue
                     }
-                    // A busy non-"original" quality gets a 302 to the
-                    // original rendition server-side (routes.lua's
-                    // serve_hls_playlist) -- URLSession follows it
-                    // transparently here, but AVFoundation's own header
-                    // propagation across an HTTP redirect is unreliable
-                    // (the same limitation routes.lua's playlist rewriting
-                    // already works around for segment requests -- see its
-                    // "relying on AVURLAssetHTTPHeaderFieldsKey propagating"
-                    // comment). Hand AVPlayer the already-resolved URL
-                    // directly instead of the pre-redirect one, so it never
-                    // has to replay that redirect (and its auth header)
-                    // itself -- matters for private/adult-gated videos,
-                    // where the redirect target needs the same Bearer token
-                    // the original request carried.
-                    // Only adopt the resolved URL when the probe WAS the
-                    // playback URL. When they differ, this resolved a
-                    // variant playlist and handing it to AVPlayer would
-                    // throw away the master (and with it the subtitles).
-                    if probeURL == self.url { resolvedURL = http?.url }
-                    // Remember only a direct 200 (not a redirect to another
-                    // rendition because this one was busy).
-                    probeReady = status == 200 && (http?.url == nil || http?.url == probeURL)
+                    // A busy rendition redirects to the original one; give
+                    // AVPlayer the resolved URL so it never replays that
+                    // redirect (and its auth header) itself. Only when the
+                    // probe was the playback URL, so a master playlist (and
+                    // its subtitles) isn't swapped for a variant.
+                    let finalURL = URL(string: probe.finalUrl)
+                    if probeURL == self.url { resolvedURL = finalURL }
+                    probeReady = probe.status == 200 && (finalURL == nil || finalURL == probeURL)
                     break
                 } catch {
                     break // Let AVPlayer's own load surface the real error for anything else.
