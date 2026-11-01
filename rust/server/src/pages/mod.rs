@@ -46,6 +46,59 @@ where
     }
 }
 
+/// Signed-out page cache: public pages are the same for every anonymous
+/// visitor, so the rendered HTML is reused for a few seconds. Anyone with a
+/// session (or an API key) always gets a fresh, personal page.
+static PAGE_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>> = std::sync::LazyLock::new(Default::default);
+
+pub async fn anon_cached<F, Fut>(req: Req, ttl_secs: u64, f: F) -> R<Reply>
+where
+    F: FnOnce(Req) -> Fut,
+    Fut: std::future::Future<Output = R<Reply>>,
+{
+    let signed = req.cookies.get(crate::app::SESSION_COOKIE).is_some_and(|c| !c.is_empty()) || req.header("authorization").is_some();
+    if signed || req.method != axum::http::Method::GET {
+        return f(req).await;
+    }
+    let mut q: Vec<String> = req.query.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    q.sort();
+    let key = format!("{}?{}", req.path, q.join("&"));
+    let ttl = std::time::Duration::from_secs(ttl_secs);
+    if let Some((_, html)) = PAGE_CACHE.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed() < ttl) {
+        return Ok(Reply::html(html.clone()).header("Cache-Control", "private, no-cache"));
+    }
+    let r = f(req).await?;
+    if r.status == 200 {
+        if let crate::http::Payload::Html(h) = &r.payload {
+            let mut c = PAGE_CACHE.lock().unwrap();
+            if c.len() > 500 {
+                c.retain(|_, (at, _)| at.elapsed() < ttl);
+            }
+            c.insert(key, (std::time::Instant::now(), h.clone()));
+        }
+    }
+    Ok(r)
+}
+
+pub async fn home_c(req: Req) -> R<Reply> {
+    anon_cached(req, 20, home).await
+}
+pub async fn browse_c(req: Req) -> R<Reply> {
+    anon_cached(req, 20, browse).await
+}
+pub async fn trending_c(req: Req) -> R<Reply> {
+    anon_cached(req, 30, trending).await
+}
+pub async fn category_c(req: Req) -> R<Reply> {
+    anon_cached(req, 20, category).await
+}
+pub async fn profile_c(req: Req) -> R<Reply> {
+    anon_cached(req, 20, profile).await
+}
+pub async fn search_c(req: Req) -> R<Reply> {
+    anon_cached(req, 20, search).await
+}
+
 /// Page data for app.js, embedded as JSON (escaped so it can't close the tag).
 pub fn boot(v: &Value) -> Markup {
     let raw = v.to_string().replace("</", "<\\/");
@@ -312,32 +365,40 @@ pub(crate) async fn continue_rows(req: &Req, uid_: i64) -> Vec<Value> {
 pub async fn home(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
     let viewer = user.as_ref().map(uid);
-    let week = fetch_feed(&req, viewer, |q| Some(format!("m.created_at > now() - ({} || ' days')::interval", q.bind("14"))), HOT, 18, 0).await.unwrap_or_default();
-    let fresh = fetch_feed(&req, viewer, |_| None, RECENT, 20, 0).await.unwrap_or_default();
-    let videos = fetch_feed(&req, viewer, |_| Some("m.media_kind='video'".into()), RECENT, 18, 0).await.unwrap_or_default();
-    let all_time = fetch_feed(&req, viewer, |_| None, "m.views DESC, m.created_at DESC", 18, 0).await.unwrap_or_default();
-    let hero = week.iter().chain(fresh.iter()).find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked"))).or_else(|| week.first()).or_else(|| fresh.first()).cloned();
-    let cats = req
-        .app
-        .db
-        .all(
-            "SELECT c.id, c.name, COUNT(m.id) AS n FROM categories c JOIN media_items m ON m.category_id=c.id AND m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false GROUP BY c.id HAVING COUNT(m.id) >= 4 ORDER BY n DESC LIMIT 6",
-            &[],
-        )
-        .await;
-    let mut cat_rows = vec![];
-    for c in &cats {
-        let cid = c.i("id").unwrap_or(0);
-        let items = fetch_feed(&req, viewer, move |q| Some(format!("m.category_id={}", q.bind(cid))), RECENT, 18, 0).await.unwrap_or_default();
-        cat_rows.push((s(c, "name"), cid, items));
-    }
-    let (cont, for_you) = match viewer {
-        Some(v) => {
-            let fy = fetch_feed(&req, viewer, move |q| Some(format!("m.user_id IN (SELECT followed_id FROM user_follows WHERE follower_id={})", q.bind(v))), RECENT, 18, 0).await.unwrap_or_default();
-            (continue_rows(&req, v).await, fy)
+    // Every row is an independent query: run them together.
+    let cats_q = req.app.db.all(
+        "SELECT c.id, c.name, COUNT(m.id) AS n FROM categories c JOIN media_items m ON m.category_id=c.id AND m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false GROUP BY c.id HAVING COUNT(m.id) >= 4 ORDER BY n DESC LIMIT 6",
+        &[],
+    );
+    let personal = async {
+        match viewer {
+            Some(v) => {
+                let (fy, cont) = tokio::join!(
+                    fetch_feed(&req, viewer, move |q| Some(format!("m.user_id IN (SELECT followed_id FROM user_follows WHERE follower_id={})", q.bind(v))), RECENT, 18, 0),
+                    continue_rows(&req, v)
+                );
+                (cont, fy.unwrap_or_default())
+            }
+            None => (vec![], vec![]),
         }
-        None => (vec![], vec![]),
     };
+    let (week, fresh, videos, all_time, cats, (cont, for_you)) = tokio::join!(
+        fetch_feed(&req, viewer, |q| Some(format!("m.created_at > now() - ({} || ' days')::interval", q.bind("14"))), HOT, 18, 0),
+        fetch_feed(&req, viewer, |_| None, RECENT, 20, 0),
+        fetch_feed(&req, viewer, |_| Some("m.media_kind='video'".into()), RECENT, 18, 0),
+        fetch_feed(&req, viewer, |_| None, "m.views DESC, m.created_at DESC", 18, 0),
+        cats_q,
+        personal
+    );
+    let (week, fresh, videos, all_time) = (week.unwrap_or_default(), fresh.unwrap_or_default(), videos.unwrap_or_default(), all_time.unwrap_or_default());
+    let hero = week.iter().chain(fresh.iter()).find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked"))).or_else(|| week.first()).or_else(|| fresh.first()).cloned();
+    let cat_rows: Vec<(String, i64, Vec<Value>)> = futures_util::future::join_all(cats.iter().map(|c| {
+        let cid = c.i("id").unwrap_or(0);
+        let name = s(c, "name");
+        let req = &req;
+        async move { (name, cid, fetch_feed(req, viewer, move |q| Some(format!("m.category_id={}", q.bind(cid))), RECENT, 18, 0).await.unwrap_or_default()) }
+    }))
+    .await;
     let body = html! {
         @if let Some(h) = &hero {
             @let id = h.i("id").unwrap_or(0);
