@@ -15,6 +15,26 @@
     return data;
   };
 
+  // ---- no right-click, no developer-tools shortcuts ----
+  // Text fields keep their menu (paste on phones needs it).
+  const editable = (t) => t && t.closest && t.closest("input, textarea, [contenteditable=true]");
+  document.addEventListener("contextmenu", (e) => { if (!editable(e.target)) e.preventDefault(); }, true);
+  document.addEventListener("dragstart", (e) => { if (e.target && (e.target.tagName === "IMG" || e.target.tagName === "VIDEO")) e.preventDefault(); }, true);
+  document.addEventListener("keydown", (e) => {
+    const k = (e.key || "").toLowerCase(), code = e.code || "";
+    const mod = e.ctrlKey || e.metaKey;
+    const block =
+      k === "f12" || code === "F12" ||
+      // Chrome / Chromium / Edge / Opera / Brave / Vivaldi / Firefox: Ctrl+Shift+I J C K E M Z (Cmd+Opt on Mac)
+      (mod && (e.shiftKey || e.altKey) && ["i", "j", "c", "k", "e", "m", "z"].includes(k)) ||
+      (mod && (e.shiftKey || e.altKey) && ["KeyI", "KeyJ", "KeyC", "KeyK", "KeyE", "KeyM", "KeyZ"].includes(code)) ||
+      // View source (Ctrl+U, Cmd+U, Cmd+Opt+U) and save page (Ctrl/Cmd+S)
+      (mod && (k === "u" || code === "KeyU" || k === "s" || code === "KeyS")) ||
+      // Firefox tool panes: Shift+F5 / F7 / F9 / F12
+      (e.shiftKey && ["F5", "F7", "F9", "F12"].includes(code));
+    if (block) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
   // Top bar turns solid once you scroll past the hero.
   const top = $(".top");
   const onScroll = () => top && top.classList.toggle("solid", window.scrollY > 40 || !$(".hero"));
@@ -32,12 +52,48 @@
     $$(".arrow", s).forEach((a) => a.addEventListener("click", () => t.scrollBy({ left: (a.classList.contains("l") ? -1 : 1) * t.clientWidth * 0.85, behavior: "smooth" })));
   });
 
+  // Background music: starts once the page is idle.
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 600));
+  idle(() => { import("__PLAYER_JS__").then((m) => m.startMusic()).catch(() => {}); });
+
+  // Hover previews: rest on a video card and it plays a silent preview.
+  if (document.body.dataset.previews !== "0" && matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    let timer = null, active = null;
+    const stop = () => {
+      clearTimeout(timer);
+      if (active) { if (active.stream) active.stream.stop(); active.video.remove(); active.card.classList.remove("previewing"); active = null; }
+    };
+    document.addEventListener("pointerover", (e) => {
+      const card = e.target.closest && e.target.closest(".card[data-preview]");
+      if (!card || (active && active.card === card)) return;
+      stop();
+      timer = setTimeout(() => {
+        const poster = card.querySelector(".poster");
+        if (!poster) return;
+        const video = document.createElement("video");
+        Object.assign(video, { muted: true, loop: true, playsInline: true, className: "card-preview" });
+        poster.appendChild(video);
+        active = { card, video, stream: null };
+        const mine = active;
+        import("__PLAYER_JS__").then((m) => m.attachBackground(video, card.dataset.preview)).then((st) => {
+          if (active !== mine) { if (st) st.stop(); return; }
+          mine.stream = st;
+          video.play().then(() => card.classList.add("previewing")).catch(() => {});
+        }).catch(() => {});
+      }, 450);
+    });
+    document.addEventListener("pointerout", (e) => {
+      const card = e.target.closest && e.target.closest(".card[data-preview]");
+      if (card && !card.contains(e.relatedTarget)) { clearTimeout(timer); if (active && active.card === card) stop(); }
+    });
+  }
+
   // Hero trailer: muted loop of the featured video once the page is idle,
   // streamed by the player engine.
   const hv = $(".hero video[data-stream]");
   if (hv && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     setTimeout(() => {
-      import("/site/player/nyx-player.js").then((m) => m.attachBackground(hv, hv.dataset.stream)).then(() => hv.play().catch(() => {})).catch(() => {});
+      import("__PLAYER_JS__").then((m) => m.attachBackground(hv, hv.dataset.stream)).then(() => hv.play().catch(() => {})).catch(() => {});
     }, 900);
   }
 
@@ -96,50 +152,4 @@
     });
   }
 
-  // ---- upload ----
-  const up = $("#upload");
-  if (up) {
-    const drop = $(".drop", up), input = $("input[type=file]", up), bar = $(".progress div", up), status = $(".err", up);
-    let file = null;
-    const pickFile = (f) => { file = f; drop.textContent = f ? `${f.name} — ${(f.size / 1048576).toFixed(1)} MB` : "Drop a file or click to choose"; const t = $("[name=title]", up); if (f && t && !t.value) t.value = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "); };
-    drop.addEventListener("click", () => input.click());
-    input.addEventListener("change", () => pickFile(input.files[0]));
-    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); pickFile(e.dataTransfer.files[0]); });
-    up.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!file) { status.textContent = "Choose a file first."; return; }
-      const btn = $("button[type=submit]", up);
-      btn.disabled = true;
-      status.textContent = "Uploading…";
-      try {
-        const init = await api("/api/media/upload/init", { json: { total_size: file.size, filename: file.name } });
-        const size = init.chunk_size || 4194304;
-        const n = Math.ceil(file.size / size);
-        for (let i = 0; i < n; i++) {
-          const chunk = file.slice(i * size, (i + 1) * size);
-          for (let attempt = 0; ; attempt++) {
-            try { await api(`/api/media/upload/chunk?session_id=${init.session_id}&index=${i}`, { body: chunk }); break; }
-            catch (x) { if (attempt >= 3) throw x; await new Promise((r) => setTimeout(r, 1000 * (attempt + 1))); }
-          }
-          bar.style.width = `${Math.round(((i + 1) / n) * 90)}%`;
-        }
-        const form = Object.fromEntries(new FormData(up));
-        delete form.file;
-        form.session_id = init.session_id;
-        form.auto_ai = form.auto_ai === "on";
-        form.is_adult = form.is_adult === "on";
-        const job = await api("/api/media/upload/finish", { json: form });
-        status.textContent = "Processing…";
-        for (;;) {
-          await new Promise((r) => setTimeout(r, 1000));
-          const s = await api(`/api/media/upload/job/${job.job_id}`);
-          if (s.status === "done") { bar.style.width = "100%"; location.href = `/media/${s.media.id}`; return; }
-          if (s.status === "error" && !s.retrying) throw new Error(s.detail || "Upload failed.");
-          status.textContent = `Processing… ${s.stage || ""}`;
-        }
-      } catch (x) { status.textContent = x.message; btn.disabled = false; }
-    });
-  }
 })();

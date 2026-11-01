@@ -598,6 +598,11 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
             if let Some(q) = best_ready(&app, id, &item, &quality).filter(|q| *q != quality) {
                 return Ok(redirect_quality(id, &q, &qs));
             }
+            // Nothing encoded yet and the GPU is busy: play the stream copy
+            // now rather than making the viewer wait for a slot.
+            if quality != "original" {
+                return Ok(redirect_quality(id, "original", &qs));
+            }
             let (msg, retry) = match e {
                 HlsErr::Busy => ("Server is busy transcoding other videos right now. Try again in a few seconds.", "5"),
                 _ => ("Video transcoding hardware is temporarily unavailable. Try again later.", "15"),

@@ -171,6 +171,10 @@ function passStringToWasm0(arg, malloc, realloc) {
     return ptr;
 }
 
+function isLikeNone(x) {
+    return x === undefined || x === null;
+}
+
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
@@ -224,13 +228,18 @@ export class Engine {
     }
     /**
      * A media playlist arrived (first time or a reload of a growing one).
+     * `final_url` is where the request ended up after redirects (the
+     * server sends a busy quality to a ready one).
      * @param {number} variant
      * @param {string} text
+     * @param {string | null} [final_url]
      */
-    set_playlist(variant, text) {
+    set_playlist(variant, text, final_url) {
         const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
         const len0 = WASM_VECTOR_LEN;
-        wasm.engine_set_playlist(this.__wbg_ptr, variant, ptr0, len0);
+        var ptr1 = isLikeNone(final_url) ? 0 : passStringToWasm0(final_url, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.engine_set_playlist(this.__wbg_ptr, variant, ptr0, len0, ptr1, len1);
     }
     /**
      * Index of a quality by name, or -1.
@@ -400,6 +409,82 @@ export class Engine {
     thumbnail(time) {
         const ret = wasm.engine_thumbnail(this.__wbg_ptr, time);
         return takeObject(ret);
+    }
+}
+
+const MusicFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_music_free(ptr >>> 0, 1));
+/**
+ * Background music queue and volume rules (shared with the apps).
+ */
+export class Music {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        MusicFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_music_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    static duck_volume() {
+        const ret = wasm.music_duck_volume();
+        return ret;
+    }
+    /**
+     * @param {number} from
+     * @param {number} to
+     * @param {number} t
+     * @returns {number}
+     */
+    static fade_volume(from, to, t) {
+        const ret = wasm.music_fade_volume(from, to, t);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    static fade_seconds() {
+        const ret = wasm.music_fade_seconds();
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    static normal_volume() {
+        const ret = wasm.music_normal_volume();
+        return ret;
+    }
+    /**
+     * @param {number} count
+     * @param {number} seed
+     */
+    constructor(count, seed) {
+        const ret = wasm.music_new(count, seed);
+        this.__wbg_ptr = ret >>> 0;
+        MusicFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Next track index, or -1 with no tracks.
+     * @returns {number}
+     */
+    next() {
+        const ret = wasm.music_next(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @param {number} index
+     */
+    start_at(index) {
+        wasm.music_start_at(this.__wbg_ptr, index);
     }
 }
 

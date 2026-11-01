@@ -37,6 +37,7 @@
     const who = m.display_name || m.username || "";
     return `<a class="card" href="/media/${m.id}"><div class="poster${m.locked ? " locked" : ""}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ""}${m.locked ? '<div class="lock">18+</div>' : ""}${m.media_kind === "video" ? '<span class="badge play">▶</span>' : ""}</div><div class="t">${esc(m.title || "Untitled")}</div><div class="s">${esc(who)} · ${compact(m.views)} views</div></a>`;
   };
+  const icon = (n) => n === "check" ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l5 5L20 7"/></svg>' : "";
   const grid = (items) => (items && items.length ? `<div class="grid">${items.map(card).join("")}</div>` : '<div class="empty">Nothing found.</div>');
 
   // Toasts.
@@ -234,6 +235,46 @@
     } finally { a.innerHTML = old; a.classList.remove("busy"); }
   })));
 
+  // ---- full-size image viewer (watch page) ----
+  const stageImg = $("#stage-image");
+  if (stageImg) stageImg.addEventListener("click", () => {
+    const box = document.createElement("div");
+    box.className = "lightbox";
+    box.innerHTML = `<img alt=""><button class="lb-close" aria-label="Close">×</button><span class="lb-hint">Click to zoom · drag to move · Esc to close</span>`;
+    const img = box.querySelector("img");
+    img.src = stageImg.dataset.full || stageImg.src;
+    img.onerror = () => { img.src = stageImg.src; };
+    document.body.appendChild(box);
+    document.body.style.overflow = "hidden";
+    let scale = 1, x = 0, y = 0, drag = null, moved = false;
+    const apply = () => { img.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; box.classList.toggle("zoomed", scale > 1); };
+    const zoomAt = (s, cx, cy) => {
+      const r = img.getBoundingClientRect();
+      const px = (cx - r.left) / scale, py = (cy - r.top) / scale;
+      const base = img.offsetLeft, baseT = img.offsetTop;
+      scale = Math.min(6, Math.max(1, s));
+      if (scale === 1) { x = 0; y = 0; } else { x = cx - base - px * scale; y = cy - baseT - py * scale; }
+      apply();
+    };
+    const close = () => { box.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    box.querySelector(".lb-close").onclick = (e) => { e.stopPropagation(); close(); };
+    box.addEventListener("pointerdown", (e) => { if (e.target.closest(".lb-close")) return; drag = { sx: e.clientX - x, sy: e.clientY - y }; moved = false; box.setPointerCapture(e.pointerId); });
+    box.addEventListener("pointermove", (e) => { if (!drag || scale === 1) return; x = e.clientX - drag.sx; y = e.clientY - drag.sy; moved = true; apply(); });
+    box.addEventListener("pointerup", (e) => {
+      if (e.target.closest && e.target.closest(".lb-close")) return;
+      const wasDrag = moved; drag = null;
+      if (wasDrag) return;
+      // Pointer capture makes the backdrop the target; check the point.
+      const r = img.getBoundingClientRect();
+      const onImage = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!onImage && scale === 1) { close(); return; }
+      zoomAt(scale > 1 ? 1 : 2.5, e.clientX, e.clientY);
+    });
+    box.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
+  });
+
   const page = ($("[data-page]") || {}).dataset ? $("[data-page]").dataset.page : "";
 
   // ---- visual search ----
@@ -388,6 +429,272 @@
       await api(`/api/collections/${cid}/items`, { json: { media_id: Number(b.dataset.uncollect), saved: false } });
       b.closest(".removable").remove();
     })));
+  }
+
+  // ---- upload ----
+  if (page === "upload") {
+    const form = $("#upload"), drop = $("#drop"), fileInput = $("#file");
+    const cats = boot.categories || [];
+    let files = [], thumbBlob = null, tags = [], uploading = null;
+    const human = (n) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+    const err = $(".up-submit .err");
+
+    // tags as chips
+    const tagBox = $("#tag-input"), tagEntry = $("#tag-entry");
+    const renderTags = () => {
+      $$(".tchip", tagBox).forEach((c) => c.remove());
+      tags.forEach((t, i) => {
+        const c = document.createElement("span");
+        c.className = "tchip";
+        c.innerHTML = `#${esc(t)} <button type="button" aria-label="Remove">×</button>`;
+        c.querySelector("button").onclick = () => { tags.splice(i, 1); renderTags(); };
+        tagBox.insertBefore(c, tagEntry);
+      });
+      form.elements.tags.value = tags.join(", ");
+      $("#clear-tags").hidden = !tags.length;
+    };
+    const addTags = (list) => { for (const raw of list) { const t = String(raw).trim().replace(/^#/, ""); if (t && !tags.some((x) => x.toLowerCase() === t.toLowerCase()) && tags.length < 30) tags.push(t); } renderTags(); };
+    tagEntry.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTags(tagEntry.value.split(",")); tagEntry.value = ""; }
+      else if (e.key === "Backspace" && !tagEntry.value && tags.length) { tags.pop(); renderTags(); }
+    });
+    tagEntry.addEventListener("blur", () => { if (tagEntry.value.trim()) { addTags(tagEntry.value.split(",")); tagEntry.value = ""; } });
+    tagBox.addEventListener("click", () => tagEntry.focus());
+    $("#clear-tags").onclick = () => { tags = []; renderTags(); };
+
+    // subcategory slots that follow the chosen category
+    const slotLabels = [["Series or group", "e.g. Final Fantasy"], ["Character or subject", "e.g. Cloud Strife"], ["Variant or context", "e.g. Advent Children"]];
+    const subsBox = $("#sub-slots");
+    const currentCat = () => cats.find((c) => c.name.toLowerCase() === String(form.elements.category.value || "").trim().toLowerCase());
+    const slotValues = () => $$("input[data-slot]", subsBox).map((i) => i.value.trim());
+    const renderSlots = (values) => {
+      const vals = values || slotValues();
+      while (vals.length && !vals[vals.length - 1]) vals.pop();
+      const n = Math.max(3, vals.length + 1);
+      const cat = currentCat();
+      const names = cat ? (cat.subcategories || []).map((x) => x.name) : [];
+      subsBox.innerHTML = Array.from({ length: Math.min(n, 8) }, (_, i) => {
+        const [label, ph] = slotLabels[i] || [`Subcategory ${i + 1}`, ""];
+        return `<div class="field"><label>${label}</label><input data-slot="${i}" list="sub-list" value="${esc(vals[i] || "")}" placeholder="${ph}"></div>`;
+      }).join("") + `<datalist id="sub-list">${names.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>`;
+      $$("input[data-slot]", subsBox).forEach((inp) => inp.addEventListener("change", () => renderSlots()));
+    };
+    form.elements.category.addEventListener("change", () => renderSlots());
+    renderSlots([]);
+
+    // picking files
+    const preview = $(".drop-preview", drop);
+    const setFiles = (list) => {
+      files = Array.from(list || []).filter((f) => /^(image|video)\//.test(f.type) || /\.(mp4|mov|mkv|webm|m4v|avi|jpe?g|png|gif|webp|heic|avif)$/i.test(f.name));
+      if (!files.length) return;
+      const main = files[0];
+      $(".drop-empty", drop).hidden = true;
+      preview.hidden = false;
+      const url = URL.createObjectURL(main);
+      const isVideo = main.type.startsWith("video/") || /\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(main.name);
+      preview.innerHTML = isVideo ? `<video src="${url}" controls muted playsinline preload="metadata"></video>` : `<img src="${url}" alt="">`;
+      const info = $("#file-info");
+      info.hidden = false;
+      info.innerHTML = `<b>${esc(main.name)}</b><span class="dim"> · ${human(main.size)}</span><span class="dim" id="dims"></span><button class="link" type="button" id="file-change">Change</button>`;
+      $("#file-change").onclick = (e) => { e.preventDefault(); fileInput.click(); };
+      const media = $("video, img", preview);
+      media.addEventListener(isVideo ? "loadedmetadata" : "load", () => {
+        const w = isVideo ? media.videoWidth : media.naturalWidth, h = isVideo ? media.videoHeight : media.naturalHeight;
+        $("#dims").textContent = ` · ${w}×${h}${isVideo ? ` · ${Math.floor(media.duration / 60)}:${String(Math.floor(media.duration % 60)).padStart(2, "0")}` : ""}`;
+      }, { once: true });
+      $("#thumb-chooser").hidden = !isVideo;
+      thumbBlob = null; $("#thumb-box").innerHTML = '<span class="dim">Automatic</span>'; $("#thumb-clear").hidden = true;
+      $("#ai-panel").hidden = false;
+      $("#ai-result").innerHTML = "";
+      if (!form.elements.title.value) form.elements.title.value = main.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+      const extra = files.slice(1);
+      $("#extra").hidden = !extra.length;
+      $("#extra-list").innerHTML = extra.map((f, i) => `<div class="li" data-extra="${i + 1}"><b>${esc(f.name)}</b><span class="dim">${human(f.size)}</span><span class="grow"></span><span class="st dim">Waiting</span></div>`).join("");
+    };
+    fileInput.addEventListener("change", () => setFiles(fileInput.files));
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setFiles(e.dataTransfer.files); });
+    drop.addEventListener("click", (e) => { if (e.target.closest("video")) e.preventDefault(); });
+
+    // thumbnail
+    const toJpeg = (src, w, h) => new Promise((res, rej) => {
+      const scale = Math.min(1, 1280 / Math.max(w, h));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+      c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+      c.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't capture that frame."))), "image/jpeg", 0.9);
+    });
+    const showThumb = (blob) => { thumbBlob = blob; $("#thumb-box").innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="">`; $("#thumb-clear").hidden = false; };
+    $("#thumb-capture").onclick = guard(async () => { const v = $("video", preview); if (!v || !v.videoWidth) throw new Error("Let the preview load first."); showThumb(await toJpeg(v, v.videoWidth, v.videoHeight)); });
+    $("#thumb-file").onchange = guard(async (e) => { const f = e.target.files[0]; if (!f) return; const bmp = await createImageBitmap(f); showThumb(await toJpeg(bmp, bmp.width, bmp.height)); });
+    $("#thumb-clear").onclick = () => { thumbBlob = null; $("#thumb-box").innerHTML = '<span class="dim">Automatic</span>'; $("#thumb-clear").hidden = true; };
+
+    // AI analyze
+    $("#analyze").onclick = guard(async () => {
+      const f = files[0];
+      if (!f) return;
+      const out = $("#ai-result");
+      if (f.size > 90 * 2 ** 20) { out.innerHTML = '<p class="dim">Too large to analyze here. AI metadata still runs after upload.</p>'; return; }
+      const btn = $("#analyze"); btn.disabled = true; out.innerHTML = '<p class="dim">Looking at it…</p>';
+      try {
+        const fd = new FormData();
+        fd.append("file", f); fd.append("title", form.elements.title.value); fd.append("description", form.elements.description.value); fd.append("tags", tags.join(", "));
+        if (form.elements.source_url.value) fd.append("source_url", form.elements.source_url.value);
+        const d = await api("/api/media/analyze", { body: fd });
+        const a = d.analysis || {};
+        if (!form.elements.title.value || form.elements.title.value === f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim()) form.elements.title.value = a.title || form.elements.title.value;
+        if (!form.elements.category.value && a.category_name) { form.elements.category.value = a.category_name; }
+        const cur = slotValues();
+        renderSlots(cur.map((v, i) => v || (a.subcategory_names || [])[i] || "").concat((a.subcategory_names || []).slice(cur.length)));
+        if (!tags.length) addTags(a.tags || []);
+        if (a.is_adult) form.elements.is_adult.checked = true;
+        const dups = d.possible_duplicates || [];
+        out.innerHTML = `<p class="ok">${icon("check")} Filled in ${[a.title && "title", a.category_name && "category", (a.subcategory_names || []).length && "subcategories", (a.tags || []).length && `${a.tags.length} tags`].filter(Boolean).join(", ") || "nothing new"}.</p>` +
+          (dups.length ? `<div class="dup-warn"><b>Looks like ${dups.length} post${dups.length === 1 ? "" : "s"} you already have:</b><div class="dup-row">${dups.slice(0, 6).map((m) => `<a href="/media/${m.id}" target="_blank"><img src="${esc(m.thumb_url || "")}" alt=""></a>`).join("")}</div></div>` : "");
+      } catch (x) { out.innerHTML = `<p class="bad">${esc(x.message)}</p>`; }
+      btn.disabled = false;
+    });
+
+    // reuse tags from one of my posts
+    const dlg = $("#picker-dialog"), grid = $("#picker-grid");
+    const loadPicker = async () => {
+      const q = encodeURIComponent($("#picker-q").value.trim());
+      const d = await api(`/api/me/media/picker?q=${q}&limit=36`);
+      const items = (d.items || []).filter((m) => (m.tags || []).length);
+      grid.innerHTML = items.map((m) => `<button type="button" class="pick" data-pick="${m.id}">${m.thumb_url ? `<img src="${esc(m.thumb_url)}" alt="">` : '<span class="ph"></span>'}<b>${esc(m.title || `Post #${m.id}`)}</b><span class="dim">${(m.tags || []).slice(0, 6).map((t) => `#${esc(t)}`).join(" ")}${m.tags.length > 6 ? " …" : ""}</span></button>`).join("") || '<p class="dim">No posts with tags found.</p>';
+      $$("[data-pick]", grid).forEach((b) => b.onclick = () => {
+        const m = items.find((x) => String(x.id) === b.dataset.pick);
+        const mode = (form.ownerDocument.querySelector("input[name=picker-mode]:checked") || {}).value || "add";
+        const before = tags.length;
+        if (mode === "replace") tags = [];
+        addTags(m.tags || []);
+        toast(mode === "replace" ? `Tags replaced with ${tags.length} from “${m.title || "that post"}”.` : `Added ${tags.length - before} tag${tags.length - before === 1 ? "" : "s"}.`, "good");
+        dlg.close();
+      });
+    };
+    $("#reuse-tags").onclick = guard(async () => { dlg.showModal(); await loadPicker(); });
+    $("#picker-close").onclick = () => dlg.close();
+    $("#picker-q").addEventListener("input", () => { clearTimeout(loadPicker.t); loadPicker.t = setTimeout(() => loadPicker().catch(() => {}), 250); });
+
+    // sending
+    const xhr = (url, body, onProgress) => new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", url);
+      x.withCredentials = true;
+      x.upload.onprogress = (e) => onProgress && onProgress(e.loaded);
+      x.onload = () => { let d = null; try { d = JSON.parse(x.responseText); } catch (_) {} if (x.status >= 200 && x.status < 300) res(d); else { const e = new Error((d && d.detail) || `Upload failed (${x.status})`); e.status = x.status; e.payload = d; rej(e); } };
+      x.onerror = () => rej(new Error("Network error"));
+      x.onabort = () => { const e = new Error("Cancelled"); e.cancelled = true; rej(e); };
+      x.send(body);
+      if (uploading) uploading.xhrs.add(x);
+    });
+    const retry = async (fn) => { for (let i = 0; ; i++) { try { return await fn(); } catch (e) { if (e.cancelled || i >= 4 || (e.status && e.status < 500 && e.status !== 429)) throw e; await new Promise((r) => setTimeout(r, 800 * (i + 1))); } } };
+    const fields = (isMain) => {
+      const f = form.elements, subs = slotValues().filter(Boolean), cat = currentCat();
+      const subIds = subs.map((n) => { const m = cat && (cat.subcategories || []).find((x) => x.name.toLowerCase() === n.toLowerCase()); return m ? m.id : null; });
+      const out = {
+        title: isMain ? f.title.value.trim() : "", description: isMain ? f.description.value.trim() : "",
+        category_id: cat ? String(cat.id) : "", category_name: cat ? "" : f.category.value.trim(),
+        subcategory_names_json: JSON.stringify(subs), subcategory_ids_json: JSON.stringify(subIds.filter((x) => x)),
+        tags: tags.join(", "), visibility: f.visibility.value,
+        is_adult: String(f.is_adult.checked), comments_enabled: String(f.comments_enabled.checked), downloads_enabled: String(f.downloads_enabled.checked),
+        pinned: String(f.pinned.checked), auto_ai: String(f.auto_ai.checked), check_site_duplicates: String(f.check_site_duplicates.checked),
+      };
+      if (f.source_url.value.trim()) out.source_url = f.source_url.value.trim();
+      if (f.publish_at.value) out.publish_at = new Date(f.publish_at.value).toISOString();
+      if (f.expires_in_hours.value) out.expires_in_hours = f.expires_in_hours.value;
+      return out;
+    };
+    const sendFile = async (file, extra, onBytes) => {
+      const init = await retry(() => api("/api/media/upload/init", { json: { total_size: file.size, filename: file.name } }));
+      const size = init.chunk_size || boot.chunk || 4194304, total = Math.ceil(file.size / size) || 1;
+      const parallel = !!init.parallel, inFlight = new Map();
+      let done = 0;
+      const report = () => onBytes(done + [...inFlight.values()].reduce((a, b) => a + b, 0));
+      const sendChunk = async (i) => {
+        const piece = file.slice(i * size, Math.min((i + 1) * size, file.size));
+        await retry(() => { inFlight.set(i, 0); return xhr(`/api/media/upload/chunk?session_id=${encodeURIComponent(init.session_id)}&index=${i}${parallel ? `&offset=${i * size}` : ""}`, piece, (n) => { inFlight.set(i, n); report(); }); });
+        inFlight.delete(i); done += piece.size; report();
+      };
+      const sendFrom = async (from) => {
+        let next = from, fail = null;
+        await Promise.all(Array.from({ length: Math.min(parallel ? 3 : 1, total - from) }, async () => { while (!fail && next < total) { const i = next++; try { await sendChunk(i); } catch (e) { fail = fail || e; } } }));
+        if (fail) throw fail;
+      };
+      await sendFrom(0);
+      const payload = { ...extra, session_id: init.session_id, total_size: file.size };
+      let job;
+      try { job = await api("/api/media/upload/finish", { json: payload }); }
+      catch (e) {
+        const missing = Number(e.payload && e.payload.missing_from);
+        if (!Number.isFinite(missing)) throw e;
+        done = missing; await sendFrom(Math.floor(missing / size));
+        job = await api("/api/media/upload/finish", { json: payload });
+      }
+      if (job.media) return job;
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 1200));
+        if (uploading && uploading.cancelled) throw Object.assign(new Error("Cancelled"), { cancelled: true });
+        const s = await api(`/api/media/upload/job/${encodeURIComponent(job.job_id)}`);
+        if (s.status === "done") return s;
+        if (s.status === "error" && !s.retrying) throw new Error(s.detail || "Processing failed.");
+        $("#up-status").textContent = `Processing… ${s.stage || ""}`;
+      }
+    };
+
+    form.addEventListener("submit", guard(async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (!files.length) { err.textContent = "Choose a file first."; return; }
+      if (!form.elements.auto_ai.checked && !form.elements.title.value.trim()) { err.textContent = "Add a title, or turn on AI metadata."; return; }
+      if (!form.elements.auto_ai.checked && !form.elements.category.value.trim()) { err.textContent = "Pick a category, or turn on AI metadata."; return; }
+      uploading = { xhrs: new Set(), cancelled: false };
+      $("#up-go").disabled = true; $("#up-cancel").hidden = false; $("#up-progress").hidden = false;
+      const bar = $("#up-progress div"), status = $("#up-status");
+      const totalBytes = files.reduce((a, f) => a + f.size, 0);
+      let finished = 0; const t0 = performance.now();
+      const progress = (sent) => {
+        const all = finished + sent, secs = (performance.now() - t0) / 1000, bps = all / Math.max(secs, 0.1);
+        bar.style.width = `${Math.min(99, (all / totalBytes) * 100)}%`;
+        status.textContent = `Uploading ${human(all)} of ${human(totalBytes)} · ${human(bps)}/s · ${Math.max(0, Math.ceil((totalBytes - all) / Math.max(bps, 1)))}s left`;
+      };
+      const results = [];
+      try {
+        let token = "";
+        if (thumbBlob) { const fd = new FormData(); fd.append("file", thumbBlob, "thumb.jpg"); token = (await api("/api/media/upload/thumbnail", { body: fd })).thumbnail_token || ""; }
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          const row = i ? $(`[data-extra="${i}"] .st`) : null;
+          if (row) row.textContent = "Uploading…";
+          const extra = fields(i === 0);
+          if (i === 0 && token) extra.thumbnail_token = token;
+          try {
+            const r = await sendFile(f, extra, progress);
+            results.push(r);
+            if (row) row.innerHTML = `<a href="/media/${r.media.id}">Done</a>`;
+            const dups = (r.possible_duplicates || []).length + (r.possible_site_duplicates || []).length;
+            if (dups) toast(`Uploaded — ${dups} similar post${dups === 1 ? "" : "s"} already exist.`, "");
+          } catch (x) {
+            if (x.cancelled) throw x;
+            if (row) row.innerHTML = `<span class="bad">${esc(x.message)}</span>`; else throw x;
+          }
+          finished += f.size;
+        }
+        bar.style.width = "100%";
+        status.textContent = results.length > 1 ? `${results.length} posts uploaded.` : "Uploaded.";
+        if (results.length === 1) location.href = `/media/${results[0].media.id}`;
+        else $("#up-go").disabled = false;
+      } catch (x) {
+        err.textContent = x.cancelled ? "Upload cancelled." : x.message;
+        $("#up-go").disabled = false;
+      } finally {
+        $("#up-cancel").hidden = true;
+        uploading = null;
+      }
+    }));
+    $("#up-cancel").onclick = () => { if (!uploading) return; uploading.cancelled = true; uploading.xhrs.forEach((x) => x.abort()); };
+    window.addEventListener("beforeunload", (e) => { if (uploading) { e.preventDefault(); e.returnValue = ""; } });
   }
 
   // ---- studio ----

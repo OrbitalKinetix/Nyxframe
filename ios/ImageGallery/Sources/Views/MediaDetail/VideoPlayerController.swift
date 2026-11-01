@@ -281,6 +281,7 @@ final class VideoPlayerController: ObservableObject {
             let probeURL = preflightURL ?? url
             var probeReady = false
             let deadline = Date().addingTimeInterval(180)
+            let probeStarted = Date()
             var resolvedURL: URL?
             while !Task.isCancelled {
                 do {
@@ -288,6 +289,15 @@ final class VideoPlayerController: ObservableObject {
                     // the URL after redirects), retrying while the server
                     // is still encoding this rendition (503 + Retry-After).
                     let probe = try await NyxCoreBridge.shared.probeUrl(url: probeURL.absoluteString)
+                    // A quality still encoding after a few seconds: play the
+                    // stream copy ("original", ready almost at once) instead
+                    // of leaving the viewer on a spinner.
+                    if probe.status == 503, Date().timeIntervalSince(probeStarted) > 6,
+                       let fallback = Self.originalRendition(of: probeURL), fallback != probeURL {
+                        resolvedURL = fallback
+                        probeReady = false
+                        break
+                    }
                     if probe.status == 503 && Date() < deadline {
                         try await Task.sleep(nanoseconds: UInt64((probe.retryAfter ?? 3) * 1_000_000_000))
                         continue
@@ -315,6 +325,13 @@ final class VideoPlayerController: ObservableObject {
                 self.attachPlayer(headers: headers, autoplay: autoplay)
             }
         }
+    }
+
+    /// The same video's "original" rendition playlist.
+    static func originalRendition(of url: URL) -> URL? {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), let r = c.path.range(of: "/hls/") else { return nil }
+        c.path = String(c.path[..<r.upperBound]) + "original/playlist.m3u8"
+        return c.url
     }
 
     private func attachPlayer(headers: [String: String], autoplay: Bool) {

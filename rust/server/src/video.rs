@@ -15,6 +15,8 @@ pub const HLS_SEGMENT_SECONDS: u32 = 6;
 pub const PENDING_STALE_SECS: i64 = 30 * 60;
 pub const TRANSCODE_SIZE_LIMIT: i64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_CONCURRENT: usize = 2;
+/// Concurrent "original" stream copies (cheap remuxes, no GPU).
+pub const REMUX_CONCURRENT: usize = 6;
 pub const QUALITIES: [&str; 4] = ["1080p", "720p", "480p", "144p"];
 
 pub struct Profile {
@@ -278,7 +280,11 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     }
     let _ = tokio::fs::remove_dir_all(&dir).await;
     let _ = tokio::fs::remove_file(&pending).await;
-    let Some(cap_slot) = acquire_transcode_slot(app) else { return Err(HlsErr::Busy) };
+    // The "original" rendition is a stream copy (no GPU, little CPU), so it
+    // gets its own pool and never waits behind GPU encodes: it is what
+    // every viewer falls back to while a quality is still encoding.
+    let cap_slot = if quality == "original" { acquire_slot(app, "remux_", REMUX_CONCURRENT) } else { acquire_transcode_slot(app) };
+    let Some(cap_slot) = cap_slot else { return Err(HlsErr::Busy) };
     let warm_slot = if opts.warmer {
         match acquire_slot(app, "warm_", warmer_jobs_max()) {
             Some(s) => Some(s),

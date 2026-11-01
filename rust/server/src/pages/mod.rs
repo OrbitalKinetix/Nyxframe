@@ -3,6 +3,7 @@
 //! static/app.js add the interactive parts on top.
 
 pub mod admin;
+pub mod assets;
 pub mod feeds;
 pub mod info;
 pub mod settings;
@@ -17,35 +18,6 @@ use crate::routes::browse::{MediaFilter, query_media};
 use crate::util::{cut, json_list, tobool};
 use maud::{DOCTYPE, Markup, html};
 use serde_json::{Value, json};
-
-pub static SITE_CSS: &str = include_str!("../../static/site.css");
-pub static SITE_JS: &str = include_str!("../../static/site.js");
-
-pub async fn css(_req: Req) -> R<Reply> {
-    Ok(Reply::text(200, SITE_CSS, "text/css; charset=utf-8").header("Cache-Control", "public, max-age=3600"))
-}
-pub async fn js(_req: Req) -> R<Reply> {
-    Ok(Reply::text(200, SITE_JS, "application/javascript; charset=utf-8").header("Cache-Control", "public, max-age=3600"))
-}
-pub static APP_JS: &str = include_str!("../../static/app.js");
-pub static PLAYER_JS: &str = include_str!("../../static/player/nyx-player.js");
-pub static ENGINE_JS: &str = include_str!("../../static/player/nyxframe_player_web.js");
-pub static ENGINE_WASM: &[u8] = include_bytes!("../../static/player/nyxframe_player_web_bg.wasm");
-
-/// /site/player/*: the player UI, the engine's loader and the engine.
-pub async fn player_file(req: Req) -> R<Reply> {
-    let name = req.path.rsplit('/').next().unwrap_or("");
-    let (body, ctype): (Vec<u8>, &str) = match name {
-        "nyx-player.js" => (PLAYER_JS.as_bytes().to_vec(), "application/javascript; charset=utf-8"),
-        "nyxframe_player_web.js" => (ENGINE_JS.as_bytes().to_vec(), "application/javascript; charset=utf-8"),
-        "nyxframe_player_web_bg.wasm" => (ENGINE_WASM.to_vec(), "application/wasm"),
-        _ => return Err(Reply::err(404, "Not found")),
-    };
-    Ok(Reply { status: 200, payload: crate::http::Payload::Bytes(body, ctype.into()), headers: vec![("Cache-Control".into(), "public, max-age=3600".into())] })
-}
-pub async fn app_js(_req: Req) -> R<Reply> {
-    Ok(Reply::text(200, APP_JS, "application/javascript; charset=utf-8").header("Cache-Control", "public, max-age=3600"))
-}
 
 /// Calls a JSON API handler in-process as the same viewer and returns its
 /// JSON body (Null on error), so pages render exactly what the API returns.
@@ -185,15 +157,15 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                 meta property="og:type" content="website";
                 meta property="og:url" content=(format!("{}{}", req.origin(), req.path));
                 @if let Some(i) = &head.image { meta property="og:image" content=(i); meta name="twitter:card" content="summary_large_image"; }
-                link rel="icon" href="/favicon.ico";
+                link rel="icon" href=(assets::url("favicon.svg")) type="image/svg+xml";
+                link rel="alternate icon" href=(assets::url("favicon.ico")) sizes="16x16 32x32 48x48";
                 link rel="manifest" href="/manifest.webmanifest";
-                link rel="apple-touch-icon" href="/apple-touch-icon.png";
-                link rel="preconnect" href="https://fonts.googleapis.com";
-                link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap";
-                link rel="stylesheet" href="/site/site.css";
+                link rel="apple-touch-icon" href=(assets::url("apple-touch-icon.png"));
+                link rel="preload" as="font" type="font/woff2" crossorigin href=(assets::url("inter.woff2"));
+                link rel="stylesheet" href=(assets::url("site.css"));
                 @if let Some(a) = &accent { style { (maud::PreEscaped(format!(":root{{--accent:{a}}}"))) } }
             }
-            body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] {
+            body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] data-previews=[user.filter(|u| u["user_settings"]["autoplay_previews"].as_bool() == Some(false)).map(|_| "0")] {
                 header.top {
                     a.brand href="/" { "NYX" b { "FRAME" } }
                     nav.nav {
@@ -251,8 +223,8 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                     a href="/api-docs" { "API" }
                     a href="/feed.xml" { "RSS" }
                 }
-                script src="/site/site.js" defer {}
-                script src="/site/app.js" defer {}
+                script src=(assets::url("site.js")) defer {}
+                script src=(assets::url("app.js")) defer {}
             }
         }
     };
@@ -271,8 +243,10 @@ pub(crate) fn card(m: &Value, tall: bool, progress: Option<f64>) -> Markup {
     let video = m.s("media_kind").as_deref() == Some("video");
     let img = if tall { m.s("preview_url").or(m.s("thumb_url")) } else { m.s("thumb_url").or(m.s("preview_url")) };
     let who = m.s("display_name").or(m.s("username")).unwrap_or_default();
+    // Hover previews stream the 480p rendition (same access token as the file).
+    let preview = (video && !locked).then(|| format!("/api/media/{id}/hls/480p/playlist.m3u8{}", m.s("url").and_then(|u| u.split_once('?').map(|(_, q)| format!("?{q}"))).unwrap_or_default()));
     html! {
-        a.card href=(format!("/media/{id}")) {
+        a.card href=(format!("/media/{id}")) data-preview=[preview] {
             div.poster.locked[locked] {
                 @if let Some(src) = &img { img src=(src) alt="" loading="lazy" decoding="async"; }
                 @if locked { div.lock { "18+" } }
@@ -442,22 +416,22 @@ pub async fn watch(req: Req) -> R<Reply> {
     let poster = item.s("thumb_url").map(|t| big(&t, "1440"));
     let body = html! {
         section.theatre {
-            div.stage {
+            div.stage.image[!video || locked] {
                 @if locked {
                     div.empty { "This post is marked 18+. " a.btn href="/settings" { "Verify your age" } " to view it." }
                 } @else if video {
                     @let next = similar.iter().find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
                     @let cfg = json!({
-                        "id": id, "qs": qs, "poster": poster, "resume": resume,
+                        "id": id, "qs": qs, "poster": poster, "resume": resume, "title": title_of(&item), "creator": who,
                         "direct": item.s("url"), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
                         "next": next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url") })),
                     });
                     div #nyx-player data-config=(cfg.to_string()) {
                         @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; }
                     }
-                    script type="module" { (maud::PreEscaped("import { NyxPlayer } from '/site/player/nyx-player.js'; const el = document.getElementById('nyx-player'); window.nyxPlayer = new NyxPlayer(el, JSON.parse(el.dataset.config));")) }
+                    script type="module" { (maud::PreEscaped(format!("import {{ NyxPlayer }} from '{}'; const el = document.getElementById('nyx-player'); window.nyxPlayer = new NyxPlayer(el, JSON.parse(el.dataset.config));", assets::url("nyx-player.js")))) }
                 } @else {
-                    img src=(item.s("preview_url").map(|p| crate::util::append_query(&p, "size", "detail")).unwrap_or_default()) alt=(title_of(&item));
+                    img #stage-image src=(item.s("preview_url").map(|p| crate::util::append_query(&p, "size", "detail")).unwrap_or_default()) alt=(title_of(&item)) data-full=[item.s("url")] title="Click to view full size";
                 }
             }
         }
@@ -791,31 +765,95 @@ pub async fn login(req: Req) -> R<Reply> {
 
 pub async fn upload(req: Req) -> R<Reply> {
     let Some(user) = signed_in(&req).await else { return Ok(Reply::redirect("/login?next=/upload")) };
-    let cats = req.app.db.all("SELECT id, name FROM categories ORDER BY name", &[]).await;
+    let cats = api(&req, crate::routes::browse::list_categories, &[], &[]).await;
+    let limit = crate::upload::limit_label(&req.app);
+    let toggle = |name: &str, label: &str, hint: &str, on: bool| html! {
+        label.toggle { input type="checkbox" name=(name) checked[on]; span.sw {} span { b { (label) } small { (hint) } } }
+    };
     let body = html! {
-        main.page {
-            div.upload-wrap {
-                div.page-head { div.grow { h1 { "Upload" } p { "Videos and images up to " (crate::upload::limit_label(&req.app)) ". Leave the details blank and AI will suggest them." } } }
-                form #upload {
-                    div.drop { "Drop a file or click to choose" }
-                    input type="file" name="file" accept="image/*,video/*" hidden;
-                    div.field { label { "Title" } input name="title" maxlength="160"; }
-                    div.field { label { "Description" } textarea name="description" rows="3" maxlength="2000" {} }
-                    div.row2 {
-                        div.field { label { "Category" } select name="category_id" { option value="" { "Let AI choose" } @for c in &cats { option value=(c.i("id").unwrap_or(0)) { (s(c, "name")) } } } }
-                        div.field { label { "Visibility" } select name="visibility" { option value="public" { "Public" } option value="unlisted" { "Unlisted" } option value="private" { "Private" } } }
+        main.page data-page="upload" {
+            div.page-head { div.grow { h1 { "Upload" } p { "Videos and images up to " (limit) " each. Leave details blank and AI fills them in." } } }
+            form.upload #upload novalidate {
+                div.up-media {
+                    label.drop.big #drop {
+                        input type="file" #file accept="image/*,video/*" multiple hidden;
+                        div.drop-empty { (icon("upload")) b { "Drop files here or click to choose" } span { "Add several at once: the first gets the details below, the rest are filled in by AI." } }
+                        div.drop-preview hidden {}
                     }
-                    div.field { label { "Tags (comma separated)" } input name="tags"; }
-                    div.field { label { input type="checkbox" name="auto_ai" checked; " Suggest title, tags and category with AI" } }
-                    div.field { label { input type="checkbox" name="is_adult"; " This post is 18+" } }
-                    div.progress { div {} }
-                    div.err {}
-                    button.btn.primary type="submit" { (icon("upload")) "Upload" }
+                    div.file-info #file-info hidden {}
+                    div.thumb-chooser #thumb-chooser hidden {
+                        div.set-head { span.set-ico { (icon("camera")) } div { h3 { "Thumbnail" } p { "Pause the preview where you like and capture it, or use an image." } } }
+                        div.thumb-row {
+                            div.thumb-box #thumb-box { span.dim { "Automatic" } }
+                            div.thumb-acts {
+                                button.btn.sm type="button" #thumb-capture { (icon("camera")) "Use current frame" }
+                                label.btn.sm { (icon("upload")) "Upload image" input type="file" accept="image/*" #thumb-file hidden; }
+                                button.link type="button" #thumb-clear hidden { "Back to automatic" }
+                            }
+                        }
+                    }
+                    div.extra #extra hidden { h3 { "Also uploading" } div.list #extra-list {} }
+                    section.ai-panel #ai-panel hidden {
+                        div.set-head { span.set-ico { (icon("spark")) } div { h3 { "AI auto-fill" } p { "Suggest a title, category, subcategories and tags from the file. Fills only what's empty." } } }
+                        button.btn #analyze type="button" { (icon("spark")) "Analyze" }
+                        div #ai-result {}
+                    }
+                }
+                div.up-form {
+                    section.set-card {
+                        h2 { "Details" }
+                        div.field { label { "Title" } input name="title" maxlength="160" placeholder="Leave blank for AI"; }
+                        div.field { label { "Description" } textarea name="description" rows="4" maxlength="2000" {} }
+                        div.field { label { "Source link" } input name="source_url" type="url" inputmode="url" placeholder="https://"; }
+                        div.field {
+                            label { "Tags" }
+                            div.tag-input #tag-input { input #tag-entry placeholder="Type a tag and press Enter"; }
+                            input type="hidden" name="tags";
+                            div.tag-tools { button.link type="button" #reuse-tags { (icon("library")) "Reuse tags from a post" } button.link type="button" #clear-tags hidden { "Clear tags" } }
+                        }
+                    }
+                    section.set-card {
+                        h2 { "Where it goes" }
+                        div.field { label { "Category" } input name="category" list="cat-list" placeholder="Pick one or type a new one"; datalist #cat-list { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(s(c, "name")) {} } } }
+                        div #sub-slots {}
+                        p.dim.small { "Subcategories nest under the category: series, then character, then variant. New names are created for you." }
+                    }
+                    section.set-card {
+                        h2 { "Visibility and options" }
+                        div.row2 {
+                            div.field { label { "Who can see it" } select name="visibility" { option value="public" { "Public" } option value="unlisted" { "Unlisted (link only)" } option value="private" { "Private" } } }
+                            div.field { label { "Publish" } input type="datetime-local" name="publish_at"; }
+                        }
+                        div.field { label { "Delete automatically" } select name="expires_in_hours" { option value="" { "Never" } option value="24" { "After 1 day" } option value="72" { "After 3 days" } option value="168" { "After 7 days" } } }
+                        div.toggles {
+                            (toggle("auto_ai", "AI metadata", "Fill in a blank title, category or tags after upload.", true))
+                            (toggle("is_adult", "18+", "Only shown to viewers who verified their age.", false))
+                            (toggle("comments_enabled", "Comments", "Let people comment.", true))
+                            (toggle("downloads_enabled", "Downloads", "Show the download button.", true))
+                            (toggle("pinned", "Pin to channel", "Keep it at the top of your channel.", false))
+                            (toggle("check_site_duplicates", "Check the whole site for duplicates", "Warn when something similar is already on Nyxframe.", true))
+                        }
+                    }
+                    div.up-submit {
+                        div.progress #up-progress hidden { div {} }
+                        div.up-status #up-status {}
+                        div.err {}
+                        div.row-actions { button.btn.primary type="submit" #up-go { (icon("upload")) "Upload" } button.btn type="button" #up-cancel hidden { "Cancel" } }
+                    }
                 }
             }
+            dialog #picker-dialog {
+                div.picker {
+                    div.drawer-head { h2 { "Reuse tags from a post" } button.iconbtn type="button" #picker-close aria-label="Close" { (icon("x")) } }
+                    div.search.wide { (icon("search")) input #picker-q placeholder="Search your posts"; }
+                    div.chips { label.chip { input type="radio" name="picker-mode" value="add" checked; " Add to my tags" } label.chip { input type="radio" name="picker-mode" value="replace"; " Replace my tags" } }
+                    div.picker-grid #picker-grid {}
+                }
+            }
+            (boot(&json!({ "categories": cats["categories"], "chunk": 4 * 1024 * 1024 })))
         }
     };
-    Ok(layout(&req, Some(&user), "", Head { title: "Upload".into(), description: None, image: None }, body))
+    Ok(layout(&req, Some(&user), "", Head::t("Upload"), body))
 }
 
 pub(crate) async fn not_found(req: &Req) -> R<Reply> {

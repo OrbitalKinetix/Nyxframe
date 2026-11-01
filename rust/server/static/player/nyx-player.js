@@ -4,19 +4,23 @@
 // controls. Works in three modes: engine (Media Source), native HLS
 // (Safari without Media Source) and the plain file.
 
-const ENGINE_URL = "/site/player/nyxframe_player_web.js";
+const ENGINE_URL = "__ENGINE_JS__";
+const ENGINE_WASM = "__ENGINE_WASM__";
 let enginePromise = null;
 function loadEngine() {
-  if (!enginePromise) enginePromise = import(ENGINE_URL).then(async (m) => { await m.default(); return m; });
+  if (!enginePromise) enginePromise = import(ENGINE_URL).then(async (m) => { await m.default({ module_or_path: ENGINE_WASM }); return m; });
   return enginePromise;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MS = () => window.ManagedMediaSource || window.MediaSource;
+// Plain Media Source only: iPhone Safari's ManagedMediaSource evicts and
+// throttles on its own schedule, and Safari plays HLS natively anyway.
+const MS = () => window.MediaSource;
+const PROBE_TYPE = 'video/mp4; codecs="avc1.640028,mp4a.40.2"';
 
 /// GET with retries: honours 503 + Retry-After (a rendition still
 /// starting to encode) and retries dropped connections.
-async function fetchRetry(url, { signal, binary = false, budget = 180000 } = {}) {
+async function fetchRetry(url, { signal, binary = false, budget = 180000, withUrl = false } = {}) {
   const until = Date.now() + budget;
   let attempt = 0;
   for (;;) {
@@ -35,7 +39,9 @@ async function fetchRetry(url, { signal, binary = false, budget = 180000 } = {})
       continue;
     }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return binary ? new Uint8Array(await r.arrayBuffer()) : r.text();
+    if (binary) return new Uint8Array(await r.arrayBuffer());
+    const text = await r.text();
+    return withUrl ? { text, url: r.url } : text;
   }
 }
 
@@ -55,8 +61,10 @@ export class Stream {
     this.mode = "none";
   }
 
+  /// The engine path needs Media Source that can decode H.264 + AAC.
   static supported() {
-    return !!MS();
+    const Source = MS();
+    try { return !!Source && Source.isTypeSupported(PROBE_TYPE); } catch (_) { return false; }
   }
 
   async start(startAt = 0) {
@@ -67,7 +75,6 @@ export class Stream {
     this.engine = new eng.Engine(new URL(this.url, location.href).href, master);
     this.onQualities(this.engine.qualities());
     this.ms = new Source();
-    if (window.ManagedMediaSource && Source === window.ManagedMediaSource) this.video.disableRemotePlayback = true;
     this.video.src = URL.createObjectURL(this.ms);
     await new Promise((res) => this.ms.addEventListener("sourceopen", res, { once: true }));
     this.mode = "engine";
@@ -127,7 +134,8 @@ export class Stream {
         const t = this.video.currentTime;
         const plan = this.engine.plan(t, this.bufferedEnd(t));
         if (plan.kind === "playlist") {
-          this.engine.set_playlist(plan.variant, await fetchRetry(plan.url));
+          const pl = await fetchRetry(plan.url, { withUrl: true });
+          this.engine.set_playlist(plan.variant, pl.text, pl.url);
           this.updateDuration();
           continue;
         }
@@ -171,7 +179,7 @@ export class Stream {
         if (plan.kind === "wait") {
           if (plan.reload) {
             await this.idle(plan.seconds * 1000);
-            try { this.engine.set_playlist(plan.variant, await fetchRetry(plan.url)); this.updateDuration(); } catch (_) {}
+            try { const pl = await fetchRetry(plan.url, { withUrl: true }); this.engine.set_playlist(plan.variant, pl.text, pl.url); this.updateDuration(); } catch (_) {}
           } else {
             await this.idle(plan.seconds * 1000);
           }
@@ -321,8 +329,12 @@ export class NyxPlayer {
     this.v.muted = pref.get("muted", false);
     this.v.playbackRate = pref.get("speed", 1);
     if (!document.pictureInPictureEnabled) this.$("[data-a=pip]").hidden = true;
+    this.v.loop = pref.get("loop", false);
     this.bind();
     this.load();
+    this.setupAmbient();
+    this.setupMini();
+    this.setupMediaSession();
   }
 
   masterUrl() {
@@ -341,7 +353,10 @@ export class NyxPlayer {
         });
         await this.stream.start(startAt);
       } else if (!wantDirect && this.v.canPlayType("application/vnd.apple.mpegurl")) {
-        this.v.src = this.masterUrl();
+        // Safari: its own HLS player, with our quality choices on top.
+        this.native = true;
+        this.qualityNames = ["Original", "1080p", "720p", "480p", "144p"];
+        this.v.src = this.nativeUrl(pref.get("quality", "auto"));
         this.renderMenu();
       } else {
         this.playDirect();
@@ -352,6 +367,12 @@ export class NyxPlayer {
     this.v.addEventListener("loadedmetadata", () => this.resume(startAt), { once: true });
     this.loadExtras();
     loadEngine().then((m) => { this.eng = m; }).catch(() => {});
+  }
+
+  /// Safari's native player: the master for Auto, else one rendition.
+  nativeUrl(q) {
+    const name = this.qualityNames.find((n) => n.toLowerCase() === String(q).toLowerCase());
+    return name ? `/api/media/${this.o.id}/hls/${name.toLowerCase()}/playlist.m3u8${this.o.qs || ""}` : this.masterUrl();
   }
 
   playDirect() {
@@ -417,6 +438,11 @@ export class NyxPlayer {
   setQuality(name) {
     pref.set("quality", name);
     if (name === "direct") { this.playDirect(); this.v.play().catch(() => {}); }
+    else if (this.native) {
+      const t = this.v.currentTime, playing = !this.v.paused;
+      this.v.src = this.nativeUrl(name);
+      this.v.addEventListener("loadedmetadata", () => { this.v.currentTime = t; if (playing) this.v.play().catch(() => {}); }, { once: true });
+    }
     else if (this.direct || !this.stream) { location.reload(); return; }
     else this.stream.setQuality(name === "auto" ? -1 : this.stream.engine.quality_index(name));
     this.renderMenu();
@@ -439,7 +465,105 @@ export class NyxPlayer {
       <div class="nyxp-mhead">Quality</div>
       ${qualities.map(([k, l]) => `<button data-q="${k}" class="${(this.direct ? "direct" : q) === k ? "on" : ""}">${l}</button>`).join("")}
       <div class="nyxp-mhead">Speed</div>
-      <div class="nyxp-speeds">${speeds.map((s) => `<button data-s="${s}" class="${this.v.playbackRate === s ? "on" : ""}">${s}×</button>`).join("")}</div>`;
+      <div class="nyxp-speeds">${speeds.map((s) => `<button data-s="${s}" class="${this.v.playbackRate === s ? "on" : ""}">${s}×</button>`).join("")}</div>
+      <div class="nyxp-mhead">Playback</div>
+      <button data-t="loop" class="nyxp-tog ${this.v.loop ? "on" : ""}"><span>Loop</span><i></i></button>
+      <button data-t="autonext" class="nyxp-tog ${pref.get("autonext", true) ? "on" : ""}"><span>Autoplay next</span><i></i></button>
+      <button data-t="ambient" class="nyxp-tog ${pref.get("ambient", true) ? "on" : ""}"><span>Ambient glow</span><i></i></button>
+      <button data-t="stats" class="nyxp-tog ${this.statsOn ? "on" : ""}"><span>Stats for nerds</span><i></i></button>
+      <button data-t="keys"><span>Keyboard shortcuts</span></button>`;
+  }
+
+  toggle(name) {
+    if (name === "loop") { this.v.loop = !this.v.loop; pref.set("loop", this.v.loop); this.flash(this.v.loop ? "Loop on" : "Loop off"); }
+    if (name === "autonext") { const on = !pref.get("autonext", true); pref.set("autonext", on); this.flash(on ? "Autoplay next on" : "Autoplay next off"); }
+    if (name === "ambient") { const on = !pref.get("ambient", true); pref.set("ambient", on); this.setupAmbient(); }
+    if (name === "stats") this.setStats(!this.statsOn);
+    if (name === "keys") this.showKeys();
+    this.renderMenu();
+  }
+
+  // ---- extras: ambient glow, mini player, stats, shortcuts, media session ---------------------
+  setupAmbient() {
+    const theatre = this.root.closest(".theatre");
+    if (!theatre) return;
+    let c = theatre.querySelector(".nyxp-ambient");
+    if (!pref.get("ambient", true)) { if (c) c.remove(); clearInterval(this.ambientTimer); return; }
+    if (!c) { c = document.createElement("canvas"); c.className = "nyxp-ambient"; c.width = 32; c.height = 18; theatre.prepend(c); }
+    const ctx = c.getContext("2d", { willReadFrequently: false });
+    clearInterval(this.ambientTimer);
+    const draw = () => { if (this.v.readyState >= 2 && !document.hidden) { try { ctx.drawImage(this.v, 0, 0, 32, 18); c.classList.add("on"); } catch (_) {} } };
+    this.ambientTimer = setInterval(draw, 600);
+    this.v.addEventListener("seeked", draw);
+  }
+
+  setupMini() {
+    const stage = this.root.closest(".stage");
+    if (!stage || !("IntersectionObserver" in window) || matchMedia("(max-width: 640px)").matches) return;
+    const close = document.createElement("button");
+    close.className = "nyxp-mini-close";
+    close.setAttribute("aria-label", "Close mini player");
+    close.innerHTML = "×";
+    this.root.appendChild(close);
+    close.addEventListener("click", (e) => { e.stopPropagation(); this.miniDismissed = true; this.v.pause(); this.root.classList.remove("mini"); });
+    new IntersectionObserver(([en]) => {
+      const out = !en.isIntersecting && !this.v.paused && !this.miniDismissed && !document.fullscreenElement;
+      this.root.classList.toggle("mini", out);
+      if (en.isIntersecting) this.miniDismissed = false;
+    }, { threshold: 0.25 }).observe(stage);
+    this.root.addEventListener("dblclick", (e) => { if (this.root.classList.contains("mini")) { e.stopPropagation(); stage.scrollIntoView({ behavior: "smooth", block: "center" }); } }, true);
+  }
+
+  setStats(on) {
+    this.statsOn = on;
+    let box = this.$(".nyxp-stats");
+    if (!on) { if (box) box.remove(); clearInterval(this.statsTimer); return; }
+    if (!box) { box = document.createElement("div"); box.className = "nyxp-stats"; this.root.appendChild(box); }
+    const tick = () => {
+      const v = this.v, s = this.stream, eng = s && s.engine;
+      const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+      let ahead = 0;
+      for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.3) ahead = Math.max(ahead, v.buffered.end(i) - v.currentTime);
+      const rows = [
+        ["Mode", this.direct ? "Source file" : this.native ? "Native HLS" : "Rust engine (MSE)"],
+        ["Quality", eng ? `${this.qualityNames[eng.active_quality()] || "-"}${pref.get("quality", "auto") === "auto" ? " (auto)" : ""}` : pref.get("quality", "auto")],
+        ["Resolution", `${v.videoWidth}×${v.videoHeight}`],
+        ["Bandwidth", eng && eng.bandwidth() ? `${(eng.bandwidth() / 1e6).toFixed(1)} Mb/s` : "-"],
+        ["Buffer", `${ahead.toFixed(1)} s`],
+        ["Dropped frames", q ? `${q.droppedVideoFrames} / ${q.totalVideoFrames}` : "-"],
+        ["Codecs", (s && s.codecs) || "-"],
+      ];
+      box.innerHTML = rows.map(([k, val]) => `<div><span>${k}</span><b>${val}</b></div>`).join("") + '<button class="nyxp-stats-x" aria-label="Close">×</button>';
+      box.querySelector(".nyxp-stats-x").onclick = (e) => { e.stopPropagation(); this.setStats(false); this.renderMenu(); };
+    };
+    tick();
+    clearInterval(this.statsTimer);
+    this.statsTimer = setInterval(tick, 1000);
+  }
+
+  showKeys() {
+    let box = this.$(".nyxp-keys");
+    if (box) { box.remove(); return; }
+    box = document.createElement("div");
+    box.className = "nyxp-keys";
+    const keys = [["Space / K", "Play or pause"], ["J / L", "Back / forward 10 s"], ["← / →", "Back / forward 5 s"], ["↑ / ↓", "Volume"], ["M", "Mute"], ["F", "Full screen"], ["T", "Theater mode"], ["I", "Picture in picture"], ["C", "Captions"], ["< / >", "Slower / faster"], ["0–9", "Jump to 0–90%"], ["?", "This list"]];
+    box.innerHTML = `<h3>Keyboard shortcuts</h3>${keys.map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join("")}<button class="nyxp-keys-x">Close</button>`;
+    box.addEventListener("click", (e) => { e.stopPropagation(); if (e.target.closest(".nyxp-keys-x")) box.remove(); });
+    this.root.appendChild(box);
+  }
+
+  setupMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession, v = this.v;
+    try {
+      ms.metadata = new MediaMetadata({ title: this.o.title || "Nyxframe", artist: this.o.creator || "Nyxframe", album: "Nyxframe", artwork: this.o.poster ? [{ src: this.o.poster, sizes: "1280x720", type: "image/webp" }] : [] });
+    } catch (_) {}
+    const h = { play: () => v.play(), pause: () => v.pause(), seekbackward: (d) => this.skip(-(d.seekOffset || 10)), seekforward: (d) => this.skip(d.seekOffset || 10), seekto: (d) => { v.currentTime = d.seekTime; }, nexttrack: this.o.next && this.o.next.href ? () => { location.href = this.o.next.href; } : null };
+    for (const [k, fn] of Object.entries(h)) { try { ms.setActionHandler(k, fn); } catch (_) {} }
+    const pos = () => { try { if (isFinite(v.duration) && v.duration > 0) ms.setPositionState({ duration: v.duration, position: Math.min(v.currentTime, v.duration), playbackRate: v.playbackRate }); } catch (_) {} };
+    v.addEventListener("timeupdate", () => { if ((this._ps = (this._ps || 0) + 1) % 8 === 0) pos(); });
+    v.addEventListener("play", () => { ms.playbackState = "playing"; pos(); });
+    v.addEventListener("pause", () => { ms.playbackState = "paused"; });
   }
 
   // ---- interaction -----------------------------------------------------------------------------
@@ -462,6 +586,8 @@ export class NyxPlayer {
       if (b) { e.stopPropagation(); act[b.dataset.a](); this.poke(); return; }
       const q = e.target.closest("[data-q]");
       if (q) { e.stopPropagation(); this.setQuality(q.dataset.q); return; }
+      const tg = e.target.closest("[data-t]");
+      if (tg) { e.stopPropagation(); this.toggle(tg.dataset.t); return; }
       const s = e.target.closest("[data-s]");
       if (s) { e.stopPropagation(); v.playbackRate = +s.dataset.s; pref.set("speed", v.playbackRate); this.renderMenu(); return; }
       if (e.target.closest(".nyxp-retry")) { location.reload(); return; }
@@ -567,7 +693,7 @@ export class NyxPlayer {
         arrowup: () => { v.volume = Math.min(1, v.volume + 0.1); v.muted = false; this.flash(`${Math.round(v.volume * 100)}%`); },
         arrowdown: () => { v.volume = Math.max(0, v.volume - 0.1); this.flash(`${Math.round(v.volume * 100)}%`); },
         m: act.mute, f: act.full, c: () => { if (!this.$("[data-a=cc]").hidden) act.cc(); }, t: act.theater, i: act.pip,
-        ">": () => this.speed(1), "<": () => this.speed(-1),
+        ">": () => this.speed(1), "<": () => this.speed(-1), "?": () => this.showKeys(),
       }[k] || (/^[0-9]$/.test(k) ? () => { v.currentTime = (v.duration || 0) * (+k / 10); } : null);
       if (!run) return;
       e.preventDefault();
@@ -661,7 +787,7 @@ export class NyxPlayer {
 
   upNext() {
     const n = this.o.next;
-    if (!n || !n.href) return;
+    if (!n || !n.href || this.v.loop || !pref.get("autonext", true)) return;
     const box = this.$(".nyxp-next");
     let left = 8;
     box.innerHTML = `<div class="nyxp-ncard">${n.thumb ? `<img src="${n.thumb}" alt="">` : ""}<div><small>Up next in <b>${left}</b></small><strong></strong><div class="nyxp-nacts"><button class="play">${icon("play")} Play now</button><button class="cancel">Cancel</button></div></div></div>`;
@@ -690,4 +816,97 @@ export async function attachBackground(video, masterUrl) {
   }
   video.src = masterUrl;
   return null;
+}
+
+// ---- background music ----------------------------------------------------------------------------
+// The admin's soundtrack, shuffled by the Rust engine, playing quietly while
+// people browse -- the same behaviour as the apps. Browsers only allow sound
+// after an interaction, so it starts on the first click/key if autoplay is
+// refused. It fades down under any video playing with sound, remembers mute,
+// and carries the track and position across page loads.
+export async function startMusic() {
+  if (window.__nyxMusic) return;
+  window.__nyxMusic = true;
+  let tracks = [];
+  try { tracks = (await (await fetch("/api/background-music", { credentials: "same-origin" })).json()).tracks || []; } catch (_) { return; }
+  if (!tracks.length) return;
+  const eng = await loadEngine();
+  const M = eng.Music;
+  const NORMAL = M.normal_volume(), DUCK = M.duck_volume(), FADE = M.fade_seconds() * 1000;
+  const queue = new M(tracks.length, Date.now() % 2147483647);
+  const audio = new Audio();
+  audio.preload = "auto";
+  let muted = pref.get("music.muted", false);
+  let ducked = false, level = NORMAL, fadeTimer = null;
+
+  const btn = document.createElement("button");
+  btn.className = "nyx-music";
+  btn.setAttribute("aria-label", "Background music");
+  const paint = () => {
+    btn.classList.toggle("off", muted);
+    btn.classList.toggle("playing", !muted && !audio.paused);
+    btn.title = muted ? "Music off" : `Now playing: ${(tracks[current] || {}).title || ""}`;
+    btn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>${muted ? '<path d="M3 3l18 18"/>' : ""}</svg><span class="bars"><i></i><i></i><i></i></span>`;
+  };
+  document.body.appendChild(btn);
+
+  const fadeTo = (target) => {
+    clearInterval(fadeTimer);
+    const from = audio.volume, t0 = performance.now();
+    fadeTimer = setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      audio.volume = Math.max(0, Math.min(1, M.fade_volume(from, target, t)));
+      if (t * 1000 >= FADE) clearInterval(fadeTimer);
+    }, 30);
+  };
+  let current = -1;
+  const play = (index, at = 0) => {
+    current = index;
+    audio.src = tracks[index].url;
+    if (at > 0) audio.addEventListener("loadedmetadata", () => { audio.currentTime = Math.min(at, (audio.duration || at) - 1); }, { once: true });
+    audio.volume = ducked ? DUCK : NORMAL;
+    if (!muted) audio.play().then(paint).catch(waitForGesture);
+    paint();
+  };
+  const next = () => { const i = queue.next(); if (i >= 0) play(i); };
+  audio.addEventListener("ended", next);
+  audio.addEventListener("error", () => setTimeout(next, 1500));
+  audio.addEventListener("play", paint);
+  audio.addEventListener("pause", paint);
+
+  let waiting = false;
+  function waitForGesture() {
+    if (waiting) return;
+    waiting = true;
+    const go = () => {
+      ["pointerdown", "keydown", "touchend"].forEach((t) => document.removeEventListener(t, go, true));
+      waiting = false;
+      if (!muted) audio.play().then(paint).catch(() => {});
+    };
+    ["pointerdown", "keydown", "touchend"].forEach((t) => document.addEventListener(t, go, true));
+  }
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    muted = !muted;
+    pref.set("music.muted", muted);
+    if (muted) audio.pause();
+    else audio.play().catch(() => {});
+    paint();
+  });
+
+  // Duck under any video that plays with sound.
+  const audible = () => Array.from(document.querySelectorAll("video")).some((v) => !v.paused && !v.muted && v.volume > 0);
+  const reduck = () => { const d = audible(); if (d !== ducked) { ducked = d; fadeTo(d ? DUCK : NORMAL); } };
+  ["play", "pause", "ended", "volumechange"].forEach((t) => document.addEventListener(t, (e) => { if (e.target && e.target.tagName === "VIDEO") reduck(); }, true));
+
+  // Continue where the last page left off.
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem("nyx.music.now") || "null"); } catch (_) {}
+  const at = saved ? tracks.findIndex((t) => t.id === saved.id) : -1;
+  if (at >= 0) { queue.start_at(at); play(at, saved.t || 0); } else next();
+  window.addEventListener("pagehide", () => {
+    try { sessionStorage.setItem("nyx.music.now", JSON.stringify({ id: (tracks[current] || {}).id, t: audio.currentTime })); } catch (_) {}
+  });
+  void level;
 }

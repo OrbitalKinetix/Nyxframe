@@ -17,6 +17,7 @@
 pub mod abr;
 pub mod fmp4;
 pub mod m3u8;
+pub mod music;
 pub mod policy;
 pub mod transmux;
 pub mod ts;

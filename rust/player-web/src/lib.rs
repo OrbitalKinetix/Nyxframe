@@ -8,7 +8,7 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use nyxframe_player::abr::Abr;
 use nyxframe_player::m3u8::{self, MediaPlaylist, Variant};
 use nyxframe_player::transmux::Transmuxer;
-use nyxframe_player::{policy, vtt};
+use nyxframe_player::{music, policy, vtt};
 use wasm_bindgen::prelude::*;
 
 fn set(o: &Object, k: &str, v: impl Into<JsValue>) {
@@ -23,6 +23,9 @@ pub struct Engine {
     master_url: String,
     variants: Vec<Variant>,
     playlists: Vec<Option<MediaPlaylist>>,
+    /// Where each media playlist really came from (after redirects); its
+    /// segment names resolve against this.
+    bases: Vec<Option<String>>,
     unsupported: Vec<bool>,
     abr: Abr,
     transmux: Transmuxer,
@@ -49,7 +52,7 @@ impl Engine {
         }
         let n = variants.len();
         let abr = Abr::new(variants.iter().map(|v| v.bandwidth).collect());
-        Engine { master_url, variants, playlists: vec![None; n], unsupported: vec![false; n], abr, transmux: Transmuxer::new(), manual: None, variant: None, next: None, thumbs: Vec::new(), thumbs_base: String::new(), restart_from: None }
+        Engine { master_url, variants, playlists: vec![None; n], bases: vec![None; n], unsupported: vec![false; n], abr, transmux: Transmuxer::new(), manual: None, variant: None, next: None, thumbs: Vec::new(), thumbs_base: String::new(), restart_from: None }
     }
 
     /// Quality names in playlist order ("Original", "1080p", ...).
@@ -67,9 +70,14 @@ impl Engine {
     }
 
     /// A media playlist arrived (first time or a reload of a growing one).
-    pub fn set_playlist(&mut self, variant: usize, text: &str) {
+    /// `final_url` is where the request ended up after redirects (the
+    /// server sends a busy quality to a ready one).
+    pub fn set_playlist(&mut self, variant: usize, text: &str, final_url: Option<String>) {
         if let Some(slot) = self.playlists.get_mut(variant) {
             *slot = Some(m3u8::parse_media(text));
+        }
+        if let (Some(slot), Some(u)) = (self.bases.get_mut(variant), final_url.filter(|u| !u.is_empty())) {
+            *slot = Some(u);
         }
     }
 
@@ -178,7 +186,8 @@ impl Engine {
             set(&o, "kind", "segment");
             set(&o, "variant", want as u32);
             set(&o, "index", idx as u32);
-            set(&o, "url", m3u8::resolve(&self.playlist_url(want), &seg.uri));
+            let base = self.bases[want].clone().unwrap_or_else(|| self.playlist_url(want));
+            set(&o, "url", m3u8::resolve(&base, &seg.uri));
             set(&o, "start", seg.start);
             set(&o, "duration", seg.duration);
             return o;
@@ -253,9 +262,9 @@ impl Engine {
         if usable.is_empty() {
             return None;
         }
-        // Before anything is measured, assume a decent connection (lands on
-        // 720p); the first segment corrects it either way.
-        let choice = self.abr.choose(ahead, 5_000_000.0);
+        // Before anything is measured, start modest (480p) so the first
+        // frame comes fast; the first segment's speed then lifts it.
+        let choice = self.abr.choose(ahead, 2_500_000.0);
         if !self.unsupported[choice] {
             return Some(choice);
         }
@@ -284,4 +293,43 @@ pub fn finished(position: f64, duration: f64) -> bool {
 #[wasm_bindgen]
 pub fn format_time(seconds: f64) -> String {
     policy::format_time(seconds)
+}
+
+/// Background music queue and volume rules (shared with the apps).
+#[wasm_bindgen]
+pub struct Music {
+    queue: music::MusicQueue,
+}
+
+#[wasm_bindgen]
+impl Music {
+    #[wasm_bindgen(constructor)]
+    pub fn new(count: usize, seed: f64) -> Music {
+        Music { queue: music::MusicQueue::new(count, seed as u64) }
+    }
+
+    /// Next track index, or -1 with no tracks.
+    pub fn next(&mut self) -> i32 {
+        self.queue.next().map(|i| i as i32).unwrap_or(-1)
+    }
+
+    pub fn start_at(&mut self, index: usize) {
+        self.queue.start_at(index);
+    }
+
+    pub fn normal_volume() -> f64 {
+        music::NORMAL_VOLUME
+    }
+
+    pub fn duck_volume() -> f64 {
+        music::DUCK_VOLUME
+    }
+
+    pub fn fade_seconds() -> f64 {
+        music::FADE_SECONDS
+    }
+
+    pub fn fade_volume(from: f64, to: f64, t: f64) -> f64 {
+        music::fade_volume(from, to, t)
+    }
 }

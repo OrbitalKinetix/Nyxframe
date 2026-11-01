@@ -79,7 +79,10 @@ impl Abr {
             if rank(pick) > rank(cur) && buffered < CLIMB_BUFFER {
                 pick = cur; // not enough lead to risk a bigger download
             }
-            if buffered < PANIC_BUFFER && rank(pick) >= rank(cur) && rank(cur) > 0 {
+            // Only once something has been measured: at startup the buffer
+            // is empty because nothing has loaded yet, not because the
+            // connection is struggling.
+            if buffered < PANIC_BUFFER && self.estimate().is_some() && rank(pick) >= rank(cur) && rank(cur) > 0 {
                 pick = order[rank(cur) - 1];
             }
         }

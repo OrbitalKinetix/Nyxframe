@@ -154,10 +154,6 @@ macro_rules! asset {
 
 fn file(name: &str) -> Option<(&'static [u8], &'static str)> {
     Some(match name {
-        "favicon.ico" => (asset!("favicon.ico"), "image/x-icon"),
-        "apple-touch-icon.png" => (asset!("apple-touch-icon.png"), "image/png"),
-        "pwa-192.png" => (asset!("pwa-192.png"), "image/png"),
-        "pwa-512.png" => (asset!("pwa-512.png"), "image/png"),
         "manifest.webmanifest" => (asset!("manifest.webmanifest"), "application/manifest+json"),
         "service-worker.js" => (asset!("service-worker.js"), "application/javascript; charset=utf-8"),
         "nyxframe.png" => (asset!("nyxframe.png"), "image/png"),
