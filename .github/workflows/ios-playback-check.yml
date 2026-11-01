@@ -1,0 +1,48 @@
+name: iOS playback check
+
+# Plays a live video in the iPhone simulator through the app's own player
+# code and prints where it stops. Run by hand, or on changes to the test.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/ImageGalleryTests/PlaybackLiveTests.swift'
+      - '.github/workflows/ios-playback-check.yml'
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
+          sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-core-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-core-${{ runner.os }}-
+      - name: Build Rust core
+        env:
+          PLATFORMS: "ios"
+        run: ios/scripts/build-core.sh
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Run playback tests in the simulator
+        working-directory: ios
+        run: |
+          SIM=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+( Pro)?' | head -1)
+          echo "Simulator: $SIM"
+          xcodebuild test -project ImageGallery.xcodeproj -scheme ImageGallery -configuration Debug \
+            -destination "platform=iOS Simulator,name=$SIM" \
+            -only-testing:ImageGalleryTests/PlaybackLiveTests 2>&1 | tee /tmp/test.log | grep -E "^\[|Test Case|error:|failed|passed" | head -200
