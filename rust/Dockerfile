@@ -12,7 +12,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 
 FROM alpine:3.20
-RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip ca-certificates tzdata
+RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip ca-certificates tzdata python3 \
+ && wget -q -O /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+ && chmod +x /usr/local/bin/yt-dlp
 COPY --from=build /nyxframe /usr/local/bin/nyxframe
 EXPOSE 8788
 CMD ["nyxframe"]

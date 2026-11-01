@@ -8,6 +8,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod ai;
 mod app;
 mod auth;
+mod external_comments;
 mod config;
 mod db;
 mod discord;

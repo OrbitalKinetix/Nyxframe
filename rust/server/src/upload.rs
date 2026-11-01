@@ -467,7 +467,7 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
                 publish_at.clone().into(),
                 source_url.clone().into(),
                 expires_at.into(),
-                youtube.into(),
+                youtube.clone().into(),
             ],
         )
         .await;
@@ -477,6 +477,8 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         Err(e) => return err(500, &format!("Could not save media: {e}")),
     };
     media::write_subcategories(&app.db, media_id, &subs).await;
+    // A YouTube source: bring its comments over in the background.
+    crate::external_comments::queue(&req.app, media_id, youtube.clone());
     if kind == "video" {
         if let Some(p) = mf::legacy_upload_path(&app.settings.uploads_dir, &stored.storage_path) {
             if let Some(c) = crate::video::probe_codecs(&p).await {

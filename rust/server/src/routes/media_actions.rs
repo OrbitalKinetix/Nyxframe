@@ -207,7 +207,8 @@ pub async fn media_detail(req: Req) -> R<Reply> {
         None => vec![],
     };
     decode_media_row(&req, &mut item, adult);
-    Ok(Reply::ok(json!({ "media": item, "comments": comments, "reactions": reactions, "similar": similar, "personal_tags": ptags })))
+    let external = crate::external_comments::load(&req.app, id).await;
+    Ok(Reply::ok(json!({ "media": item, "comments": comments, "reactions": reactions, "similar": similar, "personal_tags": ptags, "external_comments": external })))
 }
 
 pub async fn viewing_heartbeat(req: Req) -> R<Reply> {
@@ -547,10 +548,11 @@ pub async fn perform_update(req: &Req, id: i64, owner: i64, p: &Value) -> Result
     let mut extra = String::new();
     if let Some(sv) = p.get("source_url") {
         if sv.is_null() || vstr(Some(sv)).unwrap_or_default().trim().is_empty() {
-            extra.push_str(", source_url=NULL");
+            extra.push_str(", source_url=NULL, youtube_video_id=NULL");
         } else {
             let n = normalize_source_url(Some(sv)).map_err(|e| (400, e))?;
-            extra.push_str(&format!(", source_url={}", q.bind(n)));
+            let yt = n.as_deref().and_then(crate::upload::youtube_id);
+            extra.push_str(&format!(", source_url={}, youtube_video_id={}", q.bind(n), q.bind(yt)));
         }
     }
     if let Some(pv) = p.get("publish_at") {
@@ -613,6 +615,9 @@ pub async fn update_media(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let (id, u) = (mid(&req)?, uid(&user));
     let mut row = perform_update(&req, id, u, &req.json).await.map_err(|(s, d)| Reply::err(s, d))?;
+    if req.json.get("source_url").is_some() {
+        crate::external_comments::queue(&req.app, id, row.s("source_url").as_deref().and_then(crate::upload::youtube_id));
+    }
     let adult = req.app.viewer_adult_allowed(Some(u)).await;
     decode_media_row(&req, &mut row, adult);
     Ok(Reply::ok(json!({ "media": row })))

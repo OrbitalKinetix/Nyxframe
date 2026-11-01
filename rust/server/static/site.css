@@ -775,3 +775,20 @@ body:has(.chat) .nyx-music { display: none; }
 .nyxp-keys div { display: grid; grid-template-columns: 110px 1fr; gap: 14px; font-size: 14px; }
 .nyxp-keys kbd { font: 600 12px/1 var(--body); padding: 5px 8px; border-radius: 6px; background: rgba(255,255,255,.12); text-align: center; }
 .nyxp-keys-x { justify-self: start; margin-top: 10px; padding: 7px 16px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+
+/* imported YouTube comments */
+.comments.external { margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--line); }
+.ext-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.ext-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.ext-head h3 svg { width: 16px; height: 16px; color: #ff4e45; }
+.ext-head a { font-size: 13px; }
+.comment.ext.more-hidden { display: none; }
+.comments.external.expanded .comment.ext.more-hidden { display: flex; }
+.comment .likes { display: inline-block; margin-top: 4px; margin-left: 0; color: var(--dim); font-size: 12px; }
+.badge-creator, .badge-pin { font-style: normal; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; }
+.badge-creator { background: rgba(255,78,69,.15); color: #ff8a80; }
+.badge-pin { background: var(--panel); color: var(--muted); }
+details.replies { margin-top: 6px; }
+details.replies summary { cursor: pointer; color: var(--accent2); font-size: 13px; font-weight: 600; }
+.comment.reply { margin: 10px 0 0; }
+#yt-more { margin-top: 6px; }

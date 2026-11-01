@@ -465,6 +465,8 @@ pub async fn watch(req: Req) -> R<Reply> {
             &[id.into()],
         )
         .await;
+    let external = crate::external_comments::load(&req.app, id).await;
+    let ext_threads = external["comments"].as_array().cloned().unwrap_or_default();
     let resume = match viewer {
         Some(v) => db.opt("SELECT position_seconds FROM media_watch_progress WHERE user_id=$1 AND media_id=$2", &[v.into(), id.into()]).await.and_then(|r| r.f("position_seconds")).unwrap_or(0.0),
         None => 0.0,
@@ -538,6 +540,18 @@ pub async fn watch(req: Req) -> R<Reply> {
                         }
                     }
                 }
+                @if !ext_threads.is_empty() {
+                    section.comments.external #yt-comments {
+                        div.ext-head {
+                            h3 { (icon("play")) "From YouTube " span.count { (external.i("count").unwrap_or(0)) } }
+                            @if let Some(u) = external.s("video_url") { a.dim href=(u) target="_blank" rel="noopener nofollow" { "Original video ↗" } }
+                        }
+                        @for (i, c) in ext_threads.iter().enumerate() {
+                            (external_comment(c, i >= 20))
+                        }
+                        @if ext_threads.len() > 20 { button.btn.sm #yt-more type="button" { "Show " (ext_threads.len() - 20) " more" } }
+                    }
+                }
             }
             aside.side {
                 div.side-head { h3 { "Up next" } a href=(format!("/media/{id}/similar")) { "More like this →" } }
@@ -548,6 +562,33 @@ pub async fn watch(req: Req) -> R<Reply> {
     };
     let head = Head { title: title_of(&item), description: item.s("description").map(|d| cut(&d, 200)).or(Some(format!("Shared by @{} on Nyxframe", s(&item, "username")))), image: if locked { None } else { poster } };
     Ok(layout(&req, user.as_ref(), "", head, body))
+}
+
+fn external_comment(c: &Value, hidden: bool) -> Markup {
+    let author = s(c, "author");
+    let replies = c["replies"].as_array().cloned().unwrap_or_default();
+    html! {
+        div.comment.ext.more-hidden[hidden] {
+            @if let Some(a) = c.s("avatar_url") { img.avatar src=(a) alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'"; } @else { span.avatar { (initials(&author)) } }
+            div.grow {
+                b { (author) } @if c["uploader"].as_bool() == Some(true) { em.badge-creator { "Creator" } } @if c["pinned"].as_bool() == Some(true) { em.badge-pin { "Pinned" } }
+                span { (ago(&s(c, "created_at"))) }
+                p { (s(c, "body")) }
+                @if c.i("likes").unwrap_or(0) > 0 { span.likes { "♥ " (compact(c.i("likes").unwrap_or(0))) } }
+                @if !replies.is_empty() {
+                    details.replies {
+                        summary { (replies.len()) @if replies.len() == 1 { " reply" } @else { " replies" } }
+                        @for r in &replies {
+                            div.comment.ext.reply {
+                                @if let Some(a) = r.s("avatar_url") { img.avatar.sm src=(a) alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'"; } @else { span.avatar.sm { (initials(&s(r, "author"))) } }
+                                div.grow { b { (s(r, "author")) } @if r["uploader"].as_bool() == Some(true) { em.badge-creator { "Creator" } } span { (ago(&s(r, "created_at"))) } p { (s(r, "body")) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---- browse / category / search / trending -------------------------------------------------------

@@ -5,6 +5,10 @@ import Foundation
 final class MediaDetailViewModel: ObservableObject {
     @Published var media: MediaItem?
     @Published var comments: [Comment] = []
+    /// Comments imported from the original YouTube video, if any.
+    @Published var externalComments: [ExternalComment] = []
+    @Published var externalCount = 0
+    @Published var externalVideoURL: String?
     @Published var reactions = ReactionsSummary(counts: [:], myReaction: nil)
     @Published var similar: [MediaItem] = []
     @Published var personalTags: [String] = []
@@ -37,6 +41,9 @@ final class MediaDetailViewModel: ObservableObject {
             let detail = try await api.mediaDetail(id: mediaId)
             media = detail.media
             comments = detail.comments ?? []
+            externalComments = detail.externalComments?.comments ?? []
+            externalCount = detail.externalComments?.count ?? 0
+            externalVideoURL = detail.externalComments?.videoUrl
             reactions = detail.reactions ?? ReactionsSummary(counts: [:], myReaction: nil)
             similar = detail.similar ?? []
             personalTags = detail.personalTags ?? []

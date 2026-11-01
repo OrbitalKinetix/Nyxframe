@@ -34,6 +34,26 @@ struct MediaDetailResponse: Decodable {
     var reactions: ReactionsSummary?
     var similar: [MediaItem]?
     var personalTags: [String]?
+    var externalComments: ExternalComments?
+}
+
+/// Comments imported from the post's original source (YouTube).
+struct ExternalComments: Decodable {
+    var count: Int?
+    var videoUrl: String?
+    var comments: [ExternalComment]?
+}
+
+struct ExternalComment: Decodable, Identifiable {
+    var id: String
+    var body: String
+    var author: String?
+    var avatarUrl: String?
+    var likes: Int?
+    var createdAt: String?
+    var uploader: Bool?
+    var pinned: Bool?
+    var replies: [ExternalComment]?
 }
 struct CommentResponse: Decodable { var comment: Comment }
 struct ReactionsResponse: Decodable { var reactions: ReactionsSummary }

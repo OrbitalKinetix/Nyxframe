@@ -35,6 +35,18 @@
     if (block) { e.preventDefault(); e.stopPropagation(); }
   }, true);
 
+  // After an upload: a banner on the home page linking to the new post(s).
+  const upl = new URLSearchParams(location.search).get("uploaded");
+  if (upl && /^[0-9,]+$/.test(upl)) {
+    const ids = upl.split(",").filter(Boolean);
+    const bar = document.createElement("div");
+    bar.className = "announce success";
+    bar.innerHTML = `<span>${ids.length > 1 ? `${ids.length} posts uploaded.` : "Upload complete."} ${ids.slice(0, 5).map((id, i) => `<a href="/media/${id}" style="text-decoration:underline;margin-left:6px">${ids.length > 1 ? `Post ${i + 1}` : "View post"}</a>`).join("")}</span><button aria-label="Dismiss">×</button>`;
+    bar.querySelector("button").onclick = () => bar.remove();
+    document.body.prepend(bar);
+    history.replaceState(null, "", location.pathname);
+  }
+
   // Top bar turns solid once you scroll past the hero.
   const top = $(".top");
   const onScroll = () => top && top.classList.toggle("solid", window.scrollY > 40 || !$(".hero"));

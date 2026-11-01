@@ -490,6 +490,7 @@ pub fn start(app: &AppRef) {
     let s = app.settings.clone();
     app.telemetry.start_pruner(s.telemetry_retention_days);
     spawn_loop(app, "weekly_digest", 30, 21600, digest);
+    spawn_loop(app, "external_comments", 90, 900, crate::external_comments::sweep);
     if s.media_warmer_enabled {
         start_media_warmer(app);
     }

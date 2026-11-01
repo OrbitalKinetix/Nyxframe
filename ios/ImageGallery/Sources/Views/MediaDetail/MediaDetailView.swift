@@ -44,6 +44,7 @@ struct MediaDetailView: View {
                     infoPanel(media)
                     similarSection
                     commentsPanel
+                    ExternalCommentsSection(viewModel: viewModel)
                 } else if viewModel.isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity)

@@ -275,6 +275,9 @@
     box.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
   });
 
+  const ytMore = $("#yt-more");
+  if (ytMore) ytMore.addEventListener("click", () => { $("#yt-comments").classList.add("expanded"); ytMore.remove(); });
+
   const page = ($("[data-page]") || {}).dataset ? $("[data-page]").dataset.page : "";
 
   // ---- visual search ----
@@ -683,8 +686,11 @@
         }
         bar.style.width = "100%";
         status.textContent = results.length > 1 ? `${results.length} posts uploaded.` : "Uploaded.";
-        if (results.length === 1) location.href = `/media/${results[0].media.id}`;
-        else $("#up-go").disabled = false;
+        // Done: drop the "upload in progress" guard first so the browser
+        // doesn't ask "Leave site?", then head home with a link to the post(s).
+        uploading = null;
+        location.href = `/?uploaded=${results.map((r) => r.media.id).join(",")}`;
+        return;
       } catch (x) {
         err.textContent = x.cancelled ? "Upload cancelled." : x.message;
         $("#up-go").disabled = false;
