@@ -1,4 +1,4 @@
-//! JSON API handlers, grouped like routes.lua's sections.
+//! JSON API handlers, grouped like the server's sections.
 
 pub mod account;
 pub mod browse;

@@ -1,4 +1,4 @@
-//! Content-based type detection and safe extensions (routes.lua's
+//! Content-based type detection and safe extensions (the server's
 //! sniff_magic / safe_extension), so an upload can't lie about its type.
 
 pub fn sniff_magic(content: &[u8]) -> Option<(&'static str, &'static str)> {

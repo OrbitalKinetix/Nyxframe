@@ -1,5 +1,5 @@
-//! Discord bot DMs (port of discord_bot.lua) and fire-and-forget webhook
-//! embeds (port of discord_webhook.lua).
+//! Discord bot DMs (port of the server) and fire-and-forget webhook
+//! embeds (port of the server).
 
 use crate::app::App;
 use serde_json::{Value, json};

@@ -1,4 +1,4 @@
-//! Backend telemetry (port of telemetry.lua).
+//! Backend telemetry (port of the server).
 //!
 //! Per-request stats, job snapshots and action counters stay in memory
 //! (bucketed by route pattern, reset hourly). Only real operations write a

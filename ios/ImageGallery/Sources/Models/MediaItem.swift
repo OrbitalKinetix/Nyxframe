@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mirrors the JSON shape produced by `with_urls()` in `lua/src/routes.lua`
+/// Mirrors the JSON shape produced by `with_urls()` in `the server`
 /// on the backend. Decoded with `.convertFromSnakeCase`, so `media_kind` ->
 /// `mediaKind` etc. Optional almost everywhere on purpose: the backend's
 /// response shape varies slightly by endpoint (e.g. locked/adult media strips
@@ -60,7 +60,7 @@ struct MediaItem: Codable, Identifiable, Hashable {
     /// The stored file plays as-is (MP4, 8-bit H.264, AAC/MP3 or no audio),
     /// so "original" quality can stream it directly instead of the
     /// server's HLS "original" copy -- a full duplicate of the video the
-    /// server would otherwise have to write. See routes.lua's
+    /// server would otherwise have to write. See the server's
     /// M._direct_playable.
     var directPlay: Bool?
 

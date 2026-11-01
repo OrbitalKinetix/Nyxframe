@@ -1,4 +1,4 @@
-//! Uploads (port of routes.lua's upload section): direct multipart and
+//! Uploads (port of the server's upload section): direct multipart and
 //! chunked sessions (streamed to disk, never buffered whole), background
 //! finalize jobs with retries + crash recovery (same job-file format as
 //! the Lua build), moderation, duplicate/visual search, MP4 fast-start

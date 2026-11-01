@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Admin: user management
 //
-// Site-owner-only endpoints (lua/src/routes.lua's "Admin: user management"
+// Site-owner-only endpoints (the server's "Admin: user management"
 // section). Platform-neutral on purpose -- this file is compiled into the
 // tvOS target too (Services/ is shared), even though only the iOS app shows
 // an admin screen.

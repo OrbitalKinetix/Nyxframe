@@ -1,4 +1,4 @@
-//! Media storage + ffmpeg rendering (port of media_files.lua).
+//! Media storage + ffmpeg rendering (port of the server).
 //!
 //! Bytes live on disk (`media/<hh>/<sha256><ext>` under the uploads dir,
 //! or the fast "hot" tier when configured) or, for a few legacy rows, in

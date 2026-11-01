@@ -9,7 +9,7 @@ import Foundation
 final class ServerConfig: ObservableObject {
     static let shared = ServerConfig()
 
-    /// Matches the default in `lua/src/config.lua` until the real value loads.
+    /// Matches the default in `the server` until the real value loads.
     @Published private(set) var maxUploadBytes: Int = 700 * 1024 * 1024
 
     private struct HealthResponse: Decodable {

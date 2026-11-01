@@ -1,4 +1,4 @@
-//! Profile + appearance-settings validation (port of user_settings.lua).
+//! Profile + appearance-settings validation (port of the server).
 
 use crate::util::{truthy, vnum, vstr};
 use serde_json::{Map, Value, json};

@@ -1,4 +1,4 @@
-//! Web Push (port of webpush.lua): VAPID (RFC 8292) ES256 JWTs and
+//! Web Push (port of the server): VAPID (RFC 8292) ES256 JWTs and
 //! aes128gcm payload encryption (RFC 8291), done in-process. The VAPID
 //! keypair stays in `<uploads>/_vapid/` so existing browser subscriptions
 //! keep working.

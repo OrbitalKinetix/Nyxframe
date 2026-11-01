@@ -1,7 +1,7 @@
 import Foundation
 
 /// The backend returns timestamps as ISO 8601 strings (Postgres's own
-/// timestamp text output, passed through as-is by lua/src/routes.lua); this
+/// timestamp text output, passed through as-is by the server); this
 /// renders them the way a chat/notification list should — relative for
 /// anything recent, a short date otherwise — instead of showing the raw
 /// ISO string.

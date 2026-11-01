@@ -1,4 +1,4 @@
-//! Upload metadata suggestions (port of ai_metadata.lua + classification.lua):
+//! Upload metadata suggestions (port of the server + the server):
 //! local heuristics (filename/booru parsing, category inference, tag and
 //! title cleanup), franchise alias hints, and Gemini vision analysis merged
 //! on top.
@@ -769,7 +769,7 @@ fn booru_tags(b: &Booru) -> Vec<String> {
     b.characters.iter().chain(&b.series).map(|s| slug_dash(s)).collect()
 }
 
-// ---- classification.lua ---------------------------------------------------------------------------
+// ---- the server ---------------------------------------------------------------------------
 pub fn canonical_pair(cat: Option<&str>, sub: Option<&str>) -> (Option<String>, Option<String>) {
     let main = cut(&collapse_ws(cat.unwrap_or("")), 80);
     let sub = cut(&collapse_ws(sub.unwrap_or("")), 80);

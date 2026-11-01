@@ -1,4 +1,4 @@
-//! Media row shaping shared by every list/detail endpoint (routes.lua's
+//! Media row shaping shared by every list/detail endpoint (the server's
 //! with_urls, decode_media_row, attach_media_subcategories, the common
 //! SELECT and fetch_media_feed).
 

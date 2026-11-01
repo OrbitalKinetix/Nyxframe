@@ -6,7 +6,7 @@ import Foundation
 /// `utils/media.js`, and `UploadPage.jsx`'s own upload beacon). Posts to the
 /// exact same three backend endpoints those hit
 /// (`routes.media_load_diagnostic`/`media_playback_diagnostic`/
-/// `upload_client_diagnostic` in `lua/src/routes.lua`) so the admin
+/// `upload_client_diagnostic` in `the server`) so the admin
 /// telemetry panel sees both clients the same way.
 ///
 /// Every call here is best-effort: wrapped in `Task.detached` with errors

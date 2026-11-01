@@ -1,6 +1,6 @@
 import Foundation
 
-/// A 1:1 DM thread summary. Mirrors `M.message_threads` in `lua/src/routes.lua`.
+/// A 1:1 DM thread summary. Mirrors `M.message_threads` in `the server`.
 struct MessageThread: Codable, Identifiable {
     var id: Int
     var userId: Int?
@@ -22,7 +22,7 @@ struct DirectMessage: Codable, Identifiable {
 }
 
 /// A multi-member group thread. Mirrors `M.list_groups` in
-/// `lua/src/routes.lua` — `displayName` is pre-computed server-side (the
+/// `the server` — `displayName` is pre-computed server-side (the
 /// thread's name, or a comma-joined list of the other members if unnamed).
 struct GroupThread: Codable, Identifiable {
     var id: Int

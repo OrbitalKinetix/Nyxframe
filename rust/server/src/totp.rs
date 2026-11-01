@@ -1,4 +1,4 @@
-//! RFC 6238 TOTP (port of totp.lua): 6 digits, 30s steps, SHA-1, +-1 step.
+//! RFC 6238 TOTP (port of the server): 6 digits, 30s steps, SHA-1, +-1 step.
 
 use hmac::{Hmac, Mac};
 use sha1::Sha1;

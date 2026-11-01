@@ -1,4 +1,4 @@
-//! Settings from the environment (port of config.lua; same variable names and defaults).
+//! Settings from the environment (port of the server; same variable names and defaults).
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())

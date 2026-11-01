@@ -1,4 +1,4 @@
-//! Rate limits (port of ratelimit.lua): a fixed window per key, shared by
+//! Rate limits (port of the server): a fixed window per key, shared by
 //! every process through the api_rate_limits table, with an in-memory
 //! sliding window if the database is unreachable.
 

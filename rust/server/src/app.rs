@@ -1,4 +1,4 @@
-//! Shared state plus the session/user helpers from the top of routes.lua
+//! Shared state plus the session/user helpers from the top of the server
 //! (decode_user, get_user's 5s cache, current_user, auth_optional, API keys).
 
 use crate::auth;

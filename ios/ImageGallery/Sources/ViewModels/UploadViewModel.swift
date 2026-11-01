@@ -150,7 +150,7 @@ final class UploadViewModel: ObservableObject {
             return
         }
         // Unlike submit() above, GalleryAPIClient.analyzeMedia always sends
-        // one plain multipart request -- /api/media/analyze (routes.lua) is
+        // one plain multipart request -- /api/media/analyze (the server) is
         // a standalone "preview before uploading" endpoint with no chunked-
         // session counterpart to route through instead. Decline up front
         // rather than let a large file 413 with a raw Cloudflare error page:

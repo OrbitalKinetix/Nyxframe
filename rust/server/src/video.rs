@@ -1,4 +1,4 @@
-//! Video pipeline (port of routes.lua's transcode/HLS section): quality
+//! Video pipeline (port of the server's transcode/HLS section): quality
 //! profiles, GPU (VAAPI) HLS renditions, the legacy MP4 quality cache,
 //! global transcode slots, and the cache-path formulas (byte-identical to
 //! the Lua build so existing caches keep working).

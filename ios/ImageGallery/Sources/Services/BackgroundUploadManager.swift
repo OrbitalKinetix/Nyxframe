@@ -63,7 +63,7 @@ final class BackgroundUploadManager: NSObject, ObservableObject {
     /// hard-413s any single request body over ~100MB regardless of the
     /// server's own configured limit, so 60MB was sized only against
     /// THAT). Confirmed live alongside the chunk-size fix
-    /// (`lua/src/routes.lua`'s `M.upload_chunk_init`, 20MB -> 4MB): the
+    /// (`the server`'s `M.upload_chunk_init`, 20MB -> 4MB): the
     /// direct path sends the whole file as ONE request with no chunking at
     /// all, so it's exposed to the exact same failure mode -- Cloudflare's
     /// edge gives up on a request after ~120s regardless of body size, and
@@ -130,7 +130,7 @@ final class BackgroundUploadManager: NSObject, ObservableObject {
     /// the caller's thread, before returning, closes that window.
     ///
     /// BUGFIX #2 (confirmed live, 2026-09-14): dropping the chunk size
-    /// (20MB -> 4MB, `lua/src/routes.lua`) did NOT fix the "Empty chunk"/
+    /// (20MB -> 4MB, `the server`) did NOT fix the "Empty chunk"/
     /// "Upload is empty" 400s some backgrounded uploads still hit -- same
     /// failure, same ~125s duration, regardless of chunk size, which rules
     /// out "too much data for the time available" as the cause. The
@@ -264,7 +264,7 @@ final class BackgroundUploadManager: NSObject, ObservableObject {
             for id in ids {
                 guard var upload = self.loadState(id) else { continue }
                 // Matches the server's own upload-job TTL convention
-                // (routes.lua's upload_chunk_storage.job_prune, 24h) --
+                // (the server's upload_chunk_storage.job_prune, 24h) --
                 // nothing legitimate should still be pending this long.
                 if Date().timeIntervalSince(upload.enqueuedAt) > 24 * 3600 {
                     self.cleanup(id)
@@ -371,7 +371,7 @@ final class BackgroundUploadManager: NSObject, ObservableObject {
 
     /// Same multipart wire format `GalleryAPIClient.upload`'s `.fileURL`
     /// branch produces (identical boundary/header shape) -- the backend's
-    /// `httpd.lua` multipart parser doesn't care which client built it, but
+    /// `the server` multipart parser doesn't care which client built it, but
     /// keeping the shape identical is one less thing to get wrong.
     private func composeSmallMultipartBody(upload: ManagedUpload, boundary: String) throws -> URL {
         // Defense in depth: a zero-byte (or missing) source here means

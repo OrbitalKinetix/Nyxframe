@@ -1,4 +1,4 @@
-//! Request/response plumbing (port of httpd.lua's contract). `Req` carries
+//! Request/response plumbing (port of the server's contract). `Req` carries
 //! what the Lua handlers got: query, path params, headers, cookies, JSON
 //! body, multipart form/files and the client IP. `Reply` is (status, body,
 //! headers). CORS, security headers and request stats run as middleware.
@@ -53,7 +53,7 @@ pub fn parse_query(qs: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// Lua's `([%w_%-]+)=([^;]+)` cookie scan (values are not URL-decoded).
+/// the server's `([%w_%-]+)=([^;]+)` cookie scan (values are not URL-decoded).
 fn parse_cookies(h: Option<&str>) -> HashMap<String, String> {
     h.map(|h| {
         h.split(';')
@@ -98,7 +98,7 @@ pub fn client_ip(app: &App, headers: &HeaderMap, peer: Option<SocketAddr>) -> St
     ip.to_string()
 }
 
-/// Minimal multipart/form-data parser (same shape as httpd.lua's).
+/// Minimal multipart/form-data parser (same shape as the server's).
 pub fn parse_multipart(body: &Bytes, boundary: &str) -> (HashMap<String, String>, Vec<FilePart>) {
     let mut form = HashMap::new();
     let mut files = Vec::new();
@@ -236,7 +236,7 @@ impl Req {
     pub fn p(&self, k: &str) -> String {
         self.params.get(k).cloned().unwrap_or_default()
     }
-    /// Path param as a number (Lua's tonumber(req.params.x)).
+    /// Path param as a number (the server's tonumber(req.params.x)).
     pub fn pi(&self, k: &str) -> Option<i64> {
         self.params.get(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|f| f.is_finite()).map(|f| f.floor() as i64)
     }
@@ -371,7 +371,7 @@ fn origin_allowed(app: &App, origin: &str) -> bool {
 }
 
 
-/// axum's "{param}" route syntax back to httpd.lua's ":param" (stats keys).
+/// axum's "{param}" route syntax back to the server's ":param" (stats keys).
 fn lua_pattern(p: &str) -> String {
     let mut out = String::with_capacity(p.len());
     let mut in_param = false;

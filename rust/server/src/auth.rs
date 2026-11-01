@@ -1,4 +1,4 @@
-//! Password hashing + stateless session tokens (port of auth.lua).
+//! Password hashing + stateless session tokens (port of the server).
 //! Token = base64url(json) "." base64url(HMAC-SHA256(secret, base64url(json))),
 //! byte-compatible with the Lua build so existing sessions keep working.
 

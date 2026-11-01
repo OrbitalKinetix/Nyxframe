@@ -238,7 +238,7 @@ extension BackgroundDownloadManager: URLSessionDownloadDelegate {
         }
     }
 
-    /// `/api/media/{id}/download` (see `M.download_media` in `routes.lua`)
+    /// `/api/media/{id}/download` (see `M.download_media` in `the server`)
     /// always sets a real `Content-Disposition: attachment;
     /// filename="..."` with the post's actual original filename -- prefer
     /// that over the caller's guess, which is only a generic

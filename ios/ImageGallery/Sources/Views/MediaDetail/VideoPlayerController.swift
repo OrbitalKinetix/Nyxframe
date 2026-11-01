@@ -224,7 +224,7 @@ final class VideoPlayerController: ObservableObject {
         }
 
         // The HLS playlist route 503s with "still starting up" while this
-        // quality's variant is mid-transcode server-side (routes.lua's
+        // quality's variant is mid-transcode server-side (the server's
         // serve_hls_playlist) -- completely routine right after picking a
         // quality that hasn't been requested yet. hls.js/Safari on web
         // already retry that transparently (see VideoPlayer.jsx), but

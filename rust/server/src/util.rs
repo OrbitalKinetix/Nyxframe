@@ -1,8 +1,8 @@
-//! Small shared helpers (string/JSON idioms from routes.lua, colorutil.lua).
+//! Small shared helpers (string/JSON idioms from the server, the server).
 
 use serde_json::{Value, json};
 
-/// First `n` bytes, cut on a char boundary (Lua's s:sub(1, n)).
+/// First `n` bytes, cut on a char boundary (the server's s:sub(1, n)).
 pub fn cut(s: &str, n: usize) -> String {
     if s.len() <= n {
         return s.to_string();
@@ -29,7 +29,7 @@ pub fn esc(s: &str) -> String {
 }
 
 
-/// A JSON value as Lua's tostring() would print it (None for null/missing).
+/// A JSON value as the server's tostring() would print it (None for null/missing).
 pub fn vstr(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::Null => None,
@@ -103,7 +103,7 @@ pub fn append_query(url: &str, key: &str, value: &str) -> String {
     format!("{url}{}{key}={value}", if url.contains('?') { "&" } else { "?" })
 }
 
-/// Lua's `s:gsub("%D", "")`.
+/// the server's `s:gsub("%D", "")`.
 pub fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
@@ -124,7 +124,7 @@ pub fn slugify(name: &str) -> String {
     cut(if s.is_empty() { "category" } else { &s }, 80)
 }
 
-// ---- colorutil.lua ------------------------------------------------------------------------
+// ---- the server ------------------------------------------------------------------------
 fn hex_rgb(hex: &str) -> Option<(f64, f64, f64)> {
     let h = hex.trim_start_matches('#');
     let h = if h.len() == 3 { h.chars().flat_map(|c| [c, c]).collect::<String>() } else { h.to_string() };

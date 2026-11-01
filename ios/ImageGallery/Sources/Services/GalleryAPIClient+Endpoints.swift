@@ -89,7 +89,7 @@ extension GalleryAPIClient {
         return response.user
     }
 
-    /// Mirrors `M.update_settings` on the backend (`lua/src/routes.lua`) — only
+    /// Mirrors `M.update_settings` on the backend (`the server`) — only
     /// the subset of ~40 settings keys the iOS app edits. Omitted (nil) fields
     /// are sent as JSON null, which the backend already treats as "don't
     /// change this key" (it filters `value is not None` before applying), so
@@ -138,7 +138,7 @@ extension GalleryAPIClient {
         return response.user
     }
 
-    /// Mirrors `clean_profile_updates` on the backend (`user_settings.lua`)
+    /// Mirrors `clean_profile_updates` on the backend (`the server`)
     /// -- unlike `/api/me/settings`, this endpoint has NO partial-update
     /// filtering: every field is written unconditionally on every call, and
     /// an omitted boolean defaults to `true` (not "leave unchanged").
@@ -377,13 +377,13 @@ extension GalleryAPIClient {
         var detail: String?
         /// true while status == "error" but the server is about to
         /// auto-retry this same job (up to 3 attempts total, see
-        /// upload_chunk_finish in routes.lua) -- not a final outcome yet.
+        /// upload_chunk_finish in the server) -- not a final outcome yet.
         var retrying: Bool?
         var attempts: Int?
     }
 
     /// One-shot check of `GET /api/media/upload/job/:job_id`
-    /// (`M.upload_job_status` in routes.lua) -- used by
+    /// (`M.upload_job_status` in the server) -- used by
     /// `UploadRecoveryService`'s foreground/launch poll. The actual chunk
     /// upload/finish transfer that produces a job id now lives entirely in
     /// `BackgroundUploadManager` (see its header comment), not here.
@@ -511,7 +511,7 @@ extension GalleryAPIClient {
         try await requestJSON("/api/users/\(username)/profile", requiresAuth: false)
     }
 
-    /// Optional per-video extras (see lua/src/video_extras.lua). The GET
+    /// Optional per-video extras (see the server). The GET
     /// also *starts* whichever of them hasn't been generated yet, so a
     /// post whose captions come back "pending" here will usually have
     /// them by the next time the viewer opens it.
@@ -666,7 +666,7 @@ extension GalleryAPIClient {
     }
 }
 
-/// Mirrors `SMART_FILTER_KEYS` in `lua/src/routes.lua` — the one filter
+/// Mirrors `SMART_FILTER_KEYS` in `the server` — the one filter
 /// shape shared by smart collections and saved searches.
 struct DiscoverFilterPayload: Encodable {
     var mediaKind: String?

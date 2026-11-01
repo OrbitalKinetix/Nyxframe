@@ -43,7 +43,7 @@ struct GalleryUser: Codable, Identifiable, Hashable {
 }
 
 /// The handful of `user_settings` keys (out of ~40 on the backend, see
-/// `DEFAULT_USER_SETTINGS` in `lua/src/user_settings.lua`) the iOS app reads
+/// `DEFAULT_USER_SETTINGS` in `the server`) the iOS app reads
 /// and writes. Decoding is lenient by design — extra keys in the JSON object are
 /// simply ignored, so this stays forward-compatible as the web app's settings
 /// schema grows. Values reuse the exact same strings the web app stores

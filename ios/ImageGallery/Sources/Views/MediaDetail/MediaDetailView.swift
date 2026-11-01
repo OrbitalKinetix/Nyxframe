@@ -294,7 +294,7 @@ struct MediaDetailView: View {
     /// Real HLS instead of a single Range-served file: AVPlayer has native
     /// HLS support, so this is purely a URL swap. "original" points straight
     /// at that one rendition's own playlist (a fast `-c copy` remux, no
-    /// re-encode -- see routes.lua's ensure_hls_variant), NOT the master
+    /// re-encode -- see the server's ensure_hls_variant), NOT the master
     /// playlist -- previously it did, and that's very likely why "original
     /// quality just loads forever" was reported: master.m3u8 hands AVPlayer
     /// genuine ABR across all 4 transcoded renditions, and on a cold

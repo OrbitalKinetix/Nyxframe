@@ -7,7 +7,7 @@ struct UploadView: View {
     @State private var showingQueued = false
     @State private var showingPostPicker = false
 
-    // The backend (lua/src/config.lua's max_tags_per_upload/max_tag_length,
+    // The backend (the server's max_tags_per_upload/max_tag_length,
     // defaults 12/32) silently truncates instead of rejecting an
     // over-the-limit submission — surface a heads-up client-side instead of
     // letting tags quietly disappear with no explanation.

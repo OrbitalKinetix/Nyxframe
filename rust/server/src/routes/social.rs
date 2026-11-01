@@ -241,7 +241,7 @@ pub async fn profile_page(req: Req) -> R<Reply> {
     let pid = p.i("id").unwrap_or(0);
     let owner = viewer == Some(pid);
     let settings = &p["user_settings"];
-    // Lua's `s.x ~= nil and s.x or fallback`: only an explicit true wins over the column.
+    // the server's `s.x ~= nil and s.x or fallback`: only an explicit true wins over the column.
     let pick = |k: &str, col: &str| owner || truthy(settings.get(k)) || tobool(p.get(col));
     let (show_up, show_col, show_fr) = (pick("profile_show_uploads", "show_recent_uploads"), pick("profile_show_collections", "show_collections"), pick("profile_show_friends", "show_friends"));
     let v = viewer.unwrap_or(0);

@@ -19,7 +19,7 @@ final class VisualSearchViewModel: ObservableObject {
     let seedMediaId: Int?
     private let api = GalleryAPIClient.shared
     /// Mirrors the backend's own 15MB cap on `/api/search/visual`
-    /// (`routes.lua`'s `M.visual_search`) -- this endpoint has its own,
+    /// (`the server`'s `M.visual_search`) -- this endpoint has its own,
     /// smaller limit than the general upload path's `ServerConfig`-backed
     /// one, since it's a search reference image, not a post being saved.
     private let maxSearchImageBytes = 15 * 1024 * 1024

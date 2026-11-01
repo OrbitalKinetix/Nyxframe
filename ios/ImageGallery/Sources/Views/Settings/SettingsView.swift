@@ -169,8 +169,8 @@ struct SettingsView: View {
             }
 
             // Backs both "Send Code to My Webhook" right below and the
-            // per-creator upload-notification digest (routes.lua's upload
-            // webhook + digest.lua) -- previously configurable only from the
+            // per-creator upload-notification digest (the server's upload
+            // webhook + the server) -- previously configurable only from the
             // web Settings page, so that webhook button here always failed
             // silently for anyone who'd never touched the web app.
             Section("Discord Webhook") {
@@ -400,7 +400,7 @@ struct SettingsView: View {
                 themeMode: themeMode,
                 accentColor: accentColor.toHexString(),
                 // Always sent, never omitted -- "" is what actually clears
-                // it server-side (user_settings.lua's COLOR_FIELDS handling
+                // it server-side (the server's COLOR_FIELDS handling
                 // treats an explicit empty string as "no color", but omitting
                 // the key entirely just leaves whatever was already stored).
                 accentSecondary: accentSecondary?.toHexString() ?? "",

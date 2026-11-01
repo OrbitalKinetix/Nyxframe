@@ -1,6 +1,6 @@
 import Foundation
 
-// Endpoints added across the Lua backend's "round 1-5 + Discord
+// Endpoints added across the server's "round 1-5 + Discord
 // verification" pass (2026-08-10): following/liked feeds, creator
 // leaderboard, creator analytics, password change, zip downloads, and
 // Discord account verification. Kept in its own file (mirroring how

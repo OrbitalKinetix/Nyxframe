@@ -5,7 +5,7 @@ import SwiftUI
 /// ProfilePage.jsx. `/api/me/profile` (see GalleryAPIClient.updateProfile)
 /// has no partial-update semantics: every field gets written on every call,
 /// and an omitted boolean defaults to `true` server-side (`clean_profile_
-/// updates` in user_settings.lua) -- so this loads every field from the
+/// updates` in the server) -- so this loads every field from the
 /// current user up front and always sends all of them back, never just the
 /// ones actually shown as editable controls here.
 struct EditProfileView: View {

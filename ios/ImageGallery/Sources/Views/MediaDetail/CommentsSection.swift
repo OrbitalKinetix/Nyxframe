@@ -111,7 +111,7 @@ struct CommentsSection: View {
 
     // Suggestion strip shown while the trailing "word" being typed is an
     // active "@partialname" token — tapping a row completes it to
-    // "@username " so the mention resolves server-side (routes.lua's
+    // "@username " so the mention resolves server-side (the server's
     // add_comment matches mentions by exact username, case-insensitively).
     private var mentionSuggestionsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {

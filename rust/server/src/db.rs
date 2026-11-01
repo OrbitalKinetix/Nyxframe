@@ -1,7 +1,7 @@
-//! Postgres access (port of db.lua). One lazy pool per database name, with
+//! Postgres access (port of the server). One lazy pool per database name, with
 //! PANEL_DB_ROUTES sending some databases to another host.
 //!
-//! `P` is a loosely-typed parameter (like the Lua's string-interpolated
+//! `P` is a loosely-typed parameter (like the the server's string-interpolated
 //! values): it encodes itself as whatever type Postgres inferred for the
 //! placeholder, so `guild_id = $1` works whether the value came in as a
 //! number or a string. Rows decode generically to JSON the way pgmoon did
@@ -231,7 +231,7 @@ fn fmt_ts(micros: i64, tz: bool) -> String {
     let base = t.format("%Y-%m-%d %H:%M:%S").to_string();
     let us = micros.rem_euclid(1_000_000);
     let frac = if us == 0 { String::new() } else { format!(".{:06}", us).trim_end_matches('0').to_string() };
-    // Matches the Lua server: plain timestamps as "YYYY-MM-DDTHH:MM:SS[.f]",
+    // Matches the server: plain timestamps as "YYYY-MM-DDTHH:MM:SS[.f]",
     // timestamptz in pgmoon's "YYYY-MM-DD HH:MM:SS[.f]+00".
     if tz { format!("{base}{frac}+00") } else { format!("{}{frac}", base.replacen(' ', "T", 1)) }
 }
@@ -487,7 +487,7 @@ impl Sql {
     }
 }
 
-// ---- JSON value helpers (the Lua's tonumber/tostring on row fields) -----------------------------
+// ---- JSON value helpers (the the server's tonumber/tostring on row fields) -----------------------------
 pub trait J {
     fn s(&self, k: &str) -> Option<String>;
     fn i(&self, k: &str) -> Option<i64>;

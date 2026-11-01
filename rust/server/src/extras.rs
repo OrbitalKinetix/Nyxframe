@@ -1,4 +1,4 @@
-//! Per-video extras (port of video_extras.lua): seek-preview sprite sheets
+//! Per-video extras (port of the server): seek-preview sprite sheets
 //! + WebVTT, auto captions (whisper.cpp), and the caption-aware playlists
 //! AVPlayer needs. Jobs run in the background off a finished HLS rendition.
 
