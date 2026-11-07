@@ -533,7 +533,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                     div.menu.collect { button.btn data-collect=(id) { (icon("folder")) "Collect" } div.panel {} }
                     @if tobool(item.get("downloads_enabled")) && !locked { a.btn href=(item.s("download_url").unwrap_or_default()) { (icon("download")) "Download" } }
                     @if viewer.is_some() && viewer == item.i("user_id") {
-                        a.btn href="/studio" { (icon("edit")) "Edit" }
+                        a.btn href=(format!("/studio?edit={id}")) { (icon("edit")) "Edit" }
                         button.iconbtn data-delete-post=(id) title="Delete" aria-label="Delete" { (icon("trash")) }
                     } @else { button.iconbtn data-report=(id) title="Report" aria-label="Report" { (icon("shield")) } }
                 }

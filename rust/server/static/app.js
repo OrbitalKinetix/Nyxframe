@@ -931,9 +931,7 @@
     let editing = null;
     const toLocal = (v) => { if (!v) return ""; const d = new Date(String(v).replace(" ", "T") + (/[zZ+]/.test(String(v).slice(19)) ? "" : "Z")); if (isNaN(d)) return ""; const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
     const tagList = (t) => (Array.isArray(t) ? t : (() => { try { return JSON.parse(t || "[]"); } catch (_) { return []; } })());
-    $$("[data-edit]").forEach((b) => b.addEventListener("click", () => {
-      const m = byId.get(Number(b.dataset.edit));
-      if (!m) return;
+    const openEditor = (m) => {
       editing = m;
       const f = form.elements;
       f.title.value = m.title || "";
@@ -956,7 +954,19 @@
       $("#edit-history").innerHTML = '<p class="dim">Loading…</p>';
       $("details.history", form).open = false;
       dlg.showModal();
+    };
+    $$("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+      const m = byId.get(Number(b.dataset.edit));
+      if (m) openEditor(m);
     }));
+    // "Edit" on a post page links to /studio?edit=<id>: open that post's editor straight away.
+    const wantEdit = Number(new URLSearchParams(location.search).get("edit"));
+    if (wantEdit) {
+      history.replaceState(null, "", location.pathname);
+      const m = byId.get(wantEdit);
+      if (m) openEditor(m);
+      else api(`/api/media/${wantEdit}`).then((d) => { const x = d.media || d; if (x && x.id) openEditor({ ...x, pinned: x.pinned ?? !!x.pinned_at }); }).catch(() => toast("Couldn't open that post for editing.", "bad"));
+    }
     $("details.history", form).addEventListener("toggle", guard(async (e) => {
       if (!e.target.open || !editing) return;
       const d = await api(`/api/media/${editing.id}/history`);
