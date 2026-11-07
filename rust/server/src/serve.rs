@@ -569,17 +569,34 @@ const M3U8: &str = "application/vnd.apple.mpegurl";
 
 pub async fn hls_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
-    let (_, public) = hls_access(&req, id).await?;
+    let (item, public) = hls_access(&req, id).await?;
     let qs = propagated_qs(&req);
-    let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into(), "#EXT-X-STREAM-INF:BANDWIDTH=8000000,NAME=\"Original\"".into(), format!("/api/media/{id}/hls/original/playlist.m3u8{qs}")];
+    // The top rung is the untouched stream copy at its real bitrate, and a
+    // transcoded rung only appears when it really is smaller than the
+    // source: a "1080p" re-encode of a 1080p upload was just a blurrier
+    // copy of it (what Auto used to settle on).
+    let info = video::source_info(&req.app, id, &item).await;
+    let src_bps = info.map(|i| i.bitrate).filter(|b| *b > 0);
+    let mut orig = format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"Original\"", src_bps.unwrap_or(8_000_000));
+    if let Some(i) = info {
+        orig.push_str(&format!(",RESOLUTION={}x{}", i.width, i.height));
+    }
+    let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into(), orig, format!("/api/media/{id}/hls/original/playlist.m3u8{qs}")];
     for q in video::QUALITIES {
-        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"{q}\"", video::bandwidth(q)));
+        if info.is_some_and(|i| video::upscale_or_same(q, &i)) {
+            continue;
+        }
+        let bw = src_bps.map(|b| b.min(video::bandwidth(q))).unwrap_or(video::bandwidth(q));
+        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\""));
         lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
     }
-    Ok(Reply::text(200, lines.join("\n") + "\n", M3U8).header("Cache-Control", if public { "public, max-age=31536000, immutable" } else { "no-cache" }))
+    Ok(Reply::text(200, lines.join("\n") + "\n", M3U8).header("Cache-Control", if public { "public, max-age=3600" } else { "no-cache" }))
 }
 
-fn best_ready(app: &App, id: i64, item: &Value, quality: &str) -> Option<String> {
+/// The nearest finished rendition. Rungs that aren't smaller than the
+/// source are skipped: they redirect to "original", and offering one in
+/// place of a not-yet-ready original made the two redirect to each other.
+fn best_ready(app: &App, id: i64, item: &Value, quality: &str, info: Option<video::SourceInfo>) -> Option<String> {
     let ladder = ["144p", "480p", "720p", "1080p", "original"];
     let seed = video::digest_seed(id, item);
     let at = ladder.iter().position(|q| *q == quality);
@@ -587,7 +604,11 @@ fn best_ready(app: &App, id: i64, item: &Value, quality: &str) -> Option<String>
     if let Some(a) = at {
         order.extend(ladder[a + 1..].iter().copied());
     }
-    order.into_iter().find(|q| video::variant_ready(&video::variant_dir(app, id, q, &seed))).map(str::to_string)
+    order
+        .into_iter()
+        .filter(|q| *q == "original" || !info.is_some_and(|i| video::upscale_or_same(q, &i)))
+        .find(|q| video::variant_ready(&video::variant_dir(app, id, q, &seed)))
+        .map(str::to_string)
 }
 
 fn redirect_quality(id: i64, q: &str, qs: &str) -> Reply {
@@ -600,6 +621,12 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     let (item, public) = hls_access(&req, id).await?;
     let app = req.app.clone();
     let qs = propagated_qs(&req);
+    // Asked for a quality the source doesn't exceed (the apps' fixed menu):
+    // the stream copy is that quality, without re-encoding losses.
+    let info = video::source_info(&app, id, &item).await;
+    if quality != "original" && info.is_some_and(|i| video::upscale_or_same(&quality, &i)) {
+        return Ok(redirect_quality(id, "original", &qs));
+    }
     let dir = match video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item) }).await {
         Ok(d) => d,
         Err(HlsErr::Missing) => {
@@ -607,7 +634,7 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
             return Err(Reply::err(404, "File is missing."));
         }
         Err(e @ (HlsErr::Busy | HlsErr::Gpu)) => {
-            if let Some(q) = best_ready(&app, id, &item, &quality).filter(|q| *q != quality) {
+            if let Some(q) = best_ready(&app, id, &item, &quality, info).filter(|q| *q != quality) {
                 return Ok(redirect_quality(id, &q, &qs));
             }
             // Nothing encoded yet and the GPU is busy: play the stream copy
@@ -624,8 +651,11 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
         }
         Err(HlsErr::Unavailable) => return Err(Reply::err(404, "This quality is not available for this video.")),
     };
-    if !video::variant_ready(&dir) {
-        if let Some(q) = best_ready(&app, id, &item, &quality).filter(|q| *q != quality) {
+    // A transcode still running: play a finished rendition meanwhile. The
+    // stream copy ("original") runs far faster than playback, so its
+    // growing playlist is served as is (Auto asked for full quality).
+    if quality != "original" && !video::variant_ready(&dir) {
+        if let Some(q) = best_ready(&app, id, &item, &quality, info).filter(|q| *q != quality) {
             return Ok(redirect_quality(id, &q, &qs));
         }
     }
@@ -713,10 +743,7 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     // Past the first few segments someone is really watching (not a hover
     // preview); the idle reaper gives those renditions much longer.
     if seg.get(4..9).and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 3) {
-        let w = format!("{dir}/.watched");
-        if !exists(&w) {
-            let _ = std::fs::write(&w, "1");
-        }
+        video::mark_watched(&dir);
     }
     file_reply(&req, &path, "video/mp2t", &[("Cache-Control", format!("{}, max-age=86400", if public { "public" } else { "private" }))], false).await
 }

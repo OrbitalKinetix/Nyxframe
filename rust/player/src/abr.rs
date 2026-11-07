@@ -41,7 +41,7 @@ impl Ewma {
 /// Below this much buffered video, step down one level.
 pub const PANIC_BUFFER: f64 = 4.0;
 /// Need this much buffered before stepping up.
-pub const CLIMB_BUFFER: f64 = 12.0;
+pub const CLIMB_BUFFER: f64 = 8.0;
 
 impl Abr {
     pub fn new(ladder: Vec<u64>) -> Self {
@@ -82,7 +82,11 @@ impl Abr {
             // Only once something has been measured: at startup the buffer
             // is empty because nothing has loaded yet, not because the
             // connection is struggling.
-            if buffered < PANIC_BUFFER && self.estimate().is_some() && rank(pick) >= rank(cur) && rank(cur) > 0 {
+            // A thin buffer alone isn't a reason to drop (it is thin at every
+            // start and after every seek); drop when the measured speed also
+            // can't keep up with the current rendition.
+            let behind = self.estimate().is_some_and(|e| e < self.ladder[cur] as f64);
+            if buffered < PANIC_BUFFER && behind && rank(pick) >= rank(cur) && rank(cur) > 0 {
                 pick = order[rank(cur) - 1];
             }
         }

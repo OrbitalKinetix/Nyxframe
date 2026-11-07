@@ -14,21 +14,21 @@ use std::collections::HashMap;
 pub async fn list_categories(req: Req) -> R<Reply> {
     let db = &req.app.db;
     let mut cats = db
-        .all(
+        .cached(
             &format!(
                 "SELECT c.id, c.name, c.slug, c.media_kind, c.created_by, c.created_at, COUNT(m.id) AS media_count FROM categories c \
                  LEFT JOIN {} cl ON cl.category_id = c.id LEFT JOIN media_items m ON m.id = cl.media_id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY c.name",
                 media::CATEGORY_LINKS
             ),
-            &[],
+            std::time::Duration::from_secs(60),
         )
         .await;
     let subs = db
-        .all(
+        .cached(
             "SELECT s.id, s.category_id, s.name, s.slug, s.created_by, s.created_at, COUNT(m.id) AS media_count FROM subcategories s \
              LEFT JOIN media_item_subcategories ms ON ms.subcategory_id = s.id LEFT JOIN media_items m ON m.id = ms.media_id AND m.deleted_at IS NULL \
              GROUP BY s.id ORDER BY s.name",
-            &[],
+            std::time::Duration::from_secs(60),
         )
         .await;
     let mut grouped: HashMap<i64, Vec<Value>> = HashMap::new();
@@ -446,10 +446,14 @@ pub async fn creator_stats_for(app: &crate::app::App, user_id: i64, origin: &str
     let db = &app.db;
     let mut top = db
         .query(
+            // Top 20 first, then the counts for just those (grouping every
+            // post with three joins cost ~13ms per Studio load).
             "SELECT m.id, m.title, m.media_kind, m.mime_type, m.original_filename, m.storage_path, m.views, m.downloads, m.created_at, m.updated_at, m.visibility, \
-               COUNT(DISTINCT l.user_id) AS like_count, COUNT(DISTINCT b.user_id) AS save_count, COUNT(DISTINCT cm.id) AS comment_count \
-             FROM media_items m LEFT JOIN media_likes l ON l.media_id = m.id LEFT JOIN media_bookmarks b ON b.media_id = m.id LEFT JOIN media_comments cm ON cm.media_id = m.id \
-             WHERE m.user_id = $1 AND m.deleted_at IS NULL GROUP BY m.id ORDER BY m.views DESC, m.created_at DESC LIMIT 20",
+               (SELECT COUNT(DISTINCT l.user_id) FROM media_likes l WHERE l.media_id = m.id) AS like_count, \
+               (SELECT COUNT(DISTINCT b.user_id) FROM media_bookmarks b WHERE b.media_id = m.id) AS save_count, \
+               (SELECT COUNT(*) FROM media_comments cm WHERE cm.media_id = m.id) AS comment_count \
+             FROM (SELECT * FROM media_items WHERE user_id = $1 AND deleted_at IS NULL ORDER BY views DESC, created_at DESC LIMIT 20) m \
+             ORDER BY m.views DESC, m.created_at DESC",
             &[user_id.into()],
         )
         .await?;

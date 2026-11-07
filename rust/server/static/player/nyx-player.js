@@ -20,7 +20,7 @@ const PROBE_TYPE = 'video/mp4; codecs="avc1.640028,mp4a.40.2"';
 
 /// GET with retries: honours 503 + Retry-After (a rendition still
 /// starting to encode) and retries dropped connections.
-async function fetchRetry(url, { signal, binary = false, budget = 180000, withUrl = false } = {}) {
+async function fetchRetry(url, { signal, binary = false, budget = 180000, withUrl = false, timing = null } = {}) {
   const until = Date.now() + budget;
   let attempt = 0;
   for (;;) {
@@ -39,6 +39,7 @@ async function fetchRetry(url, { signal, binary = false, budget = 180000, withUr
       continue;
     }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (timing) timing.headers = performance.now();
     if (binary) return new Uint8Array(await r.arrayBuffer());
     const text = await r.text();
     return withUrl ? { text, url: r.url } : text;
@@ -47,7 +48,10 @@ async function fetchRetry(url, { signal, binary = false, budget = 180000, withUr
 
 /// Streams an HLS master playlist into a <video> through the Rust engine.
 export class Stream {
-  constructor(video, masterUrl, { onQualities, onError, onActive } = {}) {
+  constructor(video, masterUrl, { onQualities, onError, onActive, onTop } = {}) {
+    // Called instead of streaming the "Original" rung, when the page can
+    // play the stored file itself (see NyxPlayer.load).
+    this.onTop = onTop || null;
     this.video = video;
     this.url = masterUrl;
     this.onQualities = onQualities || (() => {});
@@ -73,6 +77,9 @@ export class Stream {
     const [eng, master] = await Promise.all([loadEngine(), fetchRetry(this.url)]);
     this.mod = eng;
     this.engine = new eng.Engine(new URL(this.url, location.href).href, master);
+    // Start Auto at what this browser measured last time, not at 480p.
+    try { const bw = +localStorage.getItem("nyx.player.bandwidth"); if (bw > 0) this.engine.set_start_estimate(bw); } catch (_) {}
+    this.names = Array.from(this.engine.qualities());
     this.onQualities(this.engine.qualities());
     this.ms = new Source();
     this.video.src = URL.createObjectURL(this.ms);
@@ -133,6 +140,11 @@ export class Stream {
       while (!this.stopped) {
         const t = this.video.currentTime;
         const plan = this.engine.plan(t, this.bufferedEnd(t));
+        if (this.onTop && (plan.kind === "playlist" || plan.kind === "segment") && this.names[plan.variant] === "Original") {
+          this.stopped = true;
+          this.onTop();
+          break;
+        }
         if (plan.kind === "playlist") {
           const pl = await fetchRetry(plan.url, { withUrl: true });
           this.engine.set_playlist(plan.variant, pl.text, pl.url);
@@ -141,15 +153,21 @@ export class Stream {
         }
         if (plan.kind === "segment") {
           this.abort = new AbortController();
-          const t0 = performance.now();
+          const timing = {};
           let bytes;
           try {
-            bytes = await fetchRetry(plan.url, { signal: this.abort.signal, binary: true });
+            bytes = await fetchRetry(plan.url, { signal: this.abort.signal, binary: true, timing });
           } catch (e) {
             if (this.abort.signal.aborted) continue;
             throw e;
           }
-          this.engine.record_download(bytes.length, (performance.now() - t0) / 1000);
+          // Body time only: the wait before the first byte (tunnel round
+          // trip, a segment still being written) says nothing about how
+          // much the connection can carry, and counting it kept Auto low.
+          const secs = Math.max(0.05, (performance.now() - timing.headers) / 1000);
+          this.engine.record_download(bytes.length, secs);
+          const bw = this.engine.bandwidth();
+          if (bw > 0) try { localStorage.setItem("nyx.player.bandwidth", String(Math.round(bw))); } catch (_) {}
           let out;
           try {
             out = this.engine.push(bytes, plan.variant, plan.index);
@@ -345,7 +363,9 @@ export class NyxPlayer {
   }
 
   masterUrl() {
-    return `/api/media/${this.o.id}/hls/master.m3u8${this.o.qs || ""}`;
+    // v=2: the ladder changed (browsers held the old master for a year).
+    const qs = this.o.qs || "";
+    return `/api/media/${this.o.id}/hls/master.m3u8${qs}${qs ? "&" : "?"}v=2`;
   }
 
   async load() {
@@ -357,6 +377,15 @@ export class NyxPlayer {
           onQualities: (names) => { this.qualityNames = Array.from(names); this.applyQualityPref(); this.renderMenu(); },
           onActive: (i) => { this.active = i; this.updateBadge(); },
           onError: (e) => this.fallback(e),
+          // Full quality = the stored file when it plays as is: the "Original"
+          // stream is a copy of it rebuilt on the media drive (slow to write),
+          // and the file is exactly what "Source file" shows.
+          onTop: this.o.direct && this.o.directPlay ? () => {
+            const playing = !this.v.paused;
+            this.playDirect();
+            if (playing) this.v.play().catch(() => {});
+            this.updateBadge();
+          } : null,
         });
         await this.stream.start(startAt);
       } else if (!wantDirect && this.v.canPlayType("application/vnd.apple.mpegurl")) {

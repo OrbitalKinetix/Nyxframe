@@ -490,6 +490,9 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
         return resp;
     }
     let status = resp.status().as_u16();
+    if !matches!(method, Method::GET | Method::HEAD) {
+        app.db.clear_cached();
+    }
     if let Some(ErrDetail(d)) = resp.extensions().get::<ErrDetail>() {
         println!("[error-detail] {method} {path} -> {status}: {d}");
     }

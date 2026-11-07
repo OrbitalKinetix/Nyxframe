@@ -106,18 +106,37 @@ fn start_image_warmer(app: &AppRef) {
         let cols = "m.id, m.media_kind, m.mime_type, m.original_filename, m.storage_path, m.created_at, m.updated_at";
         let base = "m.media_kind = 'image' AND m.deleted_at IS NULL";
         let (mut cursor, mut total) = (None::<i64>, 0usize);
+        // Posts whose renditions all exist: skipped (no file checks on the
+        // slow media drive) until the set is rebuilt every few hours.
+        let mut done: std::collections::HashSet<(i64, String)> = Default::default();
+        let mut done_since = Instant::now();
+        let mut pass_recent = true;
         loop {
+            if done_since.elapsed() > Duration::from_secs(4 * 3600) {
+                done.clear();
+                done_since = Instant::now();
+            }
             let t0 = Instant::now();
-            let recent = app.db.all(&format!("SELECT {cols} FROM media_items m WHERE {base} AND m.created_at > now() - interval '15 minutes' ORDER BY m.id DESC LIMIT 50"), &[]).await;
+            // New uploads first, once per batch cycle start (not every batch).
+            let recent = if std::mem::take(&mut pass_recent) {
+                app.db.all(&format!("SELECT {cols} FROM media_items m WHERE {base} AND m.created_at > now() - interval '15 minutes' ORDER BY m.id DESC LIMIT 50"), &[]).await
+            } else {
+                vec![]
+            };
             let rows = match cursor {
-                Some(c) => app.db.all(&format!("SELECT {cols} FROM media_items m WHERE {base} AND m.id < $1 ORDER BY m.id DESC LIMIT 25"), &[c.into()]).await,
-                None => app.db.all(&format!("SELECT {cols} FROM media_items m WHERE {base} ORDER BY m.id DESC LIMIT 25"), &[]).await,
+                Some(c) => app.db.all(&format!("SELECT {cols} FROM media_items m WHERE {base} AND m.id < $1 ORDER BY m.id DESC LIMIT 200"), &[c.into()]).await,
+                None => app.db.all(&format!("SELECT {cols} FROM media_items m WHERE {base} ORDER BY m.id DESC LIMIT 200"), &[]).await,
             };
             for r in recent.iter().chain(rows.iter()) {
+                let key = (r.i("id").unwrap_or(0), r.s("updated_at").unwrap_or_default());
+                if done.contains(&key) {
+                    continue;
+                }
                 while system_busy() {
                     tokio::time::sleep(secs(20)).await;
                 }
                 let n = warm_image_renditions(&app, r, 19).await;
+                done.insert(key);
                 if n > 0 {
                     total += n;
                     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -130,6 +149,7 @@ fn start_image_warmer(app: &AppRef) {
                 app.telemetry.job_result("image_warmer", true, t0.elapsed().as_millis() as i64, Some(json!({ "event": "pass_done", "rendered": total })));
                 cursor = None;
                 total = 0;
+                pass_recent = true;
                 tokio::time::sleep(secs(60)).await;
                 continue;
             }
@@ -176,13 +196,19 @@ fn start_media_warmer(app: &AppRef) {
                     cursor = id;
                     let size = item.i("file_size").unwrap_or(0);
                     let seed = video::digest_seed(id, &item);
-                    // "original" first: it is the stream copy every player
-                    // falls back to (and what the apps play once captions
-                    // exist), so it should never be built cold while a
-                    // viewer waits on the slow media drive.
-                    let mut todo: Vec<&str> = vec!["original"];
+                    // "original" only when the file can't play as is: a stream
+                    // copy of every direct-play MP4 meant writing every video
+                    // again to the media drive, which manages well under
+                    // 1MB/s of writes and stalls reads while it writes.
+                    // Players use the file itself for full quality.
+                    let mut todo: Vec<&str> = vec![];
+                    if !crate::media::direct_playable(&item) {
+                        todo.push("original");
+                    }
+                    let info = video::source_info(&app, id, &item).await;
                     if size > 0 && size <= video::TRANSCODE_SIZE_LIMIT {
-                        todo.extend(["480p", "720p", "1080p", "144p"]);
+                        // Only rungs smaller than the source; the rest are served by "original".
+                        todo.extend(["480p", "720p", "1080p", "144p"].into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
                     }
                     for q in todo {
                         let dir = video::variant_dir(&app, id, q, &seed);
@@ -279,7 +305,8 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
         if dir.contains("_original_") {
             continue;
         }
-        let last = read_num(format!("{dir}/.last_watched")).map(|t| t as i64);
+        let beat = video::heartbeat(&dir);
+        let last = beat.map(|b| b.0);
         let warm = std::path::Path::new(&format!("{dir}/.warm")).exists();
         let kill = if last.is_none() && warm {
             *viewers.get_or_insert_with(|| video::someone_is_watching(&app, 120))
@@ -292,7 +319,7 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
             // A hover preview or a quick look gets stopped fast to free the
             // GPU; someone who was really watching (paused, phone locked)
             // gets ten minutes before their rendition is stopped.
-            let idle_limit = if std::path::Path::new(&format!("{dir}/.watched")).exists() { 600 } else { 25 };
+            let idle_limit = if beat.is_some_and(|b| b.1) { 600 } else { 25 };
             now - l > idle_limit && !just_launched && !nearly_done
         } else {
             false

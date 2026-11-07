@@ -28,6 +28,9 @@ pub struct Engine {
     bases: Vec<Option<String>>,
     unsupported: Vec<bool>,
     abr: Abr,
+    /// Bandwidth assumed before anything is measured (bits/s); the page
+    /// passes the last video's measurement so Auto doesn't restart low.
+    start_guess: f64,
     transmux: Transmuxer,
     /// Fixed quality chosen by the viewer (None = automatic).
     manual: Option<usize>,
@@ -52,7 +55,7 @@ impl Engine {
         }
         let n = variants.len();
         let abr = Abr::new(variants.iter().map(|v| v.bandwidth).collect());
-        Engine { master_url, variants, playlists: vec![None; n], bases: vec![None; n], unsupported: vec![false; n], abr, transmux: Transmuxer::new(), manual: None, variant: None, next: None, thumbs: Vec::new(), thumbs_base: String::new(), restart_from: None }
+        Engine { master_url, variants, playlists: vec![None; n], bases: vec![None; n], unsupported: vec![false; n], abr, start_guess: 2_500_000.0, transmux: Transmuxer::new(), manual: None, variant: None, next: None, thumbs: Vec::new(), thumbs_base: String::new(), restart_from: None }
     }
 
     /// Quality names in playlist order ("Original", "1080p", ...).
@@ -134,6 +137,13 @@ impl Engine {
     /// Record a finished download for the bandwidth estimate.
     pub fn record_download(&mut self, bytes: f64, seconds: f64) {
         self.abr.sample(bytes as u64, seconds);
+    }
+
+    /// Seed the bandwidth guess used until the first segment is measured.
+    pub fn set_start_estimate(&mut self, bps: f64) {
+        if bps.is_finite() && bps > 0.0 {
+            self.start_guess = bps;
+        }
     }
 
     /// Estimated bandwidth in bits per second (0 until measured).
@@ -264,7 +274,7 @@ impl Engine {
         }
         // Before anything is measured, start modest (480p) so the first
         // frame comes fast; the first segment's speed then lifts it.
-        let choice = self.abr.choose(ahead, 2_500_000.0);
+        let choice = self.abr.choose(ahead, self.start_guess);
         if !self.unsupported[choice] {
             return Some(choice);
         }

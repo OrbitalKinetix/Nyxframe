@@ -349,9 +349,11 @@ pub(crate) async fn continue_rows(req: &Req, uid_: i64) -> Vec<Value> {
             &[uid_.into()],
         )
         .await;
+    // One query per post, run together rather than one after another.
+    let items = futures_util::future::join_all(prog.iter().map(|p| fetch_by_id(req, p.i("media_id").unwrap_or(0), Some(uid_)))).await;
     let mut out = vec![];
-    for p in prog {
-        if let Some(mut it) = fetch_by_id(req, p.i("media_id").unwrap_or(0), Some(uid_)).await {
+    for (p, it) in prog.into_iter().zip(items) {
+        if let Some(mut it) = it {
             decode_media_row(req, &mut it, adult);
             if let (Some(pos), Some(d)) = (p.f("position_seconds"), p.f("duration_seconds").filter(|d| *d > 0.0)) {
                 it["watch_progress"] = json!(pos / d);
@@ -372,7 +374,7 @@ pub async fn home(req: Req) -> R<Reply> {
          JOIN media_items m ON m.id=cl.media_id AND m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false GROUP BY c.id HAVING COUNT(m.id) >= 4 ORDER BY n DESC LIMIT 6",
         crate::media::CATEGORY_LINKS
     );
-    let cats_q = req.app.db.all(&cats_sql, &[]);
+    let cats_q = req.app.db.cached(&cats_sql, std::time::Duration::from_secs(60));
     let personal = async {
         match viewer {
             Some(v) => {
@@ -722,13 +724,13 @@ pub async fn browse(req: Req) -> R<Reply> {
     let cats = req
         .app
         .db
-        .all(
+        .cached(
             &format!(
                 "SELECT c.id, c.name, COUNT(m.id) AS n, MAX(m.id) FILTER (WHERE m.is_adult=false AND m.visibility='public') AS cover FROM categories c \
                  JOIN {} cl ON cl.category_id=c.id JOIN media_items m ON m.id=cl.media_id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY n DESC",
                 crate::media::CATEGORY_LINKS
             ),
-            &[],
+            std::time::Duration::from_secs(60),
         )
         .await;
     let (rows, offset, limit) = listing(&req, viewer, MediaFilter::from_query(&req)).await;

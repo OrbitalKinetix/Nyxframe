@@ -90,6 +90,59 @@ pub fn extras_dir(app: &App, id: i64, seed: &str) -> String {
     format!("{}/_extras_cache/{id}_{}", app.settings.uploads_dir, sha16(seed))
 }
 
+/// The source video's size and bitrate, probed once and kept beside the
+/// post's other extras (and in memory).
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SourceInfo {
+    pub width: i64,
+    pub height: i64,
+    /// Whole-file bits per second (video + audio).
+    pub bitrate: i64,
+}
+
+static SOURCE_INFO: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, SourceInfo>>> = std::sync::LazyLock::new(Default::default);
+
+impl SourceInfo {
+    /// The long side, so portrait videos compare like landscape ones.
+    pub fn long_side(&self) -> i64 {
+        self.width.max(self.height)
+    }
+}
+
+/// Cached probe of the source; probes (and caches) on first use.
+pub async fn source_info(app: &App, id: i64, item: &Value) -> Option<SourceInfo> {
+    let file = format!("{}/source-info.json", extras_dir(app, id, &digest_seed(id, item)));
+    if let Some(i) = SOURCE_INFO.lock().ok()?.get(&file).copied() {
+        return Some(i);
+    }
+    let info = match tokio::fs::read(&file).await.ok().and_then(|b| serde_json::from_slice::<SourceInfo>(&b).ok()) {
+        Some(i) => i,
+        None => {
+            let src = crate::serve::source_path(app, item)?;
+            let (w, h) = probe_dims(&src).await?;
+            let (duration, rate) = probe_duration_bitrate(&src).await;
+            let size = crate::media_files::file_size(&src) as f64;
+            let bitrate = rate.filter(|r| *r > 0).or_else(|| duration.filter(|d| *d > 0.0).map(|d| (size * 8.0 / d) as i64)).unwrap_or(0);
+            let i = SourceInfo { width: w, height: h, bitrate };
+            if let Some(dir) = Path::new(&file).parent() {
+                let _ = tokio::fs::create_dir_all(dir).await;
+            }
+            let _ = tokio::fs::write(&file, serde_json::to_vec(&i).unwrap_or_default()).await;
+            i
+        }
+    };
+    SOURCE_INFO.lock().ok()?.insert(file, info);
+    Some(info)
+}
+
+/// A rendition that wouldn't make the picture smaller than the source:
+/// re-encoding it only loses quality, so the stream copy ("original")
+/// stands in for it.
+pub fn upscale_or_same(quality: &str, info: &SourceInfo) -> bool {
+    // Profile widths are the long side of a 16:9 frame.
+    profile(quality).is_some_and(|p| p.max_width >= info.long_side())
+}
+
 /// Original-bytes cache for DB-stored originals.
 pub fn original_cache_path(app: &App, id: i64, item: &Value) -> String {
     let seed = item.s("updated_at").or(item.s("created_at")).unwrap_or_else(|| id.to_string());
@@ -138,6 +191,7 @@ pub fn segment_count(text: &str) -> usize {
 /// playlist aside (unless an older, longer one is already there), drop
 /// markers from the old run and half-written temp files.
 async fn keep_partial(dir: &str) {
+    forget_heartbeat(dir);
     if !Path::new(dir).is_dir() {
         return;
     }
@@ -405,7 +459,7 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         let ceiling = src_bitrate.filter(|b| *b > 0).map(|b| b.min(p.ceiling_bps)).unwrap_or(p.ceiling_bps);
         let vprof = if p.profile == "baseline" { "constrained_baseline" } else { p.profile };
         c.arg("-force_key_frames").arg(&keyframes).args(["-c:v", "h264_vaapi", "-rc_mode", "VBR"]);
-        c.arg("-b:v").arg(((ceiling as f64) * 0.7).floor().to_string()).arg("-maxrate").arg(ceiling.to_string()).arg("-bufsize").arg((ceiling * 2).to_string());
+        c.arg("-b:v").arg(((ceiling as f64) * 0.85).floor().to_string()).arg("-maxrate").arg(ceiling.to_string()).arg("-bufsize").arg((ceiling * 2).to_string());
         c.args(["-profile:v", vprof, "-level", "4.1", "-c:a", "aac", "-b:a", p.audio_bitrate]);
     }
     c.args(["-f", "hls", "-hls_time", &HLS_SEGMENT_SECONDS.to_string(), "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]);
@@ -494,24 +548,47 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
     None
 }
 
+// ---- viewer heartbeats ----------------------------------------------------------------------------
+// Kept in memory, not as marker files: on the media drive every small
+// write can hold up the reads queued behind it for a second or more, and
+// these were written on every playlist and segment request.
+struct Beat {
+    last: i64,
+    /// Fetched past the first few segments: really watching, not a preview.
+    watched: bool,
+}
+
+static BEATS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Beat>>> = std::sync::LazyLock::new(Default::default);
+
+fn beats() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Beat>> {
+    BEATS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Any HLS rendition watched within `secs`? (warmers back off while someone watches)
-pub fn someone_is_watching(app: &App, secs: i64) -> bool {
-    let root = format!("{}/_hls_cache", app.settings.uploads_dir);
-    let Ok(rd) = std::fs::read_dir(&root) else { return false };
-    let now = std::time::SystemTime::now();
-    for e in rd.flatten() {
-        let p = e.path().join(".last_watched");
-        if let Ok(m) = std::fs::metadata(&p).and_then(|m| m.modified()) {
-            if now.duration_since(m).map(|d| d.as_secs() as i64 <= secs).unwrap_or(true) {
-                return true;
-            }
-        }
-    }
-    false
+pub fn someone_is_watching(_app: &App, secs: i64) -> bool {
+    let now = crate::util::now();
+    let mut b = beats();
+    b.retain(|_, v| now - v.last < 3600);
+    b.values().any(|v| now - v.last <= secs)
 }
 
 pub fn touch_heartbeat(dir: &str) {
-    let _ = std::fs::write(format!("{dir}/.last_watched"), crate::util::now().to_string());
+    let now = crate::util::now();
+    beats().entry(dir.to_string()).and_modify(|v| v.last = now).or_insert(Beat { last: now, watched: false });
+}
+
+pub fn mark_watched(dir: &str) {
+    let now = crate::util::now();
+    beats().entry(dir.to_string()).and_modify(|v| v.watched = true).or_insert(Beat { last: now, watched: true });
+}
+
+/// (last request time, really watched) for a rendition.
+pub fn heartbeat(dir: &str) -> Option<(i64, bool)> {
+    beats().get(dir).map(|v| (v.last, v.watched))
+}
+
+fn forget_heartbeat(dir: &str) {
+    beats().remove(dir);
 }
 
 #[cfg(test)]

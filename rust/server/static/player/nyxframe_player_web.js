@@ -530,6 +530,13 @@ export class Engine {
         wasm.engine_mark_unsupported(this.__wbg_ptr, variant);
     }
     /**
+     * Seed the bandwidth guess used until the first segment is measured.
+     * @param {number} bps
+     */
+    set_start_estimate(bps) {
+        wasm.engine_set_start_estimate(this.__wbg_ptr, bps);
+    }
+    /**
      * `master_text` is the master playlist fetched from `master_url`. A
      * media playlist works too (a single rendition).
      * @param {string} master_url

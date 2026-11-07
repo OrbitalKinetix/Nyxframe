@@ -356,6 +356,9 @@ pub fn row_json(row: &Row) -> Value {
 pub struct Db {
     pool: Pool,
     exists_cache: Mutex<HashMap<String, (Instant, bool)>>,
+    /// Short-lived results of parameterless aggregate queries (category
+    /// counts): see `cached`.
+    result_cache: Mutex<HashMap<String, (Instant, Rows)>>,
 }
 
 pub type Rows = Vec<Value>;
@@ -389,7 +392,7 @@ impl Db {
             .keepalives(true);
         let mgr = Manager::from_config(pg, tokio_postgres::NoTls, ManagerConfig { recycling_method: RecyclingMethod::Fast });
         let pool = Pool::builder(mgr).max_size(s.db_pool_size).wait_timeout(Some(Duration::from_secs(10))).runtime(deadpool_postgres::Runtime::Tokio1).build().expect("db pool");
-        Self { pool, exists_cache: Mutex::default() }
+        Self { pool, exists_cache: Mutex::default(), result_cache: Mutex::default() }
     }
 
     async fn client(&self) -> Result<deadpool_postgres::Object, String> {
@@ -413,6 +416,33 @@ impl Db {
         })?;
         Ok(rows.iter().map(row_json).collect())
     }
+    /// `all` for a parameterless read whose answer changes rarely (category
+    /// and subcategory counts), kept for `ttl`. Every write request clears
+    /// it (see http::middleware), so edits show up at once.
+    pub async fn cached(&self, sql: &str, ttl: Duration) -> Rows {
+        if let Some((at, rows)) = self.result_cache.lock().ok().and_then(|c| c.get(sql).cloned()) {
+            if at.elapsed() < ttl {
+                return rows;
+            }
+        }
+        let rows = self.query(sql, &[]).await;
+        match rows {
+            Ok(rows) => {
+                if let Ok(mut c) = self.result_cache.lock() {
+                    c.insert(sql.to_string(), (Instant::now(), rows.clone()));
+                }
+                rows
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
+    pub fn clear_cached(&self) {
+        if let Ok(mut c) = self.result_cache.lock() {
+            c.clear();
+        }
+    }
+
     pub async fn all(&self, sql: &str, params: &[P]) -> Rows {
         self.query(sql, params).await.unwrap_or_default()
     }
