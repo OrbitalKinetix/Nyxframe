@@ -593,7 +593,10 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     let qs = propagated_qs(&req);
     let dir = match video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item) }).await {
         Ok(d) => d,
-        Err(HlsErr::Missing) => return Err(Reply::err(404, "File is missing.")),
+        Err(HlsErr::Missing) => {
+            hls_problem(&app, id, &quality, "source_missing", None);
+            return Err(Reply::err(404, "File is missing."));
+        }
         Err(e @ (HlsErr::Busy | HlsErr::Gpu)) => {
             if let Some(q) = best_ready(&app, id, &item, &quality).filter(|q| *q != quality) {
                 return Ok(redirect_quality(id, &q, &qs));
@@ -603,6 +606,7 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
             if quality != "original" {
                 return Ok(redirect_quality(id, "original", &qs));
             }
+            hls_problem(&app, id, &quality, if matches!(e, HlsErr::Busy) { "busy" } else { "gpu" }, None);
             let (msg, retry) = match e {
                 HlsErr::Busy => ("Server is busy transcoding other videos right now. Try again in a few seconds.", "5"),
                 _ => ("Video transcoding hardware is temporarily unavailable. Try again later.", "15"),
@@ -618,8 +622,20 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     }
     video::touch_heartbeat(&dir);
     let path = format!("{dir}/playlist.m3u8");
+    let prev_path = format!("{dir}/{}", video::PREV_PLAYLIST);
     for _ in 0..80 {
-        if let Ok(text) = tokio::fs::read_to_string(&path).await {
+        let cur = tokio::fs::read_to_string(&path).await.ok();
+        // While a re-run of a partial rendition catches up, its earlier
+        // (longer) playlist is what players already saw: keep serving it.
+        let pick = match cur {
+            Some(t) if t.contains("#EXT-X-ENDLIST") => Some(t),
+            cur => {
+                let prev = tokio::fs::read_to_string(&prev_path).await.ok();
+                let n = |t: &Option<String>| t.as_deref().map(video::segment_count).unwrap_or(0);
+                if n(&prev) > n(&cur) { prev } else { cur }
+            }
+        };
+        if let Some(text) = pick {
             if text.contains("#EXTINF") {
                 let text = if qs.is_empty() {
                     text
@@ -632,7 +648,26 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    hls_problem(&app, id, &quality, "playlist_slow_start", None);
     Err(Reply::err(503, "This video is still starting up -- try again in a moment.").header("Retry-After", "3"))
+}
+
+/// A playback problem the viewer may have seen: logged and kept in
+/// telemetry (container logs don't survive a redeploy).
+fn hls_problem(app: &App, id: i64, quality: &str, what: &str, segment: Option<&str>) {
+    println!("[nyxframe] hls problem media_id={id} quality={quality} {what}{}", segment.map(|s| format!(" segment={s}")).unwrap_or_default());
+    app.telemetry.record("hls_error", Some(&id.to_string()), Some(what), None, Some(json!({ "quality": quality, "segment": segment })));
+}
+
+/// Wait for a segment that the running (or just restarted) ffmpeg is about to write.
+async fn wait_for_file(path: &str, secs: u64) -> bool {
+    for _ in 0..secs * 4 {
+        if exists(path) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    exists(path)
 }
 
 pub async fn hls_segment(req: Req) -> R<Reply> {
@@ -646,10 +681,34 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     let (item, public) = hls_access(&req, id).await?;
     let dir = video::variant_dir(&req.app, id, &quality, &video::digest_seed(id, &item));
     let path = format!("{dir}/{seg}");
+    if !exists(&path) && !video::variant_ready(&dir) {
+        // Not written yet: the rendition is still encoding, or its ffmpeg
+        // was stopped (idle reaper, redeploy) while this player was paused.
+        // Restart it if needed and give it a moment instead of a 404, which
+        // AVPlayer treats as fatal.
+        let running = std::fs::read_to_string(format!("{dir}/.pid")).ok().and_then(|p| p.trim().parse::<i64>().ok()).is_some_and(video::ffmpeg_running);
+        let encoding = running || {
+            let app = req.app.clone();
+            video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item) }).await.is_ok()
+        };
+        if encoding {
+            video::touch_heartbeat(&dir);
+            wait_for_file(&path, 20).await;
+        }
+    }
     if !exists(&path) {
-        return Err(Reply::err(404, "Segment not found."));
+        hls_problem(&req.app, id, &quality, "segment_missing", Some(&seg));
+        return Err(Reply::err(404, "Segment not found.").header("Cache-Control", "no-store"));
     }
     video::touch_heartbeat(&dir);
+    // Past the first few segments someone is really watching (not a hover
+    // preview); the idle reaper gives those renditions much longer.
+    if seg.get(4..9).and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 3) {
+        let w = format!("{dir}/.watched");
+        if !exists(&w) {
+            let _ = std::fs::write(&w, "1");
+        }
+    }
     file_reply(&req, &path, "video/mp2t", &[("Cache-Control", format!("{}, max-age=86400", if public { "public" } else { "private" }))], false).await
 }
 

@@ -329,6 +329,9 @@ export class NyxPlayer {
       </div>`;
     this.v = root.querySelector("video");
     this.$ = (s) => root.querySelector(s);
+    // Playback telemetry (same endpoint and fields as the apps): sent once,
+    // on an error or when the page goes away.
+    this.stats = { t0: performance.now(), firstFrame: null, stalls: 0, stallMs: 0, stallAt: 0, fallbacks: 0, sent: false };
     this.v.volume = pref.get("volume", 1);
     this.v.muted = pref.get("muted", false);
     this.v.playbackRate = pref.get("speed", 1);
@@ -389,7 +392,27 @@ export class NyxPlayer {
     this.renderMenu();
   }
 
+  report(outcome, error) {
+    const s = this.stats;
+    if (s.sent || !this.o.id) return;
+    s.sent = true;
+    if (s.stallAt) { s.stallMs += performance.now() - s.stallAt; s.stallAt = 0; }
+    const name = this.direct ? "direct" : (this.qualityNames[this.active] || (this.native ? "native" : "auto"));
+    const body = JSON.stringify({
+      outcome, quality: String(name).toLowerCase(), error: error ? String(error).slice(0, 200) : undefined,
+      time_to_first_frame_ms: s.firstFrame, stall_count: s.stalls, stall_total_ms: Math.round(s.stallMs),
+      quality_downgrade_count: s.fallbacks, using_hls_js: false, client: "web",
+    });
+    const url = `/api/media/${this.o.id}/diagnostics/playback`;
+    try {
+      if (!navigator.sendBeacon || !navigator.sendBeacon(url, new Blob([body], { type: "application/json" }))) throw 0;
+    } catch (_) {
+      fetch(url, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+    }
+  }
+
   fallback(err) {
+    this.stats.fallbacks++;
     if (!this.direct && this.o.direct && this.o.directPlay) {
       try { this.playDirect(); this.v.play().catch(() => {}); return; } catch (_) {}
     }
@@ -397,6 +420,7 @@ export class NyxPlayer {
   }
 
   showError(msg) {
+    this.report("error", msg);
     this.$(".nyxp-error p").textContent = msg;
     this.$(".nyxp-error").hidden = false;
     this.$(".nyxp-spin").hidden = true;
@@ -813,8 +837,17 @@ export class NyxPlayer {
     v.addEventListener("play", () => { playIcon(); this.$(".nyxp-next").hidden = true; this.poke(); });
     v.addEventListener("pause", () => { playIcon(); this.save(true); });
     v.addEventListener("ended", () => { playIcon(); this.save(true); this.upNext(); });
-    v.addEventListener("waiting", () => { this.$(".nyxp-spin").hidden = false; });
-    v.addEventListener("playing", () => { this.$(".nyxp-spin").hidden = true; this.$(".nyxp-error").hidden = true; });
+    v.addEventListener("waiting", () => {
+      this.$(".nyxp-spin").hidden = false;
+      const s = this.stats;
+      if (s.firstFrame != null && !s.stallAt && !v.seeking) { s.stalls++; s.stallAt = performance.now(); }
+    });
+    v.addEventListener("playing", () => {
+      this.$(".nyxp-spin").hidden = true; this.$(".nyxp-error").hidden = true;
+      const s = this.stats;
+      if (s.firstFrame == null) s.firstFrame = Math.round(performance.now() - s.t0);
+      if (s.stallAt) { s.stallMs += performance.now() - s.stallAt; s.stallAt = 0; }
+    });
     v.addEventListener("canplay", () => { this.$(".nyxp-spin").hidden = true; });
     let lastT = 0;
     v.addEventListener("timeupdate", () => {
@@ -836,7 +869,7 @@ export class NyxPlayer {
       root.classList.toggle("full", on);
       this.$("[data-a=full]").innerHTML = icon(on ? "exit" : "full");
     });
-    window.addEventListener("pagehide", () => this.save(true));
+    window.addEventListener("pagehide", () => { this.save(true); this.report(this.stats.firstFrame != null ? "played" : "abandoned"); });
     setInterval(() => { if (!v.paused && this.o.id) fetch(`/api/media/${this.o.id}/viewing`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); }, 20000);
     playIcon();
 

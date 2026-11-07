@@ -15,8 +15,14 @@ pub const HLS_SEGMENT_SECONDS: u32 = 6;
 pub const PENDING_STALE_SECS: i64 = 30 * 60;
 pub const TRANSCODE_SIZE_LIMIT: i64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_CONCURRENT: usize = 2;
-/// Concurrent "original" stream copies (cheap remuxes, no GPU).
-pub const REMUX_CONCURRENT: usize = 6;
+/// Concurrent "original" stream copies (cheap remuxes, no GPU). Kept low:
+/// the media drive sits behind a USB card-reader bridge (one command at a
+/// time, ~24MB/s sequential) and six parallel readers dropped it to ~3MB/s,
+/// starving the viewers' own file and segment reads.
+pub const REMUX_CONCURRENT: usize = 3;
+/// A partial rendition's previous playlist, kept while a restarted ffmpeg
+/// catches back up so players never see the playlist shrink.
+pub const PREV_PLAYLIST: &str = "playlist.prev.m3u8";
 pub const QUALITIES: [&str; 4] = ["1080p", "720p", "480p", "144p"];
 
 pub struct Profile {
@@ -121,6 +127,37 @@ pub fn variant_ready(dir: &str) -> bool {
 
 pub fn playlist_duration(text: &str) -> f64 {
     text.lines().filter_map(|l| l.strip_prefix("#EXTINF:")).filter_map(|r| r.split(',').next()?.trim().parse::<f64>().ok()).sum()
+}
+
+/// Segment lines in a playlist.
+pub fn segment_count(text: &str) -> usize {
+    text.lines().filter(|l| l.starts_with("seg_")).count()
+}
+
+/// Prepare a partial rendition for a re-run: keep its segments, move its
+/// playlist aside (unless an older, longer one is already there), drop
+/// markers from the old run and half-written temp files.
+async fn keep_partial(dir: &str) {
+    if !Path::new(dir).is_dir() {
+        return;
+    }
+    let cur = format!("{dir}/playlist.m3u8");
+    let prev = format!("{dir}/{PREV_PLAYLIST}");
+    let cur_n = tokio::fs::read_to_string(&cur).await.map(|t| segment_count(&t)).unwrap_or(0);
+    let prev_n = tokio::fs::read_to_string(&prev).await.map(|t| segment_count(&t)).unwrap_or(0);
+    if cur_n > 0 && cur_n >= prev_n {
+        let _ = tokio::fs::rename(&cur, &prev).await;
+    } else {
+        let _ = tokio::fs::remove_file(&cur).await;
+    }
+    if let Ok(mut rd) = tokio::fs::read_dir(dir).await {
+        while let Ok(Some(e)) = rd.next_entry().await {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.ends_with(".tmp") || matches!(n.as_str(), ".pid" | ".verified" | "source.bin" | ".warm" | ".last_watched" | ".watched") {
+                let _ = tokio::fs::remove_file(e.path()).await;
+            }
+        }
+    }
 }
 
 pub fn ffmpeg_running(pid: i64) -> bool {
@@ -231,9 +268,21 @@ fn scale_filter(src_w: Option<i64>, max_w: i64) -> String {
     }
 }
 
+/// Background renders run at the lowest CPU/IO priority. A render a viewer
+/// is waiting on (they asked for this rendition) gets normal priority, so
+/// the warmer and other low-priority work can't starve it on the slow drive.
 fn nice_ffmpeg() -> Command {
+    ffmpeg_cmd(true)
+}
+
+fn ffmpeg_cmd(background: bool) -> Command {
     let mut c = Command::new("nice");
-    c.args(["-n", "19", "ionice", "-c2", "-n7"]).arg(ffmpeg_bin());
+    if background {
+        c.args(["-n", "19", "ionice", "-c2", "-n7"]);
+    } else {
+        c.args(["-n", "0", "ionice", "-c2", "-n2"]);
+    }
+    c.arg(ffmpeg_bin());
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     c
 }
@@ -278,7 +327,13 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     if variant_ready(&dir) || still {
         return Ok(dir);
     }
-    let _ = tokio::fs::remove_dir_all(&dir).await;
+    // A partial rendition (its ffmpeg was stopped or the server restarted):
+    // re-run it in place instead of wiping it. A player may still be in the
+    // middle of it, so its segments stay put (ffmpeg replaces each one
+    // atomically with the same cut) and its playlist is kept aside and
+    // served until the new run catches up. Wiping it here made those
+    // players' next segment 404, which AVPlayer reports as a fatal error.
+    keep_partial(&dir).await;
     let _ = tokio::fs::remove_file(&pending).await;
     // The "original" rendition is a stream copy (no GPU, little CPU), so it
     // gets its own pool and never waits behind GPU encodes: it is what
@@ -326,7 +381,7 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     if let Some(d) = duration.filter(|d| *d > 0.0) {
         let _ = tokio::fs::write(format!("{dir}/.expected_duration"), format!("{d:.3}")).await;
     }
-    let mut c = nice_ffmpeg();
+    let mut c = ffmpeg_cmd(opts.warmer);
     c.args(["-y", "-hide_banner", "-loglevel", "error"]);
     let keyframes = format!("expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})");
     if quality == "original" {
@@ -361,10 +416,20 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
             if let Some(pid) = child.id() {
                 let _ = tokio::fs::write(&pid_file, pid.to_string()).await;
             }
-            let (src, pending, pid_file, cap, warm) = (src.clone(), pending.clone(), pid_file.clone(), cap_slot.clone(), warm_slot.clone());
+            let (src, pending, pid_file, cap, warm, dir2) = (src.clone(), pending.clone(), pid_file.clone(), cap_slot.clone(), warm_slot.clone(), dir.clone());
             tokio::spawn(async move {
-                let _ = child.wait().await;
-                for p in [Some(src), Some(pending), Some(cap), Some(pid_file), warm].into_iter().flatten() {
+                let status = child.wait().await;
+                let mut done = vec![Some(src), Some(pending), Some(cap), Some(pid_file), warm];
+                if variant_ready(&dir2) {
+                    done.push(Some(format!("{dir2}/{PREV_PLAYLIST}")));
+                } else if !status.as_ref().is_ok_and(|s| s.success()) {
+                    // Killed by the idle reaper (SIGTERM) is expected; anything else is worth a log line.
+                    let code = status.ok().and_then(|s| s.code());
+                    if code.is_some_and(|c| c != 255) {
+                        println!("[nyxframe] hls ffmpeg exited with {code:?} for {dir2}");
+                    }
+                }
+                for p in done.into_iter().flatten() {
                     let _ = tokio::fs::remove_file(p).await;
                 }
             });
@@ -447,4 +512,32 @@ pub fn someone_is_watching(app: &App, secs: i64) -> bool {
 
 pub fn touch_heartbeat(dir: &str) {
     let _ = std::fs::write(format!("{dir}/.last_watched"), crate::util::now().to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn keep_partial_keeps_segments_and_longest_playlist() {
+        let dir = std::env::temp_dir().join(format!("nyx-kp-{}", std::process::id()));
+        let d = dir.to_string_lossy().to_string();
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pl = "#EXTM3U\n#EXTINF:6,\nseg_00000.ts\n#EXTINF:6,\nseg_00001.ts\n";
+        std::fs::write(format!("{d}/playlist.m3u8"), pl).unwrap();
+        for f in ["seg_00000.ts", "seg_00001.ts", "seg_00002.ts.tmp", ".pid", ".verified", ".last_watched"] {
+            std::fs::write(format!("{d}/{f}"), "x").unwrap();
+        }
+        keep_partial(&d).await;
+        assert!(exists(&format!("{d}/seg_00000.ts")) && exists(&format!("{d}/seg_00001.ts")));
+        assert!(!exists(&format!("{d}/seg_00002.ts.tmp")) && !exists(&format!("{d}/.pid")) && !exists(&format!("{d}/.last_watched")));
+        assert!(!exists(&format!("{d}/playlist.m3u8")));
+        assert_eq!(segment_count(&std::fs::read_to_string(format!("{d}/{PREV_PLAYLIST}")).unwrap()), 2);
+        // A second stop before the re-run caught up keeps the longer, older list.
+        std::fs::write(format!("{d}/playlist.m3u8"), "#EXTM3U\n#EXTINF:6,\nseg_00000.ts\n").unwrap();
+        keep_partial(&d).await;
+        assert_eq!(segment_count(&std::fs::read_to_string(format!("{d}/{PREV_PLAYLIST}")).unwrap()), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

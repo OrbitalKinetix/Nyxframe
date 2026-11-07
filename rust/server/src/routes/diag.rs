@@ -45,7 +45,12 @@ pub async fn media_playback(req: Req) -> R<Reply> {
         "quality_downgrade_count": num(&req, "quality_downgrade_count").unwrap_or(0).max(0),
         "using_hls_js": truthy(req.json.get("using_hls_js")),
         "viewer_id": viewer,
+        "client": some(field(&req, "client", 16)),
+        "error": some(cut(&vstr(req.json.get("error")).unwrap_or_default(), 200)),
     });
+    if outcome == "error" {
+        println!("[nyxframe] playback error media_id={id} quality={} viewer_id={} {}", meta["quality"], viewer.unwrap_or(0), meta["error"]);
+    }
     let out = if outcome.is_empty() { "unknown".to_string() } else { outcome };
     req.app.telemetry.record("media_playback", Some(&id), Some(&out), num(&req, "time_to_first_frame_ms"), Some(meta));
     Ok(Reply::ok(json!({ "ok": true })))

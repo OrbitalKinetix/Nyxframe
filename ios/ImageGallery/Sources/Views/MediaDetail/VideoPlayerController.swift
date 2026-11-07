@@ -32,6 +32,13 @@ final class VideoPlayerController: ObservableObject {
     /// Set (and playback restarted) whenever the quality selector picks a
     /// different rendition -- the URL, not the player, is the source of truth.
     private(set) var url: URL
+    /// The stored file, when it plays as-is (MediaItem.directPlay): where
+    /// a failed HLS stream falls back to, once, at the same position --
+    /// the website's player does the same. Without it any HLS error
+    /// (a segment the server couldn't produce in time, a playlist that
+    /// went away) ended in "Couldn't play this video".
+    var fallbackURL: URL?
+    private var usedFallback = false
     /// What the readiness preflight below should poll, when that isn't
     /// the playback URL itself.
     ///
@@ -512,6 +519,18 @@ final class VideoPlayerController: ObservableObject {
     }
 
     private func handleFailure(_ error: Error?) {
+        if !isTransientNetworkError(error), !usedFallback, let fallbackURL, fallbackURL != url, url.path.hasSuffix(".m3u8") {
+            usedFallback = true
+            let position = player?.currentTime().seconds ?? lastKnownTime
+            teardownPlayerObservers()
+            player = nil
+            if position.isFinite && position > 1 { pendingSeek = position }
+            url = fallbackURL
+            preflightURL = nil
+            retryAttempt = 0
+            startPlayback(autoplay: true)
+            return
+        }
         guard isTransientNetworkError(error), retryAttempt < Self.maxRetries else {
             errorMessage = error?.localizedDescription ?? "Unknown error."
             hadFatalError = true

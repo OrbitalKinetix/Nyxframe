@@ -176,12 +176,13 @@ fn start_media_warmer(app: &AppRef) {
                     cursor = id;
                     let size = item.i("file_size").unwrap_or(0);
                     let seed = video::digest_seed(id, &item);
-                    let mut todo: Vec<&str> = vec![];
+                    // "original" first: it is the stream copy every player
+                    // falls back to (and what the apps play once captions
+                    // exist), so it should never be built cold while a
+                    // viewer waits on the slow media drive.
+                    let mut todo: Vec<&str> = vec!["original"];
                     if size > 0 && size <= video::TRANSCODE_SIZE_LIMIT {
                         todo.extend(["480p", "720p", "1080p", "144p"]);
-                    }
-                    if !crate::media::direct_playable(&item) {
-                        todo.push("original");
                     }
                     for q in todo {
                         let dir = video::variant_dir(&app, id, q, &seed);
@@ -273,6 +274,11 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
         if !video::ffmpeg_running(pid) || video::variant_ready(&dir) {
             continue;
         }
+        // "original" is a stream copy: no GPU slot to free, and it is what
+        // every player falls back to. Let it finish.
+        if dir.contains("_original_") {
+            continue;
+        }
         let last = read_num(format!("{dir}/.last_watched")).map(|t| t as i64);
         let warm = std::path::Path::new(&format!("{dir}/.warm")).exists();
         let kill = if last.is_none() && warm {
@@ -283,7 +289,11 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
                 (Some(e), Ok(t)) if e > 0.0 => video::playlist_duration(&t) >= e * 0.8,
                 _ => false,
             };
-            now - l > 25 && !just_launched && !nearly_done
+            // A hover preview or a quick look gets stopped fast to free the
+            // GPU; someone who was really watching (paused, phone locked)
+            // gets ten minutes before their rendition is stopped.
+            let idle_limit = if std::path::Path::new(&format!("{dir}/.watched")).exists() { 600 } else { 25 };
+            now - l > idle_limit && !just_launched && !nearly_done
         } else {
             false
         };

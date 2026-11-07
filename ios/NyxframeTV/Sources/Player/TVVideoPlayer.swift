@@ -64,8 +64,13 @@ struct TVVideoPlayerScreen: View {
                 }
                 .ignoresSafeArea()
                 TVPlayerErrorOverlay(controller: controller)
-            } else {
+            } else if TVVideoURLs.playback(media, quality: quality, captions: hasCaptions) == nil {
                 TVMessageView(systemImage: "film", title: "This video can't be played", message: "Its stream address is missing.")
+            } else {
+                // Before onAppear builds the controller and after onDisappear
+                // drops it (the close animation): just black. This used to
+                // flash "This video can't be played" on every open and close.
+                ProgressView()
             }
         }
         .onAppear { setUp() }
@@ -89,6 +94,7 @@ struct TVVideoPlayerScreen: View {
             artworkURL: media.thumbUrl.flatMap(URL.init(string:)),
             preflightURL: TVVideoURLs.preflight(media, quality: quality, captions: hasCaptions)
         )
+        if media.directPlay == true { newController.fallbackURL = media.url.flatMap(URL.init(string:)) }
         controller = newController
         newController.startIfNeeded()
     }

@@ -408,6 +408,7 @@ struct MediaDetailView: View {
             artworkURL: media.thumbUrl.flatMap(URL.init(string:)),
             preflightURL: variantPlaylistURL(media, quality: videoQuality)
         )
+        if media.directPlay == true { videoController?.fallbackURL = media.url.flatMap(URL.init(string:)) }
     }
 
     private func changeQuality(_ quality: String, media: MediaItem) {
