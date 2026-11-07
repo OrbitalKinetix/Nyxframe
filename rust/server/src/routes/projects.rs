@@ -10,6 +10,8 @@ use serde_json::Value;
 pub struct Build {
     pub platform: String,
     pub version: Option<String>,
+    /// CI run number when the file is a test build newer than the last release.
+    pub build: Option<String>,
     pub size: u64,
     pub built_at: String,
 }
@@ -34,6 +36,7 @@ pub async fn builds(app: &str) -> Vec<Build> {
             Some(Build {
                 platform,
                 version: e["version"].as_str().map(str::to_string),
+                build: (e["source"].as_str() == Some("build")).then(|| e["build"].as_str().map(str::to_string)).flatten(),
                 size: e["size"].as_u64().unwrap_or(0),
                 built_at: e["built_at"].as_str().unwrap_or_default().to_string(),
             })

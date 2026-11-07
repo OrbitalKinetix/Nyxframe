@@ -192,7 +192,7 @@ impl Head {
 }
 
 pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, body: Markup) -> Reply {
-    let nav = [("/", "Home"), ("/browse", "Browse"), ("/trending", "Trending"), ("/library", "My Library")];
+    let nav = [("/", "Home"), ("/browse", "Browse"), ("/trending", "Trending"), ("/library", "My Library"), ("/other-projects", "Apps")];
     let accent = user
         .and_then(|u| u["user_settings"]["accent_color"].as_str().map(str::to_string))
         .filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit()));
@@ -247,6 +247,7 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                                     a href=(format!("/users/{}", s(u, "username"))) { (icon("eye")) "Your channel" }
                                     a href="/studio" { (icon("film")) "Studio" }
                                     a href="/collections" { (icon("folder")) "Collections" }
+                                    a href="/other-projects" { (icon("download")) "Apps" }
                                     a href="/friends" { (icon("users")) "Friends" }
                                     a href="/messages" { (icon("chat")) "Messages" }
                                     a href="/settings" { (icon("gear")) "Settings" }

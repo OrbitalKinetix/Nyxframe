@@ -111,7 +111,7 @@ pub async fn other_projects(req: Req) -> R<Reply> {
                             h3 { (name) }
                             p { (tag) }
                             @if let Some(b) = builds.first() {
-                                p.dim { @if let Some(v) = &b.version { "v" (v) " · " } "built " (b.built_at.get(..10).unwrap_or("")) }
+                                p.dim { @if let Some(v) = &b.version { "v" (v) " · " } @if let Some(n) = &b.build { "build " (n) " · " } "built " (b.built_at.get(..10).unwrap_or("")) }
                             }
                         }
                         div.app-dl {
@@ -128,7 +128,7 @@ pub async fn other_projects(req: Req) -> R<Reply> {
             }
         }
     };
-    Ok(layout(&req, user.as_ref(), "", Head::t("Apps"), body))
+    Ok(layout(&req, user.as_ref(), "/other-projects", Head::t("Apps"), body))
 }
 
 pub async fn year_recap(req: Req) -> R<Reply> {
