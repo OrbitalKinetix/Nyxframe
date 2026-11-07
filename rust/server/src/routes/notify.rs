@@ -287,7 +287,9 @@ pub fn media_matches(media: &Value, f: &Value) -> bool {
         }
     }
     if let Some(c) = fs("category_id") {
-        if vstr(media.get("category_id")).as_deref() != Some(c.as_str()) {
+        let main = vstr(media.get("category_id")).as_deref() == Some(c.as_str());
+        let extra = media["extra_category_ids"].as_array().is_some_and(|a| a.iter().any(|x| vstr(Some(x)).as_deref() == Some(c.as_str())));
+        if !main && !extra {
             return false;
         }
     }

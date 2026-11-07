@@ -1,0 +1,12 @@
+[package]
+name = "nyxframe-site-web"
+version = "1.0.0"
+edition = "2024"
+description = "Nyxframe's website helpers as WebAssembly: the upload form rules and the dropdown search, from nyxframe-forms."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nyxframe-forms = { path = "../forms" }
+wasm-bindgen = "=0.2.100"

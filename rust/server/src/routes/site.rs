@@ -57,7 +57,7 @@ static BG: Mutex<Option<Bg>> = Mutex::new(None);
 
 async fn candidates(req: &Req) -> Vec<Value> {
     let now = crate::util::now();
-    if let Some((at, items)) = BG.lock().unwrap().as_ref().and_then(|b| b.candidates.clone()) {
+    if let Some((at, items)) = BG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|b| b.candidates.clone()) {
         if now - at < ROTATE_SECS {
             return items;
         }
@@ -75,16 +75,16 @@ async fn candidates(req: &Req) -> Vec<Value> {
             &[],
         )
         .await;
-    BG.lock().unwrap().get_or_insert_with(Bg::default).candidates = Some((now, rows.clone()));
+    BG.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Bg::default).candidates = Some((now, rows.clone()));
     rows
 }
 
 pub async fn background(req: Req) -> R<Reply> {
     let now = crate::util::now();
-    let needs = BG.lock().unwrap().as_ref().is_none_or(|b| b.item.is_none() || b.picked_at == 0 || now - b.picked_at >= ROTATE_SECS);
+    let needs = BG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|b| b.item.is_none() || b.picked_at == 0 || now - b.picked_at >= ROTATE_SECS);
     if needs {
         let c = candidates(&req).await;
-        let mut g = BG.lock().unwrap();
+        let mut g = BG.lock().unwrap_or_else(|e| e.into_inner());
         let st = g.get_or_insert_with(Bg::default);
         if c.is_empty() {
             st.item = None;
@@ -97,7 +97,7 @@ pub async fn background(req: Req) -> R<Reply> {
         st.picked_at = now;
     }
     let (item, picked_at) = {
-        let g = BG.lock().unwrap();
+        let g = BG.lock().unwrap_or_else(|e| e.into_inner());
         let st = g.as_ref().unwrap();
         (st.item.clone(), st.picked_at)
     };

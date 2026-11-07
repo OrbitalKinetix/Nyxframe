@@ -67,7 +67,7 @@ pub async fn studio(req: Req) -> R<Reply> {
         .map(|m| {
             json!({
                 "id": m["id"], "title": m["title"], "description": m["description"], "tags": m["tags"], "visibility": m["visibility"],
-                "category_id": m["category_id"], "subcategory_ids": m["subcategory_ids"], "is_adult": m["is_adult"], "comments_enabled": m["comments_enabled"],
+                "category_id": m["category_id"], "subcategory_ids": m["subcategory_ids"], "extra_category_ids": m["extra_category_ids"], "is_adult": m["is_adult"], "comments_enabled": m["comments_enabled"],
                 "downloads_enabled": m["downloads_enabled"], "pinned": !m["pinned_at"].is_null(), "publish_at": m["publish_at"], "source_url": m["source_url"],
                 "deleted": !m["deleted_at"].is_null(), "media_kind": m["media_kind"], "thumb_url": m["thumb_url"],
             })
@@ -154,6 +154,12 @@ pub async fn studio(req: Req) -> R<Reply> {
                         div.field { label { "Category" } select name="category_id" required { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(c.i("id").unwrap_or(0)) { (s(c, "name")) } } } }
                         div.field { label { "Visibility" } select name="visibility" { option value="public" { "Public" } option value="unlisted" { "Unlisted" } option value="private" { "Private" } } }
                     }
+                    div.row2 {
+                        @for (n, label) in [(0, "Second category (optional)"), (1, "Third category (optional)")] {
+                            div.field { label { (label) } select name=(format!("extra_category_{n}")) { option value="" { "None" } @for c in cats["categories"].as_array().into_iter().flatten() { option value=(c.i("id").unwrap_or(0)) { (s(c, "name")) } } } }
+                        }
+                    }
+                    div.place-err #edit-place-err hidden {}
                     div.row2 {
                         div.field { label { "Publish at (optional)" } input type="datetime-local" name="publish_at"; }
                         div.field { label { "Source link" } input type="url" name="source_url" placeholder="https://"; }

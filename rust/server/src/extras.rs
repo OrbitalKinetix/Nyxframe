@@ -3,6 +3,7 @@
 //! AVPlayer needs. Jobs run in the background off a finished HLS rendition.
 
 use crate::app::App;
+use crate::db::J;
 use crate::http::{R, Reply, Req};
 use crate::media_files::{exists, ffmpeg_bin, ffprobe_bin, run_out};
 use crate::serve::{file_reply, hls_access};
@@ -203,7 +204,9 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
     if captions == "ready" {
         c["vtt_url"] = json!(format!("/api/media/{id}/captions/en.vtt{q}"));
     }
-    Ok(Reply::ok(json!({ "sprite": s, "captions": c })))
+    let own = app.db.opt("SELECT description FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("description")).unwrap_or_default();
+    let chapters = crate::external_comments::chapters(&app, id, &own).await;
+    Ok(Reply::ok(json!({ "sprite": s, "captions": c, "chapters": chapters })))
 }
 
 pub async fn sprite_sheet(req: Req) -> R<Reply> {

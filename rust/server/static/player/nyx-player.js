@@ -273,6 +273,8 @@ const ICONS = {
   full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   exit: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
   replay: "M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5",
+  prevch: "M6 6v12M18 6l-9 6 9 6z",
+  nextch: "M18 6v12M6 6l9 6-9 6z",
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 const pref = {
@@ -305,9 +307,10 @@ export class NyxPlayer {
       <div class="nyxp-next" hidden></div>
       <div class="nyxp-ui">
         <div class="nyxp-bar" role="slider" aria-label="Seek" tabindex="0">
-          <div class="nyxp-track"><div class="nyxp-buf"></div><div class="nyxp-played"></div></div>
+          <div class="nyxp-track"><div class="nyxp-buf"></div><div class="nyxp-played"></div><div class="nyxp-ab" hidden></div></div>
+          <div class="nyxp-marks"></div>
           <div class="nyxp-knob"></div>
-          <div class="nyxp-hover" hidden><div class="nyxp-thumb"></div><span></span></div>
+          <div class="nyxp-hover" hidden><div class="nyxp-thumb"></div><em></em><span></span></div>
         </div>
         <div class="nyxp-row">
           <button data-a="play" aria-label="Play">${icon("play")}</button>
@@ -315,6 +318,7 @@ export class NyxPlayer {
           <button data-a="fwd" aria-label="Forward 10 seconds">${icon("fwd")}</button>
           <div class="nyxp-vol"><button data-a="mute" aria-label="Mute">${icon("vol")}</button><input type="range" min="0" max="1" step="0.05" aria-label="Volume"></div>
           <span class="nyxp-time">0:00 / 0:00</span>
+          <button class="nyxp-chname" data-a="chapters" hidden></button>
           <span class="nyxp-grow"></span>
           <button data-a="cc" aria-label="Captions" hidden>${icon("cc")}</button>
           <div class="nyxp-menuwrap"><button data-a="settings" aria-label="Settings">${icon("gear")}<b class="nyxp-badge"></b></button><div class="nyxp-menu" hidden></div></div>
@@ -402,6 +406,10 @@ export class NyxPlayer {
     try {
       const r = await fetch(`/api/media/${this.o.id}/playback-extras${this.o.qs || ""}`, { credentials: "same-origin" });
       const x = await r.json();
+      if (Array.isArray(x.chapters) && x.chapters.length > 1) {
+        if (!this.eng) this.eng = await loadEngine();
+        this.setChapters(x.chapters);
+      }
       if (x.sprite && x.sprite.status === "ready" && x.sprite.vtt_url) {
         const text = await (await fetch(x.sprite.vtt_url, { credentials: "same-origin" })).text();
         const m = await loadEngine();
@@ -416,6 +424,122 @@ export class NyxPlayer {
         if (pref.get("captions", false)) setTimeout(() => this.setCaptions(true), 300);
       }
     } catch (_) {}
+  }
+
+  /// Jump to `t` seconds (timestamps in the description call this).
+  seekTo(t, play) {
+    const v = this.v;
+    if (!isFinite(t)) return;
+    const go = () => { v.currentTime = Math.max(0, Math.min(t, (v.duration || t + 1) - 0.1)); if (play) v.play().catch(() => {}); };
+    if (v.readyState >= 1) go(); else v.addEventListener("loadedmetadata", go, { once: true });
+    this.poke();
+  }
+
+  // ---- chapters (worked out by the server from the description) --------------------------------
+  setChapters(list) {
+    if (!this.eng || !Array.isArray(list) || list.length < 2) return;
+    this.chapters = new this.eng.Chapters(Float64Array.from(list.map((c) => +c.start || 0)), list.map((c) => String(c.title || "")));
+    this.chaptersFit = false;
+    this.fitChapters();
+  }
+
+  fitChapters() {
+    const c = this.chapters, d = this.v.duration;
+    if (!c || this.chaptersFit || !isFinite(d) || !d) return;
+    this.chaptersFit = true;
+    c.fit(d);
+    if (!c.len()) { this.chapters = null; return; }
+    const marks = this.$(".nyxp-marks");
+    marks.innerHTML = "";
+    for (let i = 1; i < c.len(); i++) {
+      const m = document.createElement("i");
+      m.style.left = `${(c.start(i) / d) * 100}%`;
+      marks.appendChild(m);
+    }
+    this.root.classList.add("has-chapters");
+    this.$(".nyxp-chname").hidden = false;
+    this.paintChapter();
+    this.renderMenu();
+  }
+
+  paintChapter() {
+    const c = this.chapters;
+    if (!c) return;
+    const i = c.at(this.v.currentTime);
+    if (i === this.chapterIndex) return;
+    this.chapterIndex = i;
+    this.$(".nyxp-chname").textContent = i >= 0 ? `· ${c.title(i)}` : "";
+    // The chapter list on the watch page follows along.
+    document.querySelectorAll(".chapters [data-seek]").forEach((b, k) => b.classList.toggle("on", k === i));
+  }
+
+  chapterJump(dir) {
+    const c = this.chapters;
+    if (!c) return false;
+    const t = dir > 0 ? c.next_start(this.v.currentTime) : c.previous_start(this.v.currentTime);
+    if (t < 0) return false;
+    this.v.currentTime = t;
+    const i = c.at(t);
+    this.flash(i >= 0 ? c.title(i) : fmt(t));
+    return true;
+  }
+
+  // ---- A-B repeat ------------------------------------------------------------------------------
+  abStep() {
+    const t = this.v.currentTime;
+    if (this.abA == null) { this.abA = t; this.abB = null; this.flash(`Repeat from ${fmt(t)}…`); }
+    else if (this.abB == null && t > this.abA + 0.5) { this.abB = t; this.flash(`Repeating ${fmt(this.abA)}–${fmt(t)}`); }
+    else { this.abA = this.abB = null; this.flash("Repeat off"); }
+    this.paintAb();
+    this.renderMenu();
+  }
+
+  paintAb() {
+    const el = this.$(".nyxp-ab"), d = this.v.duration;
+    if (this.abA == null || !isFinite(d) || !d) { el.hidden = true; return; }
+    const b = this.abB == null ? this.v.currentTime : this.abB;
+    el.hidden = false;
+    el.style.left = `${(this.abA / d) * 100}%`;
+    el.style.width = `${(Math.max(0, b - this.abA) / d) * 100}%`;
+    el.classList.toggle("open", this.abB == null);
+  }
+
+  // ---- frame stepping and snapshots -------------------------------------------------------------
+  frameStep(dir) {
+    const v = this.v;
+    if (!v.paused) v.pause();
+    const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+    const fps = this.eng && q ? this.eng.estimate_fps(q.totalVideoFrames, this.playedSeconds || 0) : 0;
+    const step = this.eng ? this.eng.frame_seconds(fps || this.fps || 0) : 1 / 30;
+    if (fps) this.fps = fps;
+    v.currentTime = Math.max(0, Math.min((v.duration || 1e9) - 0.01, v.currentTime + dir * step));
+    this.flash(dir > 0 ? "Next frame" : "Previous frame");
+  }
+
+  snapshot() {
+    const v = this.v;
+    if (!v.videoWidth) return;
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    try {
+      c.getContext("2d").drawImage(v, 0, 0);
+      c.toBlob((b) => {
+        if (!b) return;
+        const a = document.createElement("a");
+        const base = String(this.o.title || "nyxframe").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "nyxframe";
+        a.href = URL.createObjectURL(b);
+        a.download = `${base}-${fmt(v.currentTime).replace(/:/g, "-")}.png`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        this.flash("Frame saved");
+      }, "image/png");
+    } catch (_) { this.flash("Can't save this frame"); }
+  }
+
+  setCaptionSize(size) {
+    pref.set("ccsize", size);
+    this.root.dataset.cc = size;
+    this.renderMenu();
   }
 
   resume(saved) {
@@ -457,8 +581,13 @@ export class NyxPlayer {
 
   renderMenu() {
     const q = pref.get("quality", "auto");
-    const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const speeds = this.eng ? Array.from(this.eng.speeds()) : [0.5, 0.75, 1, 1.25, 1.5, 2];
     const activeName = this.qualityNames[this.active];
+    const c = this.chapters;
+    const chapterList = c && c.len() ? `<div class="nyxp-mhead">Chapters</div><div class="nyxp-chlist">${Array.from({ length: c.len() }, (_, i) => `<button data-ch="${i}" class="${i === this.chapterIndex ? "on" : ""}"><span>${fmt(c.start(i))}</span>${c.title(i).replace(/[&<]/g, (x) => (x === "&" ? "&amp;" : "&lt;"))}</button>`).join("")}</div>` : "";
+    const ab = this.abA == null ? "Repeat a section" : this.abB == null ? `Repeat from ${fmt(this.abA)} (set the end)` : `Repeating ${fmt(this.abA)}–${fmt(this.abB)}`;
+    const hasCc = !this.$("[data-a=cc]").hidden;
+    const cc = this.root.dataset.cc || "m";
     const qualities = [["auto", `Auto${q === "auto" && activeName ? ` (${activeName})` : ""}`], ...this.qualityNames.map((n) => [n, n])];
     if (this.o.direct && this.o.directPlay) qualities.push(["direct", "Source file"]);
     this.$(".nyxp-menu").innerHTML = `
@@ -466,7 +595,11 @@ export class NyxPlayer {
       ${qualities.map(([k, l]) => `<button data-q="${k}" class="${(this.direct ? "direct" : q) === k ? "on" : ""}">${l}</button>`).join("")}
       <div class="nyxp-mhead">Speed</div>
       <div class="nyxp-speeds">${speeds.map((s) => `<button data-s="${s}" class="${this.v.playbackRate === s ? "on" : ""}">${s}×</button>`).join("")}</div>
+      ${chapterList}
+      ${hasCc ? `<div class="nyxp-mhead">Caption size</div><div class="nyxp-speeds">${[["s", "Small"], ["m", "Normal"], ["l", "Large"], ["xl", "Huge"]].map(([k, l]) => `<button data-cc="${k}" class="${cc === k ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}
       <div class="nyxp-mhead">Playback</div>
+      <button data-t="ab" class="${this.abA != null ? "on" : ""}"><span>${ab}</span></button>
+      <button data-t="snap"><span>Save this frame</span></button>
       <button data-t="loop" class="nyxp-tog ${this.v.loop ? "on" : ""}"><span>Loop</span><i></i></button>
       <button data-t="autonext" class="nyxp-tog ${pref.get("autonext", true) ? "on" : ""}"><span>Autoplay next</span><i></i></button>
       <button data-t="ambient" class="nyxp-tog ${pref.get("ambient", true) ? "on" : ""}"><span>Ambient glow</span><i></i></button>
@@ -480,6 +613,8 @@ export class NyxPlayer {
     if (name === "ambient") { const on = !pref.get("ambient", true); pref.set("ambient", on); this.setupAmbient(); }
     if (name === "stats") this.setStats(!this.statsOn);
     if (name === "keys") this.showKeys();
+    if (name === "ab") { this.abStep(); return; }
+    if (name === "snap") { this.snapshot(); return; }
     this.renderMenu();
   }
 
@@ -546,7 +681,7 @@ export class NyxPlayer {
     if (box) { box.remove(); return; }
     box = document.createElement("div");
     box.className = "nyxp-keys";
-    const keys = [["Space / K", "Play or pause"], ["J / L", "Back / forward 10 s"], ["← / →", "Back / forward 5 s"], ["↑ / ↓", "Volume"], ["M", "Mute"], ["F", "Full screen"], ["T", "Theater mode"], ["I", "Picture in picture"], ["C", "Captions"], ["< / >", "Slower / faster"], ["0–9", "Jump to 0–90%"], ["?", "This list"]];
+    const keys = [["Space / K", "Play or pause (hold for 2×)"], ["J / L", "Back / forward 10 s (press again for more)"], ["← / →", "Back / forward 5 s"], ["Shift + ← / →", "Previous / next chapter"], [", / .", "Previous / next frame (paused)"], ["↑ / ↓", "Volume"], ["M", "Mute"], ["F", "Full screen"], ["T", "Theater mode"], ["I", "Picture in picture"], ["C", "Captions"], ["R", "Repeat a section (press at the start, then the end)"], ["< / >", "Slower / faster"], ["0–9", "Jump to 0–90%"], ["?", "This list"]];
     box.innerHTML = `<h3>Keyboard shortcuts</h3>${keys.map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join("")}<button class="nyxp-keys-x">Close</button>`;
     box.addEventListener("click", (e) => { e.stopPropagation(); if (e.target.closest(".nyxp-keys-x")) box.remove(); });
     this.root.appendChild(box);
@@ -579,7 +714,9 @@ export class NyxPlayer {
       pip: () => (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => {}),
       theater: () => { document.body.classList.toggle("theater"); pref.set("theater", document.body.classList.contains("theater")); },
       full: () => this.toggleFull(),
+      chapters: () => { const m = this.$(".nyxp-menu"); if (m.hidden) act.settings(); const l = this.$(".nyxp-chlist .on") || this.$(".nyxp-chlist button"); if (l) l.scrollIntoView({ block: "nearest" }); },
     };
+    this.root.dataset.cc = pref.get("ccsize", "m");
     if (pref.get("theater", false)) document.body.classList.add("theater");
     root.addEventListener("click", (e) => {
       const b = e.target.closest("[data-a]");
@@ -590,8 +727,13 @@ export class NyxPlayer {
       if (tg) { e.stopPropagation(); this.toggle(tg.dataset.t); return; }
       const s = e.target.closest("[data-s]");
       if (s) { e.stopPropagation(); v.playbackRate = +s.dataset.s; pref.set("speed", v.playbackRate); this.renderMenu(); return; }
+      const ch = e.target.closest("[data-ch]");
+      if (ch) { e.stopPropagation(); if (this.chapters) { v.currentTime = this.chapters.start(+ch.dataset.ch); act.settings(); } return; }
+      const ccs = e.target.closest("[data-cc]");
+      if (ccs) { e.stopPropagation(); this.setCaptionSize(ccs.dataset.cc); return; }
       if (e.target.closest(".nyxp-retry")) { location.reload(); return; }
       if (e.target.closest(".nyxp-ui, .nyxp-next, .nyxp-toast, .nyxp-menu")) return;
+      if (this.swallowClick && Date.now() - this.swallowClick < 400) { this.swallowClick = 0; return; }
       if (!this.$(".nyxp-menu").hidden) { act.settings(); return; }
       // Taps toggle the controls on touch; clicks toggle playback.
       if (e.pointerType === "touch" || this.touched) { this.touched = false; root.classList.toggle("idle"); if (!root.classList.contains("idle")) this.poke(); return; }
@@ -599,25 +741,60 @@ export class NyxPlayer {
     });
     this.$(".nyxp-big").addEventListener("click", (e) => { e.stopPropagation(); v.play().catch(() => {}); });
     root.addEventListener("touchstart", () => { this.touched = true; }, { passive: true });
-    // Double-tap the left/right third to skip.
-    let lastTap = 0;
+    // Double-tap the left/right third to skip; keep tapping to skip more.
+    let lastTap = 0, tapRun = 0, tapRunAt = 0;
     root.addEventListener("touchend", (e) => {
       if (e.target.closest(".nyxp-ui, .nyxp-menu, .nyxp-next")) return;
+      if (this.holding) return;
       const now = Date.now();
-      if (now - lastTap < 300) {
+      if (now - lastTap < 300 || now - tapRunAt < 700) {
         const x = e.changedTouches[0].clientX - root.getBoundingClientRect().left;
         const w = root.clientWidth;
-        if (x < w / 3) this.skip(-10);
-        else if (x > (2 * w) / 3) this.skip(10);
+        tapRun = now - tapRunAt < 700 ? tapRun + 1 : 0;
+        tapRunAt = now;
+        if (x < w / 3) this.skip(-10, true);
+        else if (x > (2 * w) / 3) this.skip(10, true);
         lastTap = 0;
       } else lastTap = now;
     });
+    // Press and hold the picture to watch at 2× until you let go.
+    let holdTimer = null;
+    const holdStart = (e) => {
+      if (e.button > 0 || e.target.closest(".nyxp-ui, .nyxp-menu, .nyxp-next, .nyxp-toast, .nyxp-big") || v.paused) return;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        this.holding = { rate: v.playbackRate };
+        v.playbackRate = this.eng ? this.eng.hold_speed() : 2;
+        root.classList.add("holding");
+       
+      }, 450);
+    };
+    const holdEnd = () => {
+      clearTimeout(holdTimer);
+      if (!this.holding) return;
+      v.playbackRate = this.holding.rate;
+      root.classList.remove("holding");
+      // Swallow the click that ends the hold (it would pause).
+      this.swallowClick = Date.now();
+      setTimeout(() => { this.holding = null; }, 50);
+    };
+    root.addEventListener("pointerdown", holdStart);
+    root.addEventListener("pointerup", holdEnd);
+    root.addEventListener("pointercancel", holdEnd);
+    root.addEventListener("pointerleave", holdEnd);
     root.addEventListener("dblclick", (e) => { if (!e.target.closest(".nyxp-ui")) this.toggleFull(); });
     root.addEventListener("pointermove", () => this.poke());
     root.addEventListener("pointerleave", () => { if (!v.paused) root.classList.add("idle"); });
 
     const vol = this.$(".nyxp-vol input");
     vol.value = v.muted ? 0 : v.volume;
+    // Scroll over the volume control to change it.
+    this.$(".nyxp-vol").addEventListener("wheel", (e) => {
+      e.preventDefault();
+      v.volume = Math.max(0, Math.min(1, v.volume + (e.deltaY < 0 ? 0.05 : -0.05)));
+      v.muted = v.volume === 0;
+      this.flash(`${Math.round(v.volume * 100)}%`);
+    }, { passive: false });
     vol.addEventListener("input", () => { v.volume = +vol.value; v.muted = v.volume === 0; });
     v.addEventListener("volumechange", () => {
       vol.value = v.muted ? 0 : v.volume;
@@ -639,9 +816,20 @@ export class NyxPlayer {
     v.addEventListener("waiting", () => { this.$(".nyxp-spin").hidden = false; });
     v.addEventListener("playing", () => { this.$(".nyxp-spin").hidden = true; this.$(".nyxp-error").hidden = true; });
     v.addEventListener("canplay", () => { this.$(".nyxp-spin").hidden = true; });
-    v.addEventListener("timeupdate", () => { this.paint(); this.save(false); });
+    let lastT = 0;
+    v.addEventListener("timeupdate", () => {
+      // Seconds actually played (for the frame-rate estimate).
+      const dt = v.currentTime - lastT;
+      if (dt > 0 && dt < 1.5 && !v.paused) this.playedSeconds = (this.playedSeconds || 0) + dt / (v.playbackRate || 1);
+      lastT = v.currentTime;
+      if (this.abA != null && this.abB != null && this.eng) {
+        const back = this.eng.ab_jump(v.currentTime, this.abA, this.abB);
+        if (back >= 0) v.currentTime = back;
+      }
+      this.paint(); this.paintChapter(); if (this.abA != null) this.paintAb(); this.save(false);
+    });
     v.addEventListener("progress", () => this.paint());
-    v.addEventListener("durationchange", () => this.paint());
+    v.addEventListener("durationchange", () => { this.paint(); this.fitChapters(); });
     v.addEventListener("error", () => { if (!this.stream) this.fallback(new Error("This video couldn't load.")); });
     document.addEventListener("fullscreenchange", () => {
       const on = document.fullscreenElement === root;
@@ -663,6 +851,8 @@ export class NyxPlayer {
       const t = at(x), r = bar.getBoundingClientRect();
       hover.hidden = false;
       hover.querySelector("span").textContent = fmt(t);
+      const ci = this.chapters ? this.chapters.at(t) : -1;
+      hover.querySelector("em").textContent = ci >= 0 ? this.chapters.title(ci) : "";
       const th = this.thumbEngine && this.thumbEngine.thumbnail(t);
       const box = hover.querySelector(".nyxp-thumb");
       if (th) {
@@ -683,12 +873,38 @@ export class NyxPlayer {
     });
 
     // Keyboard shortcuts while the page (not a text field) has focus.
+    // Space / K: tap to play or pause, hold to watch at 2×.
+    let keyHold = null;
+    document.addEventListener("keyup", (e) => {
+      const k = e.key.toLowerCase();
+      if ((k === " " || k === "k") && keyHold) {
+        clearTimeout(keyHold.timer);
+        if (keyHold.held) { v.playbackRate = keyHold.rate; root.classList.remove("holding"); }
+        else act.play();
+        keyHold = null;
+        this.poke();
+      }
+    });
     document.addEventListener("keydown", (e) => {
-      if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable], .nsel, [role=combobox]")) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      if (k === " " || k === "k") {
+        e.preventDefault();
+        if (e.repeat || keyHold) return;
+        if (v.paused) { act.play(); return; }
+        keyHold = { rate: v.playbackRate, held: false };
+        keyHold.timer = setTimeout(() => { if (!keyHold) return; keyHold.held = true; v.playbackRate = this.eng ? this.eng.hold_speed() : 2; root.classList.add("holding"); }, 450);
+        return;
+      }
+      if (e.shiftKey && (k === "arrowleft" || k === "arrowright")) {
+        if (this.chapterJump(k === "arrowright" ? 1 : -1)) { e.preventDefault(); this.poke(); }
+        return;
+      }
       const run = {
-        " ": act.play, k: act.play, j: () => this.skip(-10), l: () => this.skip(10),
+        j: () => this.skip(-10, true), l: () => this.skip(10, true),
+        ",": () => { if (v.paused) this.frameStep(-1); }, ".": () => { if (v.paused) this.frameStep(1); },
+        r: () => this.abStep(),
         arrowleft: () => this.skip(-5), arrowright: () => this.skip(5),
         arrowup: () => { v.volume = Math.min(1, v.volume + 0.1); v.muted = false; this.flash(`${Math.round(v.volume * 100)}%`); },
         arrowdown: () => { v.volume = Math.max(0, v.volume - 0.1); this.flash(`${Math.round(v.volume * 100)}%`); },
@@ -702,18 +918,28 @@ export class NyxPlayer {
     });
   }
 
-  skip(s) {
-    const v = this.v;
-    v.currentTime = Math.min(Math.max(0, v.currentTime + s), (v.duration || 1e9) - 0.1);
-    this.flash(s > 0 ? `+${s}s` : `${s}s`);
+  /// Skip `s` seconds. With `grow`, quick repeats in the same direction
+  /// skip further each time (10, 20, 30 s ...) and the flash shows the total.
+  skip(s, grow) {
+    const v = this.v, now = Date.now(), dir = Math.sign(s);
+    let amount = Math.abs(s);
+    if (grow && this.eng) {
+      const r = this.skipRun && this.skipRun.dir === dir && now - this.skipRun.at < 700 ? this.skipRun : { dir, n: -1, total: 0 };
+      r.n += 1; r.at = now;
+      amount = this.eng.skip_amount(r.n);
+      r.total += amount;
+      this.skipRun = r;
+    } else this.skipRun = null;
+    v.currentTime = Math.min(Math.max(0, v.currentTime + dir * amount), (v.duration || 1e9) - 0.1);
+    const total = this.skipRun ? this.skipRun.total : amount;
+    this.flash(dir > 0 ? `+${total}s` : `−${total}s`);
   }
 
   speed(dir) {
-    const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
-    const i = Math.max(0, Math.min(speeds.length - 1, speeds.indexOf(this.v.playbackRate) + dir));
-    this.v.playbackRate = speeds[i];
-    pref.set("speed", speeds[i]);
-    this.flash(`${speeds[i]}×`);
+    const next = this.eng ? this.eng.step_speed(this.v.playbackRate, dir) : Math.max(0.25, Math.min(3, this.v.playbackRate + dir * 0.25));
+    this.v.playbackRate = next;
+    pref.set("speed", next);
+    this.flash(`${next}×`);
     this.renderMenu();
   }
 

@@ -11,10 +11,12 @@
 //! - [`abr`]: which quality to fetch next, from measured bandwidth and how
 //!   much is buffered.
 //! - [`vtt`]: scrub-preview thumbnails from the sprite sheet's WebVTT.
+//! - [`chapters`]: chapters from timestamps in a video's description.
 //! - [`policy`]: when to resume, when to save progress, what counts as
 //!   finished.
 
 pub mod abr;
+pub mod chapters;
 pub mod fmp4;
 pub mod m3u8;
 pub mod music;

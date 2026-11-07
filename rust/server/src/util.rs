@@ -111,8 +111,10 @@ pub fn digits(s: &str) -> String {
 pub fn slugify(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
+    // Letters and digits in any script stay (a name in Japanese must not
+    // become the same "category" slug as every other non-Latin name).
     for c in name.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
+        if c.is_alphanumeric() {
             out.push(c);
             dash = false;
         } else if !dash {

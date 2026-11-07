@@ -347,8 +347,8 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         let fp = if hk == "image" { mf::image_fingerprint_from_path(&hp).await } else { None };
         (sha, fp)
     });
-    let title_raw = cut(form.get("title").map(|s| s.trim()).unwrap_or(""), 160);
-    let desc_raw = form.get("description").map(|s| s.trim().to_string()).unwrap_or_default();
+    let title_raw = nyxframe_forms::clean_title(form.get("title").map(String::as_str).unwrap_or(""));
+    let desc_raw = nyxframe_forms::clean_multiline(form.get("description").map(String::as_str).unwrap_or(""));
     let source_url = match crate::routes::media_actions::normalize_source_url(form.get("source_url").map(|s| json!(s)).as_ref()) {
         Ok(u) => u,
         Err(e) => return err(400, &e),
@@ -382,7 +382,7 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         analysis = Some(a);
     }
     let confident = analysis.as_ref().is_some_and(|a| a.confidence >= 0.6);
-    let title = if !title_raw.is_empty() { title_raw.clone() } else { analysis.as_ref().map(|a| a.title.clone()).unwrap_or_default() };
+    let title = if !title_raw.is_empty() { title_raw.clone() } else { nyxframe_forms::clean_title(&analysis.as_ref().map(|a| a.title.clone()).unwrap_or_default()) };
     if title.is_empty() {
         return err(400, "Title is required.");
     }
@@ -413,9 +413,19 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     if ids.is_empty() && names_raw.is_empty() && confident {
         names_raw.extend(analysis.as_ref().unwrap().subcategory_names.iter().map(|n| json!(n)));
     }
+    if let Some(e) = placement_names_error(&app, form).await {
+        return err(400, &e);
+    }
     let names = media::normalize_subcategory_names(Some(&json!(names_raw)));
     let subs = match media::resolve_subcategory_ids(&app.db, category_id, ids, names, uid_).await {
         Ok(s) => s,
+        Err(e) => return err(400, &e),
+    };
+    let extra_kind = if kind == "video" { "video" } else { "image" };
+    let extra_ids = media::normalize_category_ids(Some(&json!(plain_json_list(form.get("extra_category_ids_json")))));
+    let extra_names = media::normalize_category_names(Some(&json!(plain_json_list(form.get("extra_category_names_json")))));
+    let extra_cats = match media::resolve_extra_categories(&app.db, category_id, extra_ids, extra_names, extra_kind, uid_).await {
+        Ok(c) => c,
         Err(e) => return err(400, &e),
     };
     stage(Stage::Stage("fingerprinting"));
@@ -477,6 +487,7 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         Err(e) => return err(500, &format!("Could not save media: {e}")),
     };
     media::write_subcategories(&app.db, media_id, &subs).await;
+    media::write_extra_categories(&app.db, media_id, &extra_cats).await;
     // A YouTube source: bring its comments over in the background.
     crate::external_comments::queue(&req.app, media_id, youtube.clone());
     if kind == "video" {
@@ -617,7 +628,42 @@ async fn precheck(app: &App, path: &str, filename: &str, form: &Form) -> Result<
     if !has_cat && !auto_ai {
         return Err(Reply::err(400, "Category is required."));
     }
+    if let Some(e) = placement_names_error(app, form).await {
+        return Err(Reply::err(400, e));
+    }
     Ok(())
+}
+
+/// The names an upload's placement uses, as sent: categories (main first,
+/// then the extra ones) and subcategories.
+async fn placement_names(app: &App, form: &Form) -> (Vec<String>, Vec<String>) {
+    let mut cats = Vec::new();
+    if let Some(id) = form.get("category_id").and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| *n > 0.0) {
+        if let Some(r) = app.db.opt("SELECT name FROM categories WHERE id=$1", &[(id as i64).into()]).await {
+            cats.push(r.s("name").unwrap_or_default());
+        }
+    } else if let Some(n) = form.get("category_name") {
+        cats.push(n.clone());
+    }
+    let extra_ids = media::normalize_category_ids(Some(&json!(plain_json_list(form.get("extra_category_ids_json")))));
+    if !extra_ids.is_empty() {
+        let rows = app.db.all("SELECT id, name FROM categories WHERE id = ANY($1)", &[P::IntArray(extra_ids.clone())]).await;
+        for id in extra_ids {
+            cats.push(rows.iter().find(|r| r.i("id") == Some(id)).and_then(|r| r.s("name")).unwrap_or_else(|| format!("#{id}")));
+        }
+    }
+    cats.extend(media::normalize_category_names(Some(&json!(plain_json_list(form.get("extra_category_names_json"))))));
+    let mut subs: Vec<String> = plain_json_list(form.get("subcategory_names_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    if let Some(n) = form.get("subcategory_name") {
+        subs.insert(0, n.clone());
+    }
+    (cats, subs)
+}
+
+/// A category or subcategory used twice in one upload.
+async fn placement_names_error(app: &App, form: &Form) -> Option<String> {
+    let (cats, subs) = placement_names(app, form).await;
+    nyxframe_forms::placement_error(&cats, &subs)
 }
 
 async fn start_job(req: &Req, user: &Value, path: String, size: u64, filename: &str, form: Form) -> R<Reply> {
@@ -656,7 +702,7 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
     let job = std::sync::Arc::new(std::sync::Mutex::new(job));
     let persist = |fields: Value| {
         let snap = {
-            let mut j = job.lock().unwrap();
+            let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
             merge_fields(&mut j, fields);
             j.clone()
         };
@@ -672,7 +718,7 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
     ACTIVE_JOBS.fetch_add(1, Ordering::SeqCst);
     persist(json!({ "status": "processing", "stage": "starting" })).await;
     let req = job_req(&app, &headers);
-    let input = job.lock().unwrap()["input"].clone();
+    let input = job.lock().unwrap_or_else(|e| e.into_inner())["input"].clone();
     let mut temp = input["temp_path"].as_str().unwrap_or("").to_string();
     let mut size = input["total_size"].as_u64().unwrap_or(0);
     let filename = input["filename"].as_str().unwrap_or("upload").to_string();
@@ -686,14 +732,14 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
             let (job, path, src) = (job.clone(), path.clone(), src.clone());
             finalize(&req, &user, temp.clone(), size, &filename, &form, move |s| {
                 let snap = {
-                    let mut j = job.lock().unwrap();
+                    let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
                     match s {
                         Stage::Stage(n) => merge_fields(&mut j, json!({ "status": "processing", "stage": n, "retrying": false })),
                         Stage::Media(m) => j["media_id"] = json!(m),
                         Stage::Source(p, z) => {
                             j["input"]["temp_path"] = json!(p);
                             j["input"]["total_size"] = json!(z);
-                            *src.lock().unwrap() = Some((p, z));
+                            *src.lock().unwrap_or_else(|e| e.into_inner()) = Some((p, z));
                         }
                     }
                     j.clone()
@@ -703,31 +749,31 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
             })
             .await
         };
-        if let Some((p, z)) = src.lock().unwrap().take() {
+        if let Some((p, z)) = src.lock().unwrap_or_else(|e| e.into_inner()).take() {
             temp = p;
             size = z;
         }
         let ms = t0.elapsed().as_millis() as i64;
         if status == 200 {
             app.telemetry.record("upload", Some("chunked"), Some("success"), Some(ms), Some(json!({ "bytes": size, "media_id": body["media"]["id"], "attempts": attempt })));
-            job.lock().unwrap().as_object_mut().unwrap().remove("input");
+            job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
             persist(json!({ "status": "done", "stage": "done", "response": body, "attempts": attempt })).await;
             break;
         }
         let detail = body.s("detail").unwrap_or_else(|| "Upload failed.".into());
         app.telemetry.record("upload", Some("chunked"), Some("error"), Some(ms), Some(json!({ "bytes": size, "status": status, "detail": cut(&detail, 300), "attempt": attempt })));
-        let media_id = job.lock().unwrap()["media_id"].as_i64();
+        let media_id = job.lock().unwrap_or_else(|e| e.into_inner())["media_id"].as_i64();
         if let Some(m) = media_id {
             if let Some(mut item) = fetch_by_id(&req, m, Some(uid(&user))).await {
                 let adult = app.viewer_adult_allowed(Some(uid(&user))).await;
                 decode_media_row(&req, &mut item, adult);
-                job.lock().unwrap().as_object_mut().unwrap().remove("input");
+                job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
                 persist(json!({ "status": "done", "stage": "done", "response": { "media": item, "possible_duplicates": [], "possible_site_duplicates": [] }, "attempts": attempt })).await;
                 break;
             }
         }
         if status < 500 || file_size(&temp) == 0 || attempt >= 3 {
-            job.lock().unwrap().as_object_mut().unwrap().remove("input");
+            job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
             persist(json!({ "status": "error", "detail": detail, "attempts": attempt, "retrying": false })).await;
             break;
         }
@@ -1038,7 +1084,7 @@ pub async fn job_status(req: Req) -> R<Reply> {
             let r = job.get("response").cloned().unwrap_or_else(|| json!({}));
             let mut m = r.get("media").cloned();
             if let Some(m) = m.as_mut() {
-                for k in ["tags", "subcategories", "subcategory_ids", "subcategory_names"] {
+                for k in ["tags", "subcategories", "subcategory_ids", "subcategory_names", "extra_categories", "extra_category_ids", "extra_category_names"] {
                     m[k] = arr(&m[k]);
                 }
             }

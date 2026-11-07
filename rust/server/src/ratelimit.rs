@@ -22,7 +22,7 @@ fn bucket_key(key: &str) -> String {
 impl Limiter {
     fn mem_allow(&self, key: &str, limit: i64, window: i64) -> bool {
         let now = crate::util::now();
-        let mut m = self.mem.lock().unwrap();
+        let mut m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
         let hits = m.entry(key.to_string()).or_default();
         hits.retain(|t| now - t < window);
         if hits.len() as i64 >= limit {

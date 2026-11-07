@@ -37,7 +37,8 @@
     const who = m.display_name || m.username || "";
     return `<a class="card" href="/media/${m.id}"><div class="poster${m.locked ? " locked" : ""}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ""}${m.locked ? '<div class="lock">18+</div>' : ""}${m.media_kind === "video" ? '<span class="badge play">▶</span>' : ""}</div><div class="t">${esc(m.title || "Untitled")}</div><div class="s">${esc(who)} · ${compact(m.views)} views</div></a>`;
   };
-  const icon = (n) => n === "check" ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l5 5L20 7"/></svg>' : "";
+  const ICONS = { check: "M5 12l5 5L20 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14" };
+  const icon = (n) => ICONS[n] ? `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="${ICONS[n]}"/></svg>` : "";
   const grid = (items) => (items && items.length ? `<div class="grid">${items.map(card).join("")}</div>` : '<div class="empty">Nothing found.</div>');
 
   // Toasts.
@@ -435,12 +436,23 @@
   }
 
   // ---- upload ----
+  // The rules (titles from file names, repeated categories, the bulk
+  // queue) are Rust (nyxframe-forms as WebAssembly, the same code the
+  // server checks with); this moves values between the form and those
+  // calls, and sends the files.
   if (page === "upload") {
     const form = $("#upload"), drop = $("#drop"), fileInput = $("#file");
     const cats = boot.categories || [];
-    let files = [], thumbBlob = null, tags = [], uploading = null;
+    const MAXC = boot.max_categories || 3;
+    let F = null;
+    const ready = window.nyxForms().then((m) => (F = m));
+    let files = [], thumbs = [], drafts = [], rowState = [], uploaded = [], batch = null, uploading = null;
+    let tags = [], extras = [], thumbBlob = null, previewUrl = null;
     const human = (n) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
     const err = $(".up-submit .err");
+    const isVideo = (f) => f.type.startsWith("video/") || /\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(f.name);
+    const titleFor = (f) => (F ? F.title_from_filename(f.name) : f.name.replace(/\.[^.]+$/, ""));
+    const catByName = (name) => { const n = String(name || "").trim(); return n && F ? cats.find((c) => F.same_name(c.name, n)) : null; };
 
     // tags as chips
     const tagBox = $("#tag-input"), tagEntry = $("#tag-entry");
@@ -465,11 +477,15 @@
     tagBox.addEventListener("click", () => tagEntry.focus());
     $("#clear-tags").onclick = () => { tags = []; renderTags(); };
 
-    // subcategory slots that follow the chosen category
+    // ---- where it goes: main category, subcategories, extra categories ----
     const slotLabels = [["Series or group", "e.g. Final Fantasy"], ["Character or subject", "e.g. Cloud Strife"], ["Variant or context", "e.g. Advent Children"]];
-    const subsBox = $("#sub-slots");
-    const currentCat = () => cats.find((c) => c.name.toLowerCase() === String(form.elements.category.value || "").trim().toLowerCase());
+    const subsBox = $("#sub-slots"), extraBox = $("#extra-cats");
+    const currentCat = () => catByName(form.elements.category.value);
     const slotValues = () => $$("input[data-slot]", subsBox).map((i) => i.value.trim());
+    const catInputs = () => [form.elements.category, ...$$("input[data-extra]", extraBox)];
+    // Names already used by the other fields of the same kind (the
+    // dropdown leaves them out).
+    const usedBy = (el, list) => () => list().filter((x) => x !== el).map((x) => x.value.trim()).filter(Boolean);
     const renderSlots = (values) => {
       const vals = values || slotValues();
       while (vals.length && !vals[vals.length - 1]) vals.pop();
@@ -478,49 +494,194 @@
       const names = cat ? (cat.subcategories || []).map((x) => x.name) : [];
       subsBox.innerHTML = Array.from({ length: Math.min(n, 8) }, (_, i) => {
         const [label, ph] = slotLabels[i] || [`Subcategory ${i + 1}`, ""];
-        return `<div class="field"><label>${label}</label><input data-slot="${i}" list="sub-list" value="${esc(vals[i] || "")}" placeholder="${ph}"></div>`;
+        return `<div class="field"><label>${label}</label><input data-slot="${i}" data-suggest="sub-list" autocomplete="off" value="${esc(vals[i] || "")}" placeholder="${ph}"></div>`;
       }).join("") + `<datalist id="sub-list">${names.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>`;
-      $$("input[data-slot]", subsBox).forEach((inp) => inp.addEventListener("change", () => renderSlots()));
+      $$("input[data-slot]", subsBox).forEach((inp) => {
+        inp.nyxExclude = usedBy(inp, () => $$("input[data-slot]", subsBox));
+        inp.addEventListener("input", checkPlace);
+        inp.addEventListener("change", () => { renderSlots(); checkPlace(); });
+      });
+      checkPlace();
     };
+    const renderExtras = () => {
+      extraBox.innerHTML = extras.map((v, i) => `<div class="field extra-cat"><label>${i === 0 ? "Second category" : "Third category"}</label><div class="with-x"><input data-extra="${i}" data-suggest="cat-list" autocomplete="off" value="${esc(v)}" placeholder="Another category it fits"><button type="button" class="iconbtn sm" data-extra-x="${i}" aria-label="Remove this category">${icon("x")}</button></div></div>`).join("");
+      $$("input[data-extra]", extraBox).forEach((inp) => {
+        inp.nyxExclude = usedBy(inp, catInputs);
+        inp.addEventListener("input", () => { extras[+inp.dataset.extra] = inp.value; checkPlace(); });
+      });
+      $$("[data-extra-x]", extraBox).forEach((b) => b.onclick = () => { extras.splice(+b.dataset.extraX, 1); renderExtras(); });
+      $("#add-cat").hidden = extras.length >= MAXC - 1;
+      $("#extra-hint").hidden = !extras.length;
+      checkPlace();
+    };
+    $("#add-cat").onclick = () => {
+      if (extras.length >= MAXC - 1) return;
+      extras.push(""); renderExtras();
+      const last = $$("input[data-extra]", extraBox).pop();
+      if (last) last.focus();
+    };
+    form.elements.category.nyxExclude = usedBy(form.elements.category, catInputs);
+    form.elements.category.addEventListener("input", () => checkPlace());
     form.elements.category.addEventListener("change", () => renderSlots());
-    renderSlots([]);
+    // Marks repeated names and says what's wrong; "" when it's fine.
+    function checkPlace() {
+      const box = $("#place-err");
+      const cs = catInputs(), subs = $$("input[data-slot]", subsBox);
+      const catVals = cs.map((x) => x.value), subVals = subs.map((x) => x.value);
+      $("#clear-place").hidden = !(catVals.some((v) => v.trim()) || subVals.some((v) => v.trim()));
+      if (!F) return "";
+      let msg = F.placement_error(catVals, subVals);
+      if (!msg && !catVals[0].trim() && catVals.slice(1).some((v) => v.trim())) msg = "Pick the main category first.";
+      const rep = new Set(Array.from(F.repeated(catVals, subVals)));
+      cs.forEach((el, i) => el.classList.toggle("bad", rep.has(i)));
+      subs.forEach((el, i) => el.classList.toggle("bad", rep.has(cs.length + i)));
+      box.textContent = msg; box.hidden = !msg;
+      return msg;
+    }
+    const setPlacement = (category, extraNames, subNames) => {
+      form.elements.category.value = category || "";
+      extras = (extraNames || []).slice(0, MAXC - 1);
+      renderExtras();
+      renderSlots((subNames || []).slice());
+    };
+    $("#clear-place").onclick = () => setPlacement("", [], []);
 
-    // picking files
+    // ---- one file's form, saved and restored ----
+    const TOGGLES = ["auto_ai", "is_adult", "comments_enabled", "downloads_enabled", "pinned", "check_site_duplicates"];
+    const snapshot = () => {
+      const f = form.elements, d = { title: f.title.value, description: f.description.value, source_url: f.source_url.value, tags: tags.slice(), category: f.category.value, extras: extras.slice(), subs: slotValues(), visibility: f.visibility.value, publish_at: f.publish_at.value, expires_in_hours: f.expires_in_hours.value };
+      TOGGLES.forEach((k) => { d[k] = f[k].checked; });
+      return d;
+    };
+    const restore = (d) => {
+      const f = form.elements;
+      f.title.value = d.title || ""; f.description.value = d.description || ""; f.source_url.value = d.source_url || "";
+      tags = (d.tags || []).slice(); renderTags();
+      f.visibility.value = d.visibility || "public"; f.publish_at.value = d.publish_at || ""; f.expires_in_hours.value = d.expires_in_hours || "";
+      TOGGLES.forEach((k) => { if (k in d) f[k].checked = !!d[k]; });
+      setPlacement(d.category, d.extras, d.subs);
+    };
+    // A fresh form for a file: everything back to the defaults, the title
+    // from its name.
+    const DEFAULTS = { visibility: "public", publish_at: "", expires_in_hours: "", auto_ai: true, is_adult: false, comments_enabled: true, downloads_enabled: true, pinned: false, check_site_duplicates: true };
+    const freshFor = (i) => ({ ...DEFAULTS, title: titleFor(files[i]), description: "", source_url: "", tags: [], category: "", extras: [], subs: [] });
+    const problem = (d) => {
+      if (!d.auto_ai && !F.clean_text(d.title)) return "Add a title, or turn on AI metadata.";
+      if (!d.auto_ai && !F.clean_text(d.category)) return "Pick a category, or turn on AI metadata.";
+      const cs = [d.category, ...d.extras];
+      if (!F.clean_text(d.category) && d.extras.some((x) => F.clean_text(x))) return "Pick the main category first.";
+      return F.placement_error(cs, d.subs);
+    };
+
+    // ---- picking files ----
     const preview = $(".drop-preview", drop);
-    const setFiles = (list) => {
-      files = Array.from(list || []).filter((f) => /^(image|video)\//.test(f.type) || /\.(mp4|mov|mkv|webm|m4v|avi|jpe?g|png|gif|webp|heic|avif)$/i.test(f.name));
-      if (!files.length) return;
-      const main = files[0];
+    const showThumb = (blob) => {
+      thumbBlob = blob;
+      if (batch) thumbs[batch.current()] = blob;
+      $("#thumb-box").innerHTML = blob ? `<img src="${URL.createObjectURL(blob)}" alt="">` : '<span class="dim">Automatic</span>';
+      $("#thumb-clear").hidden = !blob;
+    };
+    const showMedia = (f) => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(f);
+      const video = isVideo(f);
       $(".drop-empty", drop).hidden = true;
       preview.hidden = false;
-      const url = URL.createObjectURL(main);
-      const isVideo = main.type.startsWith("video/") || /\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(main.name);
-      preview.innerHTML = isVideo ? `<video src="${url}" controls muted playsinline preload="metadata"></video>` : `<img src="${url}" alt="">`;
+      preview.innerHTML = video ? `<video src="${previewUrl}" controls muted playsinline preload="metadata"></video>` : `<img src="${previewUrl}" alt="">`;
       const info = $("#file-info");
       info.hidden = false;
-      info.innerHTML = `<b>${esc(main.name)}</b><span class="dim"> · ${human(main.size)}</span><span class="dim" id="dims"></span><button class="link" type="button" id="file-change">Change</button>`;
+      info.innerHTML = `<b>${esc(f.name)}</b><span class="dim"> · ${human(f.size)}</span><span class="dim" id="dims"></span><button class="link" type="button" id="file-change">${files.length > 1 ? "Change files" : "Change"}</button>`;
       $("#file-change").onclick = (e) => { e.preventDefault(); fileInput.click(); };
       const media = $("video, img", preview);
-      media.addEventListener(isVideo ? "loadedmetadata" : "load", () => {
-        const w = isVideo ? media.videoWidth : media.naturalWidth, h = isVideo ? media.videoHeight : media.naturalHeight;
-        $("#dims").textContent = ` · ${w}×${h}${isVideo ? ` · ${Math.floor(media.duration / 60)}:${String(Math.floor(media.duration % 60)).padStart(2, "0")}` : ""}`;
+      media.addEventListener(video ? "loadedmetadata" : "load", () => {
+        const w = video ? media.videoWidth : media.naturalWidth, h = video ? media.videoHeight : media.naturalHeight;
+        const d = $("#dims");
+        if (d) d.textContent = ` · ${w}×${h}${video ? ` · ${Math.floor(media.duration / 60)}:${String(Math.floor(media.duration % 60)).padStart(2, "0")}` : ""}`;
       }, { once: true });
-      $("#thumb-chooser").hidden = !isVideo;
-      thumbBlob = null; $("#thumb-box").innerHTML = '<span class="dim">Automatic</span>'; $("#thumb-clear").hidden = true;
+      $("#thumb-chooser").hidden = !video;
       $("#ai-panel").hidden = false;
       $("#ai-result").innerHTML = "";
-      if (!form.elements.title.value) form.elements.title.value = main.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
-      const extra = files.slice(1);
-      $("#extra").hidden = !extra.length;
-      $("#extra-list").innerHTML = extra.map((f, i) => `<div class="li" data-extra="${i + 1}"><b>${esc(f.name)}</b><span class="dim">${human(f.size)}</span><span class="grow"></span><span class="st dim">Waiting</span></div>`).join("");
     };
-    fileInput.addEventListener("change", () => setFiles(fileInput.files));
+    const renderQueue = () => {
+      const many = files.length > 1;
+      $("#queue").hidden = !many;
+      $("#up-steps").hidden = !many;
+      if (!batch) return;
+      const cur = batch.current();
+      if (many) {
+        $("#queue-count").textContent = `${batch.filled_count()} of ${files.length} ready`;
+        $("#up-steps").innerHTML = files.map((_, i) => `<span class="${i === cur ? "on" : batch.is_filled(i) ? "done" : ""}"></span>`).join("") + `<b>File ${cur + 1} of ${files.length}</b>`;
+      }
+      $("#queue-list").innerHTML = files.map((f, i) => {
+        const st = rowState[i] || (batch.is_filled(i) ? '<span class="ok">Ready</span>' : i === cur ? "Filling in" : '<span class="dim">Needs details</span>');
+        return `<li class="${i === cur ? "on" : ""}"><button type="button" class="q-pick" data-pick-file="${i}"><span class="n">${i + 1}</span><b>${esc(f.name)}</b><span class="dim">${human(f.size)}</span><span class="grow"></span><span class="st">${st}</span></button>${uploading ? "" : `<button type="button" class="iconbtn sm" data-remove-file="${i}" aria-label="Remove ${esc(f.name)}">${icon("x")}</button>`}</li>`;
+      }).join("");
+      $$("[data-pick-file]", $("#queue-list")).forEach((b) => b.onclick = () => { if (!uploading) go(+b.dataset.pickFile); });
+      $$("[data-remove-file]", $("#queue-list")).forEach((b) => b.onclick = () => removeFile(+b.dataset.removeFile));
+      updateButtons();
+    };
+    const updateButtons = () => {
+      const btn = $("#up-go"), n = files.length;
+      if (!batch || n <= 1) { btn.innerHTML = `${ICON_UP} Upload`; $("#up-prev").hidden = true; return; }
+      const cur = batch.current();
+      let othersDone = true;
+      for (let i = 0; i < n; i++) if (i !== cur && !batch.is_filled(i)) othersDone = false;
+      btn.innerHTML = othersDone ? `${ICON_UP} Save and upload all ${n}` : "Save and go to the next file →";
+      $("#up-prev").hidden = cur === 0;
+    };
+    const ICON_UP = $("#up-go svg") ? $("#up-go svg").outerHTML : "";
+    // Show file i: its saved details, or a cleared form.
+    const show = (i) => {
+      batch.select(i);
+      const saved = batch.details(i);
+      restore(saved ? JSON.parse(saved) : drafts[i] || freshFor(i));
+      showMedia(files[i]);
+      showThumb(thumbs[i] || null);
+      err.textContent = "";
+      renderQueue();
+    };
+    // Leave the current file: keep what's typed (as its details when it's
+    // complete, else as a draft).
+    const stash = () => {
+      if (!batch) return;
+      const i = batch.current(), d = snapshot();
+      if (problem(d)) { batch.clear(i); drafts[i] = d; }
+      else { batch.save(i, JSON.stringify(d)); drafts[i] = null; }
+    };
+    const go = (i) => {
+      if (i === batch.current()) return;
+      stash(); show(i);
+      form.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    const removeFile = (i) => {
+      if (uploading || !batch) return;
+      const cur = batch.current();
+      if (i === cur) { batch.clear(i); } else stash();
+      batch.remove(i);
+      [files, thumbs, drafts, rowState, uploaded].forEach((a) => a.splice(i, 1));
+      if (!files.length) { location.reload(); return; }
+      show(batch.current());
+    };
+    const setFiles = async (list) => {
+      if (uploading) return;
+      const picked = Array.from(list || []).filter((f) => /^(image|video)\//.test(f.type) || /\.(mp4|mov|mkv|webm|m4v|avi|jpe?g|png|gif|webp|heic|avif)$/i.test(f.name));
+      if (!picked.length) return;
+      if (batch && batch.filled_count() > 0 && !confirm("Replace the files you've already filled in?")) return;
+      await ready;
+      files = picked;
+      thumbs = files.map(() => null); drafts = files.map(() => null); rowState = files.map(() => ""); uploaded = files.map(() => null);
+      if (batch) batch.free();
+      batch = new F.Batch(files.length);
+      show(0);
+    };
+    fileInput.addEventListener("change", () => { setFiles(fileInput.files); fileInput.value = ""; });
     drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
     drop.addEventListener("dragleave", () => drop.classList.remove("over"));
     drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setFiles(e.dataTransfer.files); });
     drop.addEventListener("click", (e) => { if (e.target.closest("video")) e.preventDefault(); });
+    $("#up-prev").onclick = () => { if (batch && !uploading) go(Math.max(0, batch.current() - 1)); };
 
-    // thumbnail
+    // ---- thumbnail ----
     const toJpeg = (src, w, h) => new Promise((res, rej) => {
       const scale = Math.min(1, 1280 / Math.max(w, h));
       const c = document.createElement("canvas");
@@ -528,15 +689,14 @@
       c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
       c.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't capture that frame."))), "image/jpeg", 0.9);
     });
-    const showThumb = (blob) => { thumbBlob = blob; $("#thumb-box").innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="">`; $("#thumb-clear").hidden = false; };
     $("#thumb-capture").onclick = guard(async () => { const v = $("video", preview); if (!v || !v.videoWidth) throw new Error("Let the preview load first."); showThumb(await toJpeg(v, v.videoWidth, v.videoHeight)); });
-    $("#thumb-file").onchange = guard(async (e) => { const f = e.target.files[0]; if (!f) return; const bmp = await createImageBitmap(f); showThumb(await toJpeg(bmp, bmp.width, bmp.height)); });
-    $("#thumb-clear").onclick = () => { thumbBlob = null; $("#thumb-box").innerHTML = '<span class="dim">Automatic</span>'; $("#thumb-clear").hidden = true; };
+    $("#thumb-file").onchange = guard(async (e) => { const f = e.target.files[0]; if (!f) return; const bmp = await createImageBitmap(f); showThumb(await toJpeg(bmp, bmp.width, bmp.height)); e.target.value = ""; });
+    $("#thumb-clear").onclick = () => showThumb(null);
 
-    // AI analyze
+    // ---- AI analyze (the file on screen) ----
     $("#analyze").onclick = guard(async () => {
-      const f = files[0];
-      if (!f) return;
+      if (!batch) return;
+      const f = files[batch.current()];
       const out = $("#ai-result");
       if (f.size > 90 * 2 ** 20) { out.innerHTML = '<p class="dim">Too large to analyze here. AI metadata still runs after upload.</p>'; return; }
       const btn = $("#analyze"); btn.disabled = true; out.innerHTML = '<p class="dim">Looking at it…</p>';
@@ -546,10 +706,12 @@
         if (form.elements.source_url.value) fd.append("source_url", form.elements.source_url.value);
         const d = await api("/api/media/analyze", { body: fd });
         const a = d.analysis || {};
-        if (!form.elements.title.value || form.elements.title.value === f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim()) form.elements.title.value = a.title || form.elements.title.value;
-        if (!form.elements.category.value && a.category_name) { form.elements.category.value = a.category_name; }
+        if (!form.elements.title.value.trim() || form.elements.title.value === titleFor(f)) form.elements.title.value = a.title ? F.clean_text(a.title) : form.elements.title.value;
+        if (!form.elements.category.value && a.category_name) form.elements.category.value = a.category_name;
         const cur = slotValues();
-        renderSlots(cur.map((v, i) => v || (a.subcategory_names || [])[i] || "").concat((a.subcategory_names || []).slice(cur.length)));
+        // Only suggestions that aren't already used.
+        const fresh = (a.subcategory_names || []).filter((n) => !cur.some((v) => F.same_name(v, n)));
+        renderSlots(cur.map((v) => v || fresh.shift() || "").concat(fresh));
         if (!tags.length) addTags(a.tags || []);
         if (a.is_adult) form.elements.is_adult.checked = true;
         const dups = d.possible_duplicates || [];
@@ -559,28 +721,45 @@
       btn.disabled = false;
     });
 
-    // reuse tags from one of my posts
+    // ---- reuse tags, or categories and subcategories, from one of my posts ----
     const dlg = $("#picker-dialog"), grid = $("#picker-grid");
+    let pickFor = "tags";
+    const placeLine = (m) => [m.category_name, ...(m.extra_category_names || [])].filter(Boolean).map(esc).join(", ") + ((m.subcategory_names || []).length ? ` › ${(m.subcategory_names || []).map(esc).join(" › ")}` : "");
     const loadPicker = async () => {
       const q = encodeURIComponent($("#picker-q").value.trim());
-      const d = await api(`/api/me/media/picker?q=${q}&limit=36`);
-      const items = (d.items || []).filter((m) => (m.tags || []).length);
-      grid.innerHTML = items.map((m) => `<button type="button" class="pick" data-pick="${m.id}">${m.thumb_url ? `<img src="${esc(m.thumb_url)}" alt="">` : '<span class="ph"></span>'}<b>${esc(m.title || `Post #${m.id}`)}</b><span class="dim">${(m.tags || []).slice(0, 6).map((t) => `#${esc(t)}`).join(" ")}${m.tags.length > 6 ? " …" : ""}</span></button>`).join("") || '<p class="dim">No posts with tags found.</p>';
+      const d = await api(`/api/me/media/picker?q=${q}&limit=36${pickFor === "place" ? "&for=placement" : ""}`);
+      const items = (d.items || []).filter((m) => (pickFor === "place" ? !!m.category_name : (m.tags || []).length));
+      grid.innerHTML = items.map((m) => `<button type="button" class="pick" data-pick="${m.id}">${m.thumb_url ? `<img src="${esc(m.thumb_url)}" alt="">` : '<span class="ph"></span>'}<b>${esc(m.title || `Post #${m.id}`)}</b><span class="dim">${pickFor === "place" ? placeLine(m) : `${(m.tags || []).slice(0, 6).map((t) => `#${esc(t)}`).join(" ")}${m.tags.length > 6 ? " …" : ""}`}</span></button>`).join("") || `<p class="dim">${pickFor === "place" ? "No posts found." : "No posts with tags found."}</p>`;
       $$("[data-pick]", grid).forEach((b) => b.onclick = () => {
         const m = items.find((x) => String(x.id) === b.dataset.pick);
-        const mode = (form.ownerDocument.querySelector("input[name=picker-mode]:checked") || {}).value || "add";
-        const before = tags.length;
-        if (mode === "replace") tags = [];
-        addTags(m.tags || []);
-        toast(mode === "replace" ? `Tags replaced with ${tags.length} from “${m.title || "that post"}”.` : `Added ${tags.length - before} tag${tags.length - before === 1 ? "" : "s"}.`, "good");
+        if (pickFor === "place") {
+          setPlacement(m.category_name, m.extra_category_names || [], m.subcategory_names || []);
+          toast(`Categories and subcategories copied from “${m.title || "that post"}”.`, "good");
+        } else {
+          const mode = (document.querySelector("input[name=picker-mode]:checked") || {}).value || "add";
+          const before = tags.length;
+          if (mode === "replace") tags = [];
+          addTags(m.tags || []);
+          toast(mode === "replace" ? `Tags replaced with ${tags.length} from “${m.title || "that post"}”.` : `Added ${tags.length - before} tag${tags.length - before === 1 ? "" : "s"}.`, "good");
+        }
         dlg.close();
       });
     };
-    $("#reuse-tags").onclick = guard(async () => { dlg.showModal(); await loadPicker(); });
+    const openPicker = guard(async (kind) => {
+      pickFor = kind;
+      $("#picker-title").textContent = kind === "place" ? "Reuse categories & subcategories" : "Reuse tags from a post";
+      $("#picker-modes").hidden = kind === "place";
+      $("#picker-q").value = "";
+      grid.innerHTML = '<p class="dim">Loading…</p>';
+      dlg.showModal();
+      await loadPicker();
+    });
+    $("#reuse-tags").onclick = () => openPicker("tags");
+    $("#reuse-place").onclick = () => openPicker("place");
     $("#picker-close").onclick = () => dlg.close();
     $("#picker-q").addEventListener("input", () => { clearTimeout(loadPicker.t); loadPicker.t = setTimeout(() => loadPicker().catch(() => {}), 250); });
 
-    // sending
+    // ---- sending ----
     const xhr = (url, body, onProgress) => new Promise((res, rej) => {
       const x = new XMLHttpRequest();
       x.open("POST", url);
@@ -593,20 +772,22 @@
       if (uploading) uploading.xhrs.add(x);
     });
     const retry = async (fn) => { for (let i = 0; ; i++) { try { return await fn(); } catch (e) { if (e.cancelled || i >= 4 || (e.status && e.status < 500 && e.status !== 429)) throw e; await new Promise((r) => setTimeout(r, 800 * (i + 1))); } } };
-    const fields = (isMain) => {
-      const f = form.elements, subs = slotValues().filter(Boolean), cat = currentCat();
-      const subIds = subs.map((n) => { const m = cat && (cat.subcategories || []).find((x) => x.name.toLowerCase() === n.toLowerCase()); return m ? m.id : null; });
+    // One file's saved details as the upload fields. Subcategories and
+    // extra categories go by name, in order (the server finds or creates
+    // each one).
+    const fieldsOf = (d) => {
+      const cat = catByName(d.category);
       const out = {
-        title: isMain ? f.title.value.trim() : "", description: isMain ? f.description.value.trim() : "",
-        category_id: cat ? String(cat.id) : "", category_name: cat ? "" : f.category.value.trim(),
-        subcategory_names_json: JSON.stringify(subs), subcategory_ids_json: JSON.stringify(subIds.filter((x) => x)),
-        tags: tags.join(", "), visibility: f.visibility.value,
-        is_adult: String(f.is_adult.checked), comments_enabled: String(f.comments_enabled.checked), downloads_enabled: String(f.downloads_enabled.checked),
-        pinned: String(f.pinned.checked), auto_ai: String(f.auto_ai.checked), check_site_duplicates: String(f.check_site_duplicates.checked),
+        title: F.clean_text(d.title), description: (d.description || "").trim(),
+        category_id: cat ? String(cat.id) : "", category_name: cat ? "" : F.clean_text(d.category),
+        subcategory_names_json: JSON.stringify(d.subs.map((s) => F.clean_text(s)).filter(Boolean)),
+        extra_category_names_json: JSON.stringify(d.extras.map((s) => F.clean_text(s)).filter(Boolean)),
+        tags: d.tags.join(", "), visibility: d.visibility,
       };
-      if (f.source_url.value.trim()) out.source_url = f.source_url.value.trim();
-      if (f.publish_at.value) out.publish_at = new Date(f.publish_at.value).toISOString();
-      if (f.expires_in_hours.value) out.expires_in_hours = f.expires_in_hours.value;
+      TOGGLES.forEach((k) => { out[k] = String(!!d[k]); });
+      if ((d.source_url || "").trim()) out.source_url = d.source_url.trim();
+      if (d.publish_at) out.publish_at = new Date(d.publish_at).toISOString();
+      if (d.expires_in_hours) out.expires_in_hours = d.expires_in_hours;
       return out;
     };
     const sendFile = async (file, extra, onBytes) => {
@@ -646,61 +827,91 @@
       }
     };
 
-    form.addEventListener("submit", guard(async (e) => {
-      e.preventDefault();
-      err.textContent = "";
-      if (!files.length) { err.textContent = "Choose a file first."; return; }
-      if (!form.elements.auto_ai.checked && !form.elements.title.value.trim()) { err.textContent = "Add a title, or turn on AI metadata."; return; }
-      if (!form.elements.auto_ai.checked && !form.elements.category.value.trim()) { err.textContent = "Pick a category, or turn on AI metadata."; return; }
+    // Uploads every file, in the order they were picked.
+    const uploadAll = async () => {
       uploading = { xhrs: new Set(), cancelled: false };
-      $("#up-go").disabled = true; $("#up-cancel").hidden = false; $("#up-progress").hidden = false;
+      form.classList.add("sending");
+      $("#up-go").disabled = true; $("#up-prev").hidden = true; $("#up-cancel").hidden = false; $("#up-progress").hidden = false;
       const bar = $("#up-progress div"), status = $("#up-status");
-      const totalBytes = files.reduce((a, f) => a + f.size, 0);
+      // Files that already went up (an earlier try) are skipped.
+      const order = Array.from(batch.order()).filter((i) => !uploaded[i]);
+      const totalBytes = order.reduce((a, i) => a + files[i].size, 0);
       let finished = 0; const t0 = performance.now();
       const progress = (sent) => {
         const all = finished + sent, secs = (performance.now() - t0) / 1000, bps = all / Math.max(secs, 0.1);
         bar.style.width = `${Math.min(99, (all / totalBytes) * 100)}%`;
         status.textContent = `Uploading ${human(all)} of ${human(totalBytes)} · ${human(bps)}/s · ${Math.max(0, Math.ceil((totalBytes - all) / Math.max(bps, 1)))}s left`;
       };
-      const results = [];
+      const results = [], failed = [];
+      renderQueue();
       try {
-        let token = "";
-        if (thumbBlob) { const fd = new FormData(); fd.append("file", thumbBlob, "thumb.jpg"); token = (await api("/api/media/upload/thumbnail", { body: fd })).thumbnail_token || ""; }
-        for (let i = 0; i < files.length; i++) {
+        for (const i of order) {
           const f = files[i];
-          const row = i ? $(`[data-extra="${i}"] .st`) : null;
-          if (row) row.textContent = "Uploading…";
-          const extra = fields(i === 0);
-          if (i === 0 && token) extra.thumbnail_token = token;
+          rowState[i] = "Uploading…"; renderQueue();
+          const extra = fieldsOf(JSON.parse(batch.details(i)));
           try {
+            if (thumbs[i]) { const fd = new FormData(); fd.append("file", thumbs[i], "thumb.jpg"); extra.thumbnail_token = (await api("/api/media/upload/thumbnail", { body: fd })).thumbnail_token || ""; }
             const r = await sendFile(f, extra, progress);
             results.push(r);
-            if (row) row.innerHTML = `<a href="/media/${r.media.id}">Done</a>`;
+            uploaded[i] = r.media.id;
+            rowState[i] = `<a class="ok" href="/media/${r.media.id}" target="_blank">Done</a>`;
             const dups = (r.possible_duplicates || []).length + (r.possible_site_duplicates || []).length;
-            if (dups) toast(`Uploaded — ${dups} similar post${dups === 1 ? "" : "s"} already exist.`, "");
+            if (dups) toast(`${f.name}: ${dups} similar post${dups === 1 ? "" : "s"} already exist.`, "");
           } catch (x) {
             if (x.cancelled) throw x;
-            if (row) row.innerHTML = `<span class="bad">${esc(x.message)}</span>`; else throw x;
+            if (order.length === 1) throw x;
+            rowState[i] = `<span class="bad">${esc(x.message)}</span>`;
+            failed.push(f.name);
           }
+          renderQueue();
           finished += f.size;
         }
         bar.style.width = "100%";
-        status.textContent = results.length > 1 ? `${results.length} posts uploaded.` : "Uploaded.";
+        if (failed.length) {
+          status.textContent = `${uploaded.filter(Boolean).length} uploaded, ${failed.length} failed.`;
+          err.textContent = `Couldn't upload: ${failed.join(", ")}. Fix it and press the button again; the others are done.`;
+          return;
+        }
+        const ids = uploaded.filter(Boolean);
+        status.textContent = ids.length > 1 ? `${ids.length} posts uploaded.` : "Uploaded.";
         // Done: drop the "upload in progress" guard first so the browser
         // doesn't ask "Leave site?", then head home with a link to the post(s).
-        uploading = null;
-        location.href = `/?uploaded=${results.map((r) => r.media.id).join(",")}`;
-        return;
+        uploading = null; batch.free(); batch = null;
+        location.href = `/?uploaded=${ids.join(",")}`;
       } catch (x) {
         err.textContent = x.cancelled ? "Upload cancelled." : x.message;
-        $("#up-go").disabled = false;
+        order.forEach((i) => { if (rowState[i] === "Uploading…") rowState[i] = ""; });
       } finally {
-        $("#up-cancel").hidden = true;
+        form.classList.remove("sending");
+        $("#up-go").disabled = false; $("#up-cancel").hidden = true;
         uploading = null;
+        if (batch) renderQueue();
       }
+    };
+
+    form.addEventListener("submit", guard(async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (uploading) return;
+      if (!files.length || !batch) { err.textContent = "Choose a file first."; return; }
+      await ready;
+      const d = snapshot(), msg = problem(d);
+      if (msg) { err.textContent = msg; checkPlace(); return; }
+      const cur = batch.current();
+      const next = batch.advance(JSON.stringify(d));
+      drafts[cur] = null;
+      if (next >= 0) {
+        // On to the next file, with a cleared form.
+        show(next);
+        form.scrollIntoView({ behavior: "smooth", block: "start" });
+        toast(`Saved. Now file ${next + 1} of ${files.length}.`, "good");
+        return;
+      }
+      await uploadAll();
     }));
     $("#up-cancel").onclick = () => { if (!uploading) return; uploading.cancelled = true; uploading.xhrs.forEach((x) => x.abort()); };
-    window.addEventListener("beforeunload", (e) => { if (uploading) { e.preventDefault(); e.returnValue = ""; } });
+    window.addEventListener("beforeunload", (e) => { if (uploading || (batch && files.length > 1 && batch.filled_count() > 0)) { e.preventDefault(); e.returnValue = ""; } });
+    ready.then(() => { renderSlots([]); renderExtras(); }).catch(() => { err.textContent = "The upload form couldn't load. Reload the page."; });
   }
 
   // ---- studio ----
@@ -756,6 +967,10 @@
       f.description.value = m.description || "";
       f.tags.value = tagList(m.tags).join(", ");
       f.category_id.value = m.category_id || "";
+      const extra = Array.isArray(m.extra_category_ids) ? m.extra_category_ids : [];
+      f.extra_category_0.value = extra[0] || "";
+      f.extra_category_1.value = extra[1] || "";
+      checkEditPlace();
       f.visibility.value = m.visibility || "public";
       f.publish_at.value = toLocal(m.publish_at);
       f.source_url.value = m.source_url || "";
@@ -788,10 +1003,19 @@
       dlg.close();
       location.reload();
     }));
+    // The same category twice is refused (Rust rule, as on upload).
+    const selName = (sel) => (sel.value ? sel.options[sel.selectedIndex].textContent : "");
+    function checkEditPlace() {
+      const f = form.elements, box = $("#edit-place-err");
+      const names = [f.category_id, f.extra_category_0, f.extra_category_1].map(selName);
+      return window.nyxForms().then((F) => { const msg = F.placement_error(names, []); box.textContent = msg; box.hidden = !msg; return msg; });
+    }
+    ["category_id", "extra_category_0", "extra_category_1"].forEach((n) => form.elements[n].addEventListener("change", checkEditPlace));
     form.addEventListener("submit", guard(async (e) => {
       if (e.submitter && e.submitter.value === "cancel") return;
       e.preventDefault();
       const f = form.elements;
+      if (await checkEditPlace()) return;
       const body = {
         title: f.title.value, description: f.description.value,
         tags: f.tags.value.split(",").map((t) => t.trim()).filter(Boolean),
@@ -800,6 +1024,7 @@
         publish_at: f.publish_at.value ? new Date(f.publish_at.value).toISOString() : null,
         comments_enabled: f.comments_enabled.checked, downloads_enabled: f.downloads_enabled.checked,
         pinned: f.pinned.checked, is_adult: f.is_adult.checked,
+        extra_category_ids: [f.extra_category_0.value, f.extra_category_1.value].filter(Boolean).map(Number),
       };
       try {
         await api(`/api/media/${editing.id}`, { method: "PATCH", json: body });

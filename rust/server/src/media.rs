@@ -2,7 +2,7 @@
 //! with_urls, decode_media_row, attach_media_subcategories, the common
 //! SELECT and fetch_media_feed).
 
-use crate::db::{J, Sql};
+use crate::db::{J, P, Sql};
 use crate::http::{R, Reply, Req};
 use crate::util::{append_query, bools, digits, json_list};
 use serde_json::{Value, json};
@@ -157,25 +157,52 @@ pub fn decode_media_row(req: &Req, row: &mut Value, adult_allowed: bool) {
     with_urls(req, row, adult_allowed);
 }
 
-/// subcategories / subcategory_ids / subcategory_names for each row; the
-/// first one also fills the single subcategory_* fields.
+/// Every (media_id, category_id) a post is listed under: its main category
+/// and its extra ones. Join it in place of `m.category_id` for counts.
+pub const CATEGORY_LINKS: &str = "(SELECT id AS media_id, category_id FROM media_items UNION SELECT media_id, category_id FROM media_item_categories)";
+
+/// SQL that's true when post `m` is listed in category `param` (a bound
+/// placeholder): its main category or one of its extra ones.
+pub fn in_category(param: &str) -> String {
+    format!("(m.category_id = {param} OR EXISTS (SELECT 1 FROM media_item_categories mc WHERE mc.media_id = m.id AND mc.category_id = {param}))")
+}
+
+/// subcategories / subcategory_ids / subcategory_names for each row (the
+/// first one also fills the single subcategory_* fields), and the extra
+/// categories as extra_categories / extra_category_ids /
+/// extra_category_names.
 pub async fn attach_subcategories(req: &Req, rows: &mut [Value]) {
     if rows.is_empty() {
         return;
     }
     let ids: Vec<i64> = rows.iter().filter_map(|r| r.i("id")).collect();
-    let mut q = Sql::new();
-    let list = ids.iter().map(|i| q.bind(*i)).collect::<Vec<_>>().join(",");
-    let sql = format!(
-        "SELECT ms.media_id, ms.position, s.id, s.category_id, s.name, s.slug FROM media_item_subcategories ms JOIN subcategories s ON s.id = ms.subcategory_id \
-         WHERE ms.media_id IN ({list}) ORDER BY ms.media_id ASC, ms.position ASC"
+    let db = &req.app.db;
+    let p = [P::IntArray(ids)];
+    let (subs, extras) = tokio::join!(
+        db.all(
+            "SELECT ms.media_id, ms.position, s.id, s.category_id, s.name, s.slug FROM media_item_subcategories ms JOIN subcategories s ON s.id = ms.subcategory_id \
+             WHERE ms.media_id = ANY($1) ORDER BY ms.media_id ASC, ms.position ASC",
+            &p,
+        ),
+        db.all(
+            "SELECT mc.media_id, mc.position, c.id, c.name, c.slug FROM media_item_categories mc JOIN categories c ON c.id = mc.category_id \
+             WHERE mc.media_id = ANY($1) ORDER BY mc.media_id ASC, mc.position ASC",
+            &p,
+        ),
     );
-    let subs = req.app.db.all(&sql, &q.params).await;
     let mut grouped: HashMap<i64, Vec<Value>> = HashMap::new();
     for s in subs {
         grouped.entry(s.i("media_id").unwrap_or(0)).or_default().push(json!({ "id": s["id"], "category_id": s["category_id"], "name": s["name"], "slug": s["slug"] }));
     }
+    let mut extra: HashMap<i64, Vec<Value>> = HashMap::new();
+    for c in extras {
+        extra.entry(c.i("media_id").unwrap_or(0)).or_default().push(json!({ "id": c["id"], "name": c["name"], "slug": c["slug"], "position": c["position"] }));
+    }
     for row in rows.iter_mut() {
+        let cats = extra.remove(&row.i("id").unwrap_or(0)).unwrap_or_default();
+        row["extra_category_ids"] = json!(cats.iter().map(|c| c["id"].clone()).collect::<Vec<_>>());
+        row["extra_category_names"] = json!(cats.iter().map(|c| c["name"].clone()).collect::<Vec<_>>());
+        row["extra_categories"] = json!(cats);
         let subs = grouped.remove(&row.i("id").unwrap_or(0)).unwrap_or_default();
         row["subcategory_ids"] = json!(subs.iter().map(|s| s["id"].clone()).collect::<Vec<_>>());
         row["subcategory_names"] = json!(subs.iter().map(|s| s["name"].clone()).collect::<Vec<_>>());
@@ -347,12 +374,84 @@ pub async fn resolve_subcategory_ids(db: &crate::db::Db, category_id: i64, ids: 
     Ok(out)
 }
 
+/// Replace a post's subcategories, in order, in one transaction.
 pub async fn write_subcategories(db: &crate::db::Db, media_id: i64, ids: &[i64]) {
-    let _ = db.exec("UPDATE media_items SET subcategory_id=$1 WHERE id=$2", &[ids.first().copied().into(), media_id.into()]).await;
-    let _ = db.exec("DELETE FROM media_item_subcategories WHERE media_id=$1", &[media_id.into()]).await;
+    let mut stmts: Vec<(&str, Vec<P>)> = vec![
+        ("UPDATE media_items SET subcategory_id=$1 WHERE id=$2", vec![ids.first().copied().into(), media_id.into()]),
+        ("DELETE FROM media_item_subcategories WHERE media_id=$1", vec![media_id.into()]),
+    ];
     for (i, id) in ids.iter().enumerate() {
-        let _ = db.exec("INSERT INTO media_item_subcategories (media_id, subcategory_id, position) VALUES ($1, $2, $3)", &[media_id.into(), (*id).into(), ((i + 1) as i64).into()]).await;
+        stmts.push(("INSERT INTO media_item_subcategories (media_id, subcategory_id, position) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", vec![media_id.into(), (*id).into(), ((i + 1) as i64).into()]));
     }
+    if let Err(e) = db.transaction(&stmts).await {
+        println!("[nyxframe] saving subcategories for post {media_id} failed: {e}");
+    }
+}
+
+// ---- extra categories (a second and third listing) -----------------------------------------------
+/// Extra categories past the main one.
+pub const MAX_EXTRA_CATEGORIES: usize = nyxframe_forms::MAX_CATEGORIES - 1;
+
+/// Resolve a post's extra categories (ids and/or names, in order) against
+/// its main one. Names are found or created. The same category twice
+/// (by id or by name) is refused.
+pub async fn resolve_extra_categories(db: &crate::db::Db, main_id: i64, ids: Vec<i64>, names: Vec<String>, kind: &str, user_id: i64) -> Result<Vec<i64>, String> {
+    let main = db.opt("SELECT id, name FROM categories WHERE id=$1", &[main_id.into()]).await.ok_or("Category does not exist.")?;
+    let mut out: Vec<i64> = Vec::new();
+    let mut seen: Vec<String> = vec![main.s("name").unwrap_or_default()];
+    fn push(main_id: i64, id: i64, name: String, out: &mut Vec<i64>, seen: &mut Vec<String>) -> Result<(), String> {
+        if id == main_id || out.contains(&id) || seen.iter().any(|n| nyxframe_forms::same_name(n, &name)) {
+            return Err(format!("\u{201c}{}\u{201d} is already one of this post's categories. Pick a different one.", nyxframe_forms::clean_text(&name)));
+        }
+        seen.push(name);
+        out.push(id);
+        Ok(())
+    }
+    if !ids.is_empty() {
+        let rows = db.all("SELECT id, name FROM categories WHERE id = ANY($1)", &[P::IntArray(ids.clone())]).await;
+        for id in &ids {
+            let Some(r) = rows.iter().find(|r| r.i("id") == Some(*id)) else { return Err("One of the extra categories does not exist.".into()) };
+            push(main_id, *id, r.s("name").unwrap_or_default(), &mut out, &mut seen)?;
+        }
+    }
+    let by_id = out.len();
+    for n in names {
+        let n = nyxframe_forms::clean_text(&n);
+        if n.is_empty() {
+            continue;
+        }
+        // The same entry sent both by id and by name counts once.
+        if seen[1..=by_id].iter().any(|s| nyxframe_forms::same_name(s, &n)) {
+            continue;
+        }
+        let id = find_or_create_category(db, &n, kind, user_id).await.ok_or("Could not create that category.")?;
+        push(main_id, id, n, &mut out, &mut seen)?;
+    }
+    if out.len() > MAX_EXTRA_CATEGORIES {
+        return Err(format!("A post can be in at most {} categories.", nyxframe_forms::MAX_CATEGORIES));
+    }
+    Ok(out)
+}
+
+/// Replace a post's extra categories, in order, in one transaction.
+pub async fn write_extra_categories(db: &crate::db::Db, media_id: i64, ids: &[i64]) {
+    let mut stmts: Vec<(&str, Vec<P>)> = vec![("DELETE FROM media_item_categories WHERE media_id=$1", vec![media_id.into()])];
+    for (i, id) in ids.iter().take(MAX_EXTRA_CATEGORIES).enumerate() {
+        stmts.push(("INSERT INTO media_item_categories (media_id, category_id, position) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", vec![media_id.into(), (*id).into(), P::Int((i + 2) as i64)]));
+    }
+    if let Err(e) = db.transaction(&stmts).await {
+        println!("[nyxframe] saving extra categories for post {media_id} failed: {e}");
+    }
+}
+
+/// Category names from a JSON list (strings), cleaned, blanks dropped.
+pub fn normalize_category_names(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str()).map(nyxframe_forms::clean_text).filter(|s| !s.is_empty()).map(|s| crate::util::cut(&s, 80)).take(MAX_EXTRA_CATEGORIES + 2).collect()
+}
+
+/// Category ids from a JSON list (numbers or numeric strings), in order.
+pub fn normalize_category_ids(v: Option<&Value>) -> Vec<i64> {
+    v.and_then(Value::as_array).into_iter().flatten().filter_map(|x| crate::util::vnum(Some(x))).filter(|n| *n > 0.0).map(|n| n.floor() as i64).take(MAX_EXTRA_CATEGORIES + 2).collect()
 }
 
 /// Upload/bulk tag normalization: strip leading #, spaces to dashes, safe chars only.

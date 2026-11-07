@@ -114,7 +114,7 @@ impl Telemetry {
         if !self.enabled {
             return;
         }
-        let mut m = self.mem.lock().unwrap();
+        let mut m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
         let now = crate::util::now();
         if now - m.since > REQUEST_STATS_RESET_SECONDS {
             m.requests.clear();
@@ -135,20 +135,20 @@ impl Telemetry {
 
     /// Last-run snapshot; persists a row only on failure or when `summary` is given.
     pub fn job_result(&self, name: &str, ok: bool, duration_ms: i64, summary: Option<Value>) {
-        self.mem.lock().unwrap().jobs.insert(name.into(), json!({ "ok": ok, "duration_ms": duration_ms, "summary": summary, "at": crate::util::now() }));
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).jobs.insert(name.into(), json!({ "ok": ok, "duration_ms": duration_ms, "summary": summary, "at": crate::util::now() }));
         if !ok || summary.is_some() {
             self.record("job", Some(name), Some(if ok { "success" } else { "error" }), Some(duration_ms), summary);
         }
     }
 
     pub fn count(&self, name: &str, n: i64) {
-        let mut m = self.mem.lock().unwrap();
+        let mut m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
         let cur = m.counters.get(name).and_then(Value::as_i64).unwrap_or(0);
         m.counters.insert(name.into(), json!(cur + n));
     }
 
     pub fn snapshot(&self) -> Value {
-        let m = self.mem.lock().unwrap();
+        let m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
         let mut stats: Vec<Value> = m
             .requests
             .iter()

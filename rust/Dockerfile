@@ -3,11 +3,15 @@
 FROM rust:1-alpine3.20 AS build
 RUN apk add --no-cache musl-dev build-base
 WORKDIR /src
+# This machine has ~7 GB of RAM: keep the release build to a few jobs.
+ENV CARGO_BUILD_JOBS=3
 COPY Cargo.toml Cargo.lock ./
 COPY server server
 COPY core core
 COPY player player
 COPY player-web player-web
+COPY forms forms
+COPY site-web site-web
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 

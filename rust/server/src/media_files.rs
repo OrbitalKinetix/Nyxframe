@@ -16,10 +16,10 @@ use tokio::process::Command;
 static HOT_ROOT: RwLock<Option<String>> = RwLock::new(None);
 
 pub fn set_hot_root(root: Option<String>) {
-    *HOT_ROOT.write().unwrap() = root;
+    *HOT_ROOT.write().unwrap_or_else(|e| e.into_inner()) = root;
 }
 pub fn hot_root() -> Option<String> {
-    HOT_ROOT.read().unwrap().clone()
+    HOT_ROOT.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub fn ffmpeg_bin() -> String {

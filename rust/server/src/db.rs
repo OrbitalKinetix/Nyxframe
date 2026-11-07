@@ -30,6 +30,8 @@ pub enum P {
     Bool(bool),
     Json(Value),
     Bytes(Vec<u8>),
+    /// A bigint[] (for `= ANY($n)` instead of building `IN (...)` lists).
+    IntArray(Vec<i64>),
 }
 
 impl From<i64> for P {
@@ -108,6 +110,7 @@ fn as_text(p: &P) -> String {
         P::Bool(b) => b.to_string(),
         P::Json(v) => v.to_string(),
         P::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        P::IntArray(v) => format!("{{{}}}", v.iter().map(i64::to_string).collect::<Vec<_>>().join(",")),
     }
 }
 fn as_i64(p: &P) -> Result<i64, BoxErr> {
@@ -165,6 +168,13 @@ impl ToSql for P {
     fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, BoxErr> {
         if matches!(self, P::Null) {
             return Ok(IsNull::Yes);
+        }
+        if let P::IntArray(v) = self {
+            return match *ty {
+                Type::INT4_ARRAY => v.iter().map(|x| *x as i32).collect::<Vec<i32>>().to_sql(ty, out),
+                Type::INT2_ARRAY => v.iter().map(|x| *x as i16).collect::<Vec<i16>>().to_sql(ty, out),
+                _ => v.to_sql(ty, out),
+            };
         }
         match *ty {
             Type::INT2 => out.put_i16(as_i64(self)? as i16),
@@ -279,7 +289,7 @@ fn decode_array(b: &[u8], elem: &Type) -> Value {
     }
     let len = i32::from_be_bytes(b[12..16].try_into().unwrap()) as usize;
     let mut pos = 20;
-    let mut out = Vec::with_capacity(len);
+    let mut out = Vec::with_capacity(len.min(b.len() / 4));
     for _ in 0..len {
         if pos + 4 > b.len() {
             break;
@@ -350,6 +360,17 @@ pub struct Db {
 
 pub type Rows = Vec<Value>;
 
+/// Many queries are built per request (filters, id lists), and each
+/// distinct text stays prepared on its connection (here and in Postgres)
+/// for as long as the connection lives. Start over past this many.
+const STATEMENT_CACHE_MAX: usize = 400;
+
+fn trim_statement_cache(client: &deadpool_postgres::Object) {
+    if client.statement_cache.size() > STATEMENT_CACHE_MAX {
+        client.statement_cache.clear();
+    }
+}
+
 fn pg_err(e: &tokio_postgres::Error) -> String {
     e.as_db_error().map(|d| d.message().to_string()).unwrap_or_else(|| e.to_string())
 }
@@ -378,6 +399,7 @@ impl Db {
     /// Rows as JSON objects; Err(message) on failure.
     pub async fn query(&self, sql: &str, params: &[P]) -> Result<Rows, String> {
         let client = self.client().await?;
+        trim_statement_cache(&client);
         let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
         let stmt = client.prepare_cached(sql).await.map_err(|e| {
             let m = pg_err(&e);
@@ -403,6 +425,7 @@ impl Db {
     /// Rows affected.
     pub async fn exec(&self, sql: &str, params: &[P]) -> Result<u64, String> {
         let client = self.client().await?;
+        trim_statement_cache(&client);
         let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
         let stmt = client.prepare_cached(sql).await.map_err(|e| pg_err(&e))?;
         client.execute(&stmt, &refs).await.map_err(|e| {
@@ -444,7 +467,7 @@ impl Db {
 
     pub async fn table_exists(&self, table: &str) -> bool {
         let key = table.to_string();
-        if let Some((t, v)) = self.exists_cache.lock().unwrap().get(&key) {
+        if let Some((t, v)) = self.exists_cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             if t.elapsed() < Duration::from_secs(60) {
                 return *v;
             }
@@ -453,7 +476,7 @@ impl Db {
             .opt("SELECT 1 AS present FROM information_schema.tables WHERE table_schema='public' AND table_name=$1 LIMIT 1", &[table.into()])
             .await
             .is_some();
-        self.exists_cache.lock().unwrap().insert(key, (Instant::now(), v));
+        self.exists_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (Instant::now(), v));
         v
     }
 

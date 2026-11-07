@@ -1,9 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["server", "core", "player", "player-web"]
+members = ["server", "core", "player", "player-web", "forms", "site-web"]
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 8
 strip = true
+

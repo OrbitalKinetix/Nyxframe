@@ -789,7 +789,13 @@ pub async fn media_picker(req: Req) -> R<Reply> {
         q.find("/media/").and_then(|i| q[i + 7..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok())
     });
     let mut s = crate::db::Sql::new();
-    let mut w = vec![format!("m.user_id={}", s.bind(u)), "m.deleted_at IS NULL".into(), "jsonb_array_length(COALESCE(m.tags::jsonb, '[]'::jsonb)) > 0".into()];
+    // `for=placement` (reuse categories and subcategories) lists every
+    // post; the default (reuse tags) only posts that have tags.
+    let placement = req.q("for").as_deref() == Some("placement");
+    let mut w = vec![format!("m.user_id={}", s.bind(u)), "m.deleted_at IS NULL".into()];
+    if !placement {
+        w.push("jsonb_array_length(COALESCE(m.tags::jsonb, '[]'::jsonb)) > 0".into());
+    }
     if let Some(d) = direct {
         w.push(format!("m.id={}", s.bind(d)));
     } else if !q.is_empty() {
@@ -806,13 +812,18 @@ pub async fn media_picker(req: Req) -> R<Reply> {
     }
     let (l, o) = (s.bind(limit + 1), s.bind(offset));
     let sql = format!(
-        "SELECT m.id, m.user_id, m.title, m.tags, m.media_kind, m.mime_type, m.original_filename, m.updated_at, m.created_at, m.visibility, m.is_adult, c.name AS category_name \
+        "SELECT m.id, m.user_id, m.title, m.tags, m.media_kind, m.mime_type, m.original_filename, m.updated_at, m.created_at, m.visibility, m.is_adult, m.category_id, c.name AS category_name \
          FROM media_items m JOIN categories c ON c.id = m.category_id WHERE {} ORDER BY m.created_at DESC, m.id DESC LIMIT {l} OFFSET {o}",
         w.join(" AND ")
     );
-    let rows = req.app.db.query(&sql, &s.params).await.map_err(crate::media::query_failed)?;
+    let mut rows = req.app.db.query(&sql, &s.params).await.map_err(crate::media::query_failed)?;
+    rows.truncate(limit as usize + 1);
     let adult = req.app.viewer_adult_allowed(Some(u)).await;
     let has_more = rows.len() as i64 > limit;
+    if placement {
+        rows.truncate(limit as usize);
+        crate::media::attach_subcategories(&req, &mut rows).await;
+    }
     let items: Vec<Value> = rows
         .into_iter()
         .take(limit as usize)
@@ -820,7 +831,13 @@ pub async fn media_picker(req: Req) -> R<Reply> {
             r["is_adult"] = json!(tobool(r.get("is_adult")));
             let tags = crate::util::json_list(r.get("tags"));
             crate::media::with_urls(&req, &mut r, adult);
-            json!({ "id": r["id"], "title": r["title"], "media_kind": r["media_kind"], "category_name": r["category_name"], "created_at": r["created_at"], "visibility": r["visibility"], "tags": tags, "thumb_url": r["thumb_url"] })
+            let mut out = json!({ "id": r["id"], "title": r["title"], "media_kind": r["media_kind"], "category_id": r["category_id"], "category_name": r["category_name"], "created_at": r["created_at"], "visibility": r["visibility"], "tags": tags, "thumb_url": r["thumb_url"] });
+            if placement {
+                for k in ["subcategory_names", "extra_categories", "extra_category_names"] {
+                    out[k] = if r[k].is_array() { r[k].clone() } else { json!([]) };
+                }
+            }
+            out
         })
         .collect();
     Ok(Reply::ok(json!({ "items": items, "has_more": has_more })))

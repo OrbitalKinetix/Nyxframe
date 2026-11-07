@@ -15,6 +15,211 @@
     return data;
   };
 
+  // The form rules (Rust, nyxframe-forms as WebAssembly), loaded once on
+  // first use. app.js uses the same loader.
+  let formsP = null;
+  window.nyxForms = () => (formsP ||= import("__FORMS_JS__").then(async (m) => { await m.default({ module_or_path: "__FORMS_WASM__" }); return m; }));
+
+  // ---- custom dropdowns ----
+  // Every <select> becomes a styled button and list; the select stays in
+  // the form (hidden) and keeps the value, so forms and scripts work as
+  // before (setting .value updates the button). Text inputs with
+  // data-suggest="<datalist id>" get the same list as typed suggestions,
+  // ranked by the Rust module, instead of the browser's own.
+  const chevron = '<svg class="nsel-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+  let openPop = null;
+  const closePop = () => { if (openPop) { const p = openPop; openPop = null; p.close(); } };
+  document.addEventListener("pointerdown", (e) => { if (openPop && !openPop.owns(e.target)) closePop(); }, true);
+  window.addEventListener("resize", closePop);
+  document.addEventListener("scroll", (e) => { if (openPop && !(e.target.closest && e.target.closest(".nsel-pop"))) openPop.place(); }, true);
+  const makePop = (anchor) => {
+    const pop = document.createElement("div");
+    pop.className = "nsel-pop";
+    pop.setAttribute("role", "listbox");
+    pop.id = `nsel-${Math.random().toString(36).slice(2, 9)}`;
+    (anchor.closest("dialog") || document.body).appendChild(pop);
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      const below = innerHeight - r.bottom - 12, above = r.top - 12;
+      const up = below < 220 && above > below;
+      const max = Math.max(140, Math.min(320, up ? above : below));
+      const inDialog = !!anchor.closest("dialog");
+      Object.assign(pop.style, { position: inDialog ? "fixed" : "absolute", minWidth: `${r.width}px`, maxHeight: `${max}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - Math.max(r.width, 200) - 8)) + (inDialog ? 0 : scrollX)}px`, top: `${(up ? r.top - 6 : r.bottom + 6) + (inDialog ? 0 : scrollY)}px`, transform: up ? "translateY(-100%)" : "" });
+    };
+    return { el: pop, place };
+  };
+
+  const enhanceSelect = (sel) => {
+    if (sel.dataset.nsel || sel.multiple || sel.size > 1) return;
+    sel.dataset.nsel = "1";
+    const wrap = document.createElement("div");
+    wrap.className = "nsel";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nsel-btn";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    const lab = sel.getAttribute("aria-label") || (sel.closest(".field") && sel.closest(".field").querySelector("label") ? sel.closest(".field").querySelector("label").textContent : "");
+    if (lab) btn.setAttribute("aria-label", lab);
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    wrap.appendChild(btn);
+    sel.classList.add("nsel-native");
+    sel.tabIndex = -1;
+    sel.setAttribute("aria-hidden", "true");
+    const opts = () => Array.from(sel.options);
+    const paint = () => {
+      const o = sel.options[sel.selectedIndex];
+      btn.innerHTML = `<span>${o ? o.textContent.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;")) : ""}</span>${chevron}`;
+      btn.disabled = sel.disabled;
+      btn.classList.toggle("placeholder", !!o && o.value === "");
+    };
+    // Setting .value / .selectedIndex from code updates the button too.
+    for (const prop of ["value", "selectedIndex"]) {
+      const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
+      Object.defineProperty(sel, prop, { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, v); paint(); } });
+    }
+    new MutationObserver(paint).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "selected"] });
+    sel.addEventListener("change", paint);
+    sel.form && sel.form.addEventListener("reset", () => setTimeout(paint));
+    let active = -1, pop = null, typed = "", typedAt = 0;
+    const choose = (i) => {
+      const o = opts()[i];
+      if (!o || o.disabled) return;
+      const changed = sel.selectedIndex !== i;
+      sel.selectedIndex = i;
+      if (changed) { sel.dispatchEvent(new Event("input", { bubbles: true })); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    };
+    const mark = () => {
+      if (!pop) return;
+      Array.from(pop.el.children).forEach((li, i) => { li.classList.toggle("active", i === active); li.setAttribute("aria-selected", String(i === sel.selectedIndex)); });
+      const li = pop.el.children[active];
+      if (li) { li.scrollIntoView({ block: "nearest" }); btn.setAttribute("aria-activedescendant", li.id); }
+    };
+    const close = () => { if (!pop) return; pop.el.remove(); pop = null; wrap.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); btn.removeAttribute("aria-activedescendant"); };
+    const open = () => {
+      if (sel.disabled) return;
+      closePop();
+      pop = makePop(btn);
+      btn.setAttribute("aria-controls", pop.el.id);
+      pop.el.innerHTML = opts().map((o, i) => `<div role="option" id="${pop.el.id}-${i}" class="nsel-opt${o.disabled ? " disabled" : ""}${i === sel.selectedIndex ? " on" : ""}" data-i="${i}">${o.textContent.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</div>`).join("");
+      pop.el.addEventListener("pointerdown", (e) => e.preventDefault());
+      pop.el.addEventListener("click", (e) => { const li = e.target.closest("[data-i]"); if (li) { choose(+li.dataset.i); closePop(); btn.focus(); } });
+      pop.el.addEventListener("pointermove", (e) => { const li = e.target.closest("[data-i]"); if (li && +li.dataset.i !== active) { active = +li.dataset.i; mark(); } });
+      active = Math.max(0, sel.selectedIndex);
+      wrap.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+      pop.place();
+      mark();
+      openPop = { close, owns: (t) => wrap.contains(t) || (pop && pop.el.contains(t)), place: () => pop && pop.place() };
+    };
+    btn.addEventListener("click", () => (pop ? closePop() : open()));
+    btn.addEventListener("keydown", (e) => {
+      const n = sel.options.length;
+      const step = (d) => { let i = active; for (let k = 0; k < n; k++) { i = (i + d + n) % n; if (!sel.options[i].disabled) break; } return i; };
+      if (!pop && ["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); open(); return; }
+      if (!pop) {
+        // Letters pick the next option starting with them, like a native select.
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+          typed = Date.now() - typedAt < 700 ? typed + e.key.toLowerCase() : e.key.toLowerCase(); typedAt = Date.now();
+          const i = opts().findIndex((o) => o.textContent.trim().toLowerCase().startsWith(typed));
+          if (i >= 0) choose(i);
+        }
+        return;
+      }
+      if (e.key === "ArrowDown") { e.preventDefault(); active = step(1); mark(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); active = step(-1); mark(); }
+      else if (e.key === "Home") { e.preventDefault(); active = 0; mark(); }
+      else if (e.key === "End") { e.preventDefault(); active = n - 1; mark(); }
+      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(active); closePop(); }
+      else if (e.key === "Escape" || e.key === "Tab") { closePop(); }
+      else if (e.key.length === 1) {
+        typed = Date.now() - typedAt < 700 ? typed + e.key.toLowerCase() : e.key.toLowerCase(); typedAt = Date.now();
+        const i = opts().findIndex((o) => o.textContent.trim().toLowerCase().startsWith(typed));
+        if (i >= 0) { active = i; mark(); }
+      }
+    });
+    // Clicking the field's label opens it, like a native select.
+    const field = sel.closest(".field");
+    const label = field && field.querySelector("label");
+    if (label && !label.contains(sel)) label.addEventListener("click", (e) => { e.preventDefault(); btn.focus(); });
+    paint();
+  };
+
+  // Suggestions for text inputs (data-suggest = datalist id).
+  const suggest = (inp) => {
+    let pop = null, items = [], active = -1;
+    const listValues = () => { const dl = document.getElementById(inp.dataset.suggest); return dl ? Array.from(dl.options).map((o) => o.value).filter(Boolean) : []; };
+    const close = () => { if (!pop) return; pop.el.remove(); pop = null; inp.setAttribute("aria-expanded", "false"); inp.removeAttribute("aria-activedescendant"); };
+    const mark = () => {
+      if (!pop) return;
+      Array.from(pop.el.children).forEach((li, i) => li.classList.toggle("active", i === active));
+      const li = pop.el.children[active];
+      if (li) { li.scrollIntoView({ block: "nearest" }); inp.setAttribute("aria-activedescendant", li.id); } else inp.removeAttribute("aria-activedescendant");
+    };
+    const pick = (v) => {
+      inp.value = v;
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+      closePop();
+    };
+    const render = async () => {
+      const all = listValues();
+      const F = await window.nyxForms().catch(() => null);
+      if (document.activeElement !== inp) return;
+      const used = inp.nyxExclude ? inp.nyxExclude() : [];
+      const pool = F ? all.filter((v) => !used.some((u) => F.same_name(u, v))) : all;
+      const q = inp.value;
+      const idx = F ? Array.from(F.rank(q, pool, 40)) : pool.map((_, i) => i).filter((i) => pool[i].toLowerCase().includes(q.trim().toLowerCase())).slice(0, 40);
+      items = idx.map((i) => pool[i]);
+      const exact = F && items.length === 1 && F.same_name(items[0], q) && items[0] === q.trim();
+      if (!items.length || exact) { close(); return; }
+      if (!pop) {
+        closePop();
+        pop = makePop(inp);
+        inp.setAttribute("aria-controls", pop.el.id);
+        inp.setAttribute("aria-expanded", "true");
+        pop.el.classList.add("suggest");
+        pop.el.addEventListener("pointerdown", (e) => e.preventDefault());
+        pop.el.addEventListener("click", (e) => { const li = e.target.closest("[data-i]"); if (li) pick(items[+li.dataset.i]); });
+        openPop = { close, owns: (t) => t === inp || (pop && pop.el.contains(t)), place: () => pop && pop.place() };
+      }
+      active = -1;
+      pop.el.innerHTML = items.map((v, i) => `<div role="option" id="${pop.el.id}-${i}" class="nsel-opt" data-i="${i}">${v.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</div>`).join("");
+      pop.place();
+    };
+    inp.setAttribute("role", "combobox");
+    inp.setAttribute("aria-autocomplete", "list");
+    inp.setAttribute("aria-expanded", "false");
+    inp.addEventListener("input", render);
+    inp.addEventListener("focus", render);
+    inp.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== inp && pop) closePop(); }, 120));
+    inp.addEventListener("keydown", (e) => {
+      if (!pop) { if (e.key === "ArrowDown") { e.preventDefault(); render(); } return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); active = Math.min(items.length - 1, active + 1); mark(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(-1, active - 1); mark(); }
+      else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(items[active]); }
+      else if (e.key === "Escape") { e.preventDefault(); closePop(); }
+      else if (e.key === "Tab") closePop();
+    });
+  };
+  const enhanceInput = (inp) => {
+    if (inp.dataset.nsug) return;
+    inp.dataset.nsug = "1";
+    if (inp.getAttribute("list")) { inp.dataset.suggest = inp.getAttribute("list"); inp.removeAttribute("list"); }
+    suggest(inp);
+  };
+  const enhance = (root) => {
+    if (!root.querySelectorAll) return;
+    if (root.matches && root.matches("select")) enhanceSelect(root);
+    root.querySelectorAll("select").forEach(enhanceSelect);
+    if (root.matches && root.matches("input[data-suggest], input[list]")) enhanceInput(root);
+    root.querySelectorAll("input[data-suggest], input[list]").forEach(enhanceInput);
+  };
+  enhance(document);
+  // Lists added later (rendered by scripts) get the same treatment.
+  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) enhance(n); }).observe(document.body, { childList: true, subtree: true });
+
   // ---- no right-click, no developer-tools shortcuts ----
   // Text fields keep their menu (paste on phones needs it).
   const editable = (t) => t && t.closest && t.closest("input, textarea, [contenteditable=true]");
@@ -108,6 +313,16 @@
       import("__PLAYER_JS__").then((m) => m.attachBackground(hv, hv.dataset.stream)).then(() => hv.play().catch(() => {})).catch(() => {});
     }, 900);
   }
+
+  // ---- timestamps and chapters jump the player ----
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("[data-seek]");
+    if (!a || !window.nyxPlayer) return;
+    e.preventDefault();
+    window.nyxPlayer.seekTo(+a.dataset.seek, true);
+    const stage = $(".theatre");
+    if (stage && stage.getBoundingClientRect().top < -100) stage.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   // ---- like / bookmark ----
   $$("[data-toggle]").forEach((b) => b.addEventListener("click", async () => {

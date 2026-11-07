@@ -207,8 +207,8 @@ pub async fn media_detail(req: Req) -> R<Reply> {
         None => vec![],
     };
     decode_media_row(&req, &mut item, adult);
-    let external = crate::external_comments::load(&req.app, id).await;
-    Ok(Reply::ok(json!({ "media": item, "comments": comments, "reactions": reactions, "similar": similar, "personal_tags": ptags, "external_comments": external })))
+    let (external, about) = tokio::join!(crate::external_comments::load(&req.app, id), crate::external_comments::load_about(&req.app, id));
+    Ok(Reply::ok(json!({ "media": item, "comments": comments, "reactions": reactions, "similar": similar, "personal_tags": ptags, "external_comments": external, "external_description": about })))
 }
 
 pub async fn viewing_heartbeat(req: Req) -> R<Reply> {
@@ -505,12 +505,12 @@ pub fn normalize_source_url(v: Option<&Value>) -> Result<Option<String>, String>
 
 /// perform_update_media: Err((status, detail)) or the refreshed raw row.
 pub async fn perform_update(req: &Req, id: i64, owner: i64, p: &Value) -> Result<Value, (u16, String)> {
-    let squash = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = cut(&squash(vstr(p.get("title")).unwrap_or_default()), 160);
+    let title = nyxframe_forms::clean_title(&vstr(p.get("title")).unwrap_or_default());
     if title.is_empty() {
         return Err((400, "Title is required.".into()));
     }
-    let description = cut(&squash(vstr(p.get("description")).unwrap_or_default()), 2000);
+    // Keep the description's line breaks (paragraphs, chapter lists).
+    let description = cut(&nyxframe_forms::clean_multiline(&vstr(p.get("description")).unwrap_or_default()), 2000);
     let mut tags: Vec<String> = Vec::new();
     for raw in p.get("tags").and_then(Value::as_array).into_iter().flatten() {
         let t: String = vstr(Some(raw)).unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c)).collect();
@@ -535,7 +535,39 @@ pub async fn perform_update(req: &Req, id: i64, owner: i64, p: &Value) -> Result
         names = media::normalize_subcategory_names(Some(&json!([p["subcategory_name"]])));
     }
     let db = &req.app.db;
-    let subs = media::resolve_subcategory_ids(db, category_id, ids, names, owner).await.map_err(|e| (400, e))?;
+    // Owner check first: resolving names below can create categories.
+    let row = db
+        .opt("SELECT user_id, title, description, tags, category_id, visibility, is_adult, media_kind FROM media_items WHERE id=$1 AND deleted_at IS NULL", &[id.into()])
+        .await
+        .ok_or((404, "Media not found.".to_string()))?;
+    if row.i("user_id") != Some(owner) {
+        return Err((403, "Only the uploader can edit this post.".into()));
+    }
+    let main_name = db.opt("SELECT name FROM categories WHERE id=$1", &[category_id.into()]).await.and_then(|r| r.s("name")).ok_or((400, "Category does not exist.".to_string()))?;
+    let sub_names: Vec<String> = p.get("subcategory_names").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    if let Some(e) = nyxframe_forms::placement_error(&[main_name], &sub_names) {
+        return Err((400, e));
+    }
+    // Subcategories change only when the request mentions them; otherwise
+    // they stay (and go when the main category changes, as they belong to it).
+    let mentions_subs = ["subcategory_ids", "subcategory_id", "subcategory_names", "subcategory_name"].iter().any(|k| p.get(*k).is_some());
+    let subs = if mentions_subs {
+        Some(media::resolve_subcategory_ids(db, category_id, ids, names, owner).await.map_err(|e| (400, e))?)
+    } else if row.i("category_id") != Some(category_id) {
+        Some(vec![])
+    } else {
+        None
+    };
+    // Extra categories change only when the request mentions them (older
+    // app builds don't know about them).
+    let extra_cats = if p.get("extra_category_ids").is_some() || p.get("extra_category_names").is_some() {
+        let kind = if row.s("media_kind").as_deref() == Some("video") { "video" } else { "image" };
+        let ids = media::normalize_category_ids(p.get("extra_category_ids"));
+        let names = media::normalize_category_names(p.get("extra_category_names"));
+        Some(media::resolve_extra_categories(db, category_id, ids, names, kind, owner).await.map_err(|e| (400, e))?)
+    } else {
+        None
+    };
     let visibility = vstr(p.get("visibility")).unwrap_or_else(|| "public".into()).to_lowercase();
     if !matches!(visibility.as_str(), "public" | "unlisted" | "private") {
         return Err((400, "Visibility must be public, unlisted, or private.".into()));
@@ -565,13 +597,6 @@ pub async fn perform_update(req: &Req, id: i64, owner: i64, p: &Value) -> Result
             }
             extra.push_str(&format!(", publish_at=({}::text)::timestamptz AT TIME ZONE 'UTC'", q.bind(cut(&when, 40))));
         }
-    }
-    let row = db
-        .opt("SELECT user_id, title, description, tags, category_id, visibility, is_adult FROM media_items WHERE id=$1 AND deleted_at IS NULL", &[id.into()])
-        .await
-        .ok_or((404, "Media not found.".to_string()))?;
-    if row.i("user_id") != Some(owner) {
-        return Err((403, "Only the uploader can edit this post.".into()));
     }
     let new_tags = json!(tags).to_string();
     let mut changes = Map::new();
@@ -604,7 +629,12 @@ pub async fn perform_update(req: &Req, id: i64, owner: i64, p: &Value) -> Result
          moderated_at=CASE WHEN {adult} THEN CURRENT_TIMESTAMP ELSE moderated_at END{extra} WHERE id={wid} AND user_id={wown}"
     );
     db.exec(&sql, &q.params).await.map_err(|e| (500, format!("Could not update media: {e}")))?;
-    media::write_subcategories(db, id, &subs).await;
+    if let Some(subs) = &subs {
+        media::write_subcategories(db, id, subs).await;
+    }
+    if let Some(extra) = &extra_cats {
+        media::write_extra_categories(db, id, extra).await;
+    }
     if !changes.is_empty() {
         let _ = db.exec("INSERT INTO media_edit_history (media_id, editor_id, changes) VALUES ($1, $2, $3)", &[id.into(), owner.into(), Value::Object(changes).to_string().into()]).await;
     }

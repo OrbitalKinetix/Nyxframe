@@ -1716,6 +1716,7 @@ dependencies = [
  "bytes",
  "chrono",
  "deadpool-postgres",
+ "flate2",
  "futures-util",
  "hex",
  "hkdf",
@@ -1726,6 +1727,8 @@ dependencies = [
  "mimalloc",
  "mime_guess",
  "multer",
+ "nyxframe-forms",
+ "nyxframe-player",
  "p256",
  "pbkdf2",
  "postgres-types",
@@ -1760,6 +1763,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyxframe-forms"
+version = "1.0.0"
+
+[[package]]
 name = "nyxframe-player"
 version = "1.0.0"
 
@@ -1769,6 +1776,14 @@ version = "1.0.0"
 dependencies = [
  "js-sys",
  "nyxframe-player",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nyxframe-site-web"
+version = "1.0.0"
+dependencies = [
+ "nyxframe-forms",
  "wasm-bindgen",
 ]
 

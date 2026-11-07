@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 pub struct Asset {
-    pub body: Vec<u8>,
+    pub body: bytes::Bytes,
     pub ctype: &'static str,
     pub version: String,
 }
@@ -22,12 +22,12 @@ static ASSETS: LazyLock<HashMap<&'static str, Asset>> = LazyLock::new(|| {
     let mut m: HashMap<&'static str, Asset> = HashMap::new();
     for (name, body, ctype) in icons() {
         let v = version(&body);
-        m.insert(name, Asset { body, ctype, version: v });
+        m.insert(name, Asset { body: body.into(), ctype, version: v });
     }
     let mut add = |name: &'static str, body: Vec<u8>, ctype: &'static str| -> String {
         let v = version(&body);
         let url = format!("/site/a/{name}?v={v}");
-        m.insert(name, Asset { body, ctype, version: v });
+        m.insert(name, Asset { body: body.into(), ctype, version: v });
         url
     };
     const JS: &str = "application/javascript; charset=utf-8";
@@ -45,9 +45,12 @@ static ASSETS: LazyLock<HashMap<&'static str, Asset>> = LazyLock::new(|| {
     let engine = add("nyxframe_player_web.js", include_bytes!("../../static/player/nyxframe_player_web.js").to_vec(), JS);
     let player = include_str!("../../static/player/nyx-player.js").replace("__ENGINE_JS__", &engine).replace("__ENGINE_WASM__", &wasm);
     let player = add("nyx-player.js", player.into_bytes(), JS);
-    let site_js = include_str!("../../static/site.js").replace("__PLAYER_JS__", &player);
+    let forms_wasm = add("nyxframe_site_web_bg.wasm", include_bytes!("../../static/site/nyxframe_site_web_bg.wasm").to_vec(), "application/wasm");
+    let forms_js = add("nyxframe_site_web.js", include_bytes!("../../static/site/nyxframe_site_web.js").to_vec(), JS);
+    let fill = |src: &str| src.replace("__PLAYER_JS__", &player).replace("__FORMS_JS__", &forms_js).replace("__FORMS_WASM__", &forms_wasm);
+    let site_js = fill(include_str!("../../static/site.js"));
     add("site.js", site_js.into_bytes(), JS);
-    let app_js = include_str!("../../static/app.js").replace("__PLAYER_JS__", &player);
+    let app_js = fill(include_str!("../../static/app.js"));
     add("app.js", app_js.into_bytes(), JS);
     m
 });
@@ -122,5 +125,5 @@ pub async fn serve(req: Req) -> R<Reply> {
     let Some(a) = ASSETS.get(name) else { return Err(Reply::err(404, "Not found")) };
     let current = req.q("v").as_deref() == Some(a.version.as_str());
     let cc = if current { "public, max-age=31536000, immutable" } else { "public, max-age=60" };
-    Ok(Reply { status: 200, payload: Payload::Bytes(a.body.clone(), a.ctype.into()), headers: vec![("Cache-Control".into(), cc.into()), ("ETag".into(), format!("\"{}\"", a.version))] })
+    Ok(Reply { status: 200, payload: Payload::Static(a.body.clone(), a.ctype.into()), headers: vec![("Cache-Control".into(), cc.into()), ("ETag".into(), format!("\"{}\"", a.version))] })
 }

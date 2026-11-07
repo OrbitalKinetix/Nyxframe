@@ -493,16 +493,19 @@ fn filename_subject_text(filename: &str) -> String {
             stem.truncate(i);
         }
     }
+    // Case-insensitive replace of an ASCII pattern. Compares bytes of `s`
+    // itself: indexing a lowercased copy with `s`'s offsets breaks (and
+    // panics) when lowercasing changes a character's length, like "İ".
     let ci_replace = |s: &str, pat: &str| -> String {
-        let low = s.to_lowercase();
-        let mut out = String::new();
+        let (b, p) = (s.as_bytes(), pat.as_bytes());
+        let mut out = String::with_capacity(s.len());
         let mut i = 0;
         while i < s.len() {
-            if low[i..].starts_with(pat) {
+            if b.len() - i >= p.len() && b[i..i + p.len()].eq_ignore_ascii_case(p) {
                 out.push(' ');
-                i += pat.len();
+                i += p.len();
             } else {
-                let ch = s[i..].chars().next().unwrap();
+                let Some(ch) = s[i..].chars().next() else { break };
                 out.push(ch);
                 i += ch.len_utf8();
             }
@@ -1430,6 +1433,14 @@ pub async fn analyze(http: &reqwest::Client, s: &Settings, i: AnalyzeInput<'_>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn odd_case_filenames_dont_panic() {
+        for name in ["İSTANBUL_Final.mp4", "ẞtraße upscaled.png", "ǅungla AI_Enhanced 4k.jpg", "ΣΊΣΥΦΟΣ_compressed.webp"] {
+            let _ = filename_subject_text(name);
+            let _ = heuristic(name, "video/mp4", "video", "", "", &[], None);
+        }
+    }
+
     #[test]
     fn booru() {
         let b = parse_booru("__tokisaki_kurumi_date_a_live_drawn_by_someone__abc123.jpg").unwrap();

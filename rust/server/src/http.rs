@@ -276,6 +276,8 @@ pub enum Payload {
     Json(Value),
     Html(String),
     Bytes(Vec<u8>, String),
+    /// Shared bytes (embedded assets): sent without copying.
+    Static(Bytes, String),
     Stream(Body, String),
     Empty,
 }
@@ -340,6 +342,7 @@ impl IntoResponse for Reply {
             }
             Payload::Html(h) => (Body::from(h), "text/html; charset=utf-8".to_string()),
             Payload::Bytes(b, c) => (Body::from(b), c),
+            Payload::Static(b, c) => (Body::from(b), c),
             Payload::Stream(b, c) => (b, c),
             Payload::Empty => (Body::empty(), "application/json".to_string()),
         };
@@ -364,6 +367,72 @@ impl IntoResponse for Reply {
 
 /// `?`-style early return for handlers: Err carries the Reply.
 pub type R<T> = Result<T, Reply>;
+
+// ---- compression ---------------------------------------------------------------------------------
+fn accepts_gzip(h: &HeaderMap) -> bool {
+    h.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| {
+        v.split(',').any(|p| {
+            let mut it = p.trim().split(';');
+            let name = it.next().unwrap_or("").trim();
+            let q0 = it.any(|x| x.trim().replace(' ', "") == "q=0");
+            (name.eq_ignore_ascii_case("gzip") || name == "*") && !q0
+        })
+    })
+}
+
+/// Text worth compressing (never video, images or ranges).
+fn compressible(ctype: &str) -> bool {
+    let t = ctype.split(';').next().unwrap_or("").trim();
+    t.starts_with("text/") || matches!(t, "application/json" | "application/javascript" | "application/xml" | "application/rss+xml" | "application/atom+xml" | "application/manifest+json" | "application/wasm" | "image/svg+xml" | "application/vnd.apple.mpegurl" | "image/x-icon")
+}
+
+/// Gzips a whole (non-streamed) text response between 1 KB and 8 MB, so
+/// pages, JSON and scripts cross the tunnel to Cloudflare at a fraction of
+/// their size. Streams (files, video ranges) pass through untouched.
+async fn gzip_response(resp: Response) -> Response {
+    use axum::body::HttpBody as _;
+    let status = resp.status();
+    let h = resp.headers();
+    let eligible = status == StatusCode::OK
+        && !h.contains_key(header::CONTENT_ENCODING)
+        && !h.contains_key(header::CONTENT_RANGE)
+        && h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(compressible);
+    let size = resp.body().size_hint().exact();
+    if !eligible || !size.is_some_and(|n| (1024..=8 * 1024 * 1024).contains(&n)) {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 8 * 1024 * 1024 + 1).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    let squeeze = move |b: Bytes| -> Option<Vec<u8>> {
+        use std::io::Write;
+        let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(b.len() / 3), flate2::Compression::new(5));
+        enc.write_all(&b).ok()?;
+        enc.finish().ok()
+    };
+    let packed = if bytes.len() > 256 * 1024 {
+        let b = bytes.clone();
+        tokio::task::spawn_blocking(move || squeeze(b)).await.ok().flatten()
+    } else {
+        squeeze(bytes.clone())
+    };
+    match packed.filter(|p| p.len() < bytes.len()) {
+        Some(p) => {
+            parts.headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            parts.headers.remove(header::CONTENT_LENGTH);
+            parts.headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            // A strong ETag names the uncompressed bytes.
+            if let Some(tag) = parts.headers.get(header::ETAG).and_then(|v| v.to_str().ok()).filter(|t| t.starts_with('"')).map(|t| format!("W/{t}")) {
+                if let Ok(v) = HeaderValue::from_str(&tag) {
+                    parts.headers.insert(header::ETAG, v);
+                }
+            }
+            Response::from_parts(parts, Body::from(p))
+        }
+        None => Response::from_parts(parts, Body::from(bytes)),
+    }
+}
 
 // ---- middleware --------------------------------------------------------------------------------
 fn origin_allowed(app: &App, origin: &str) -> bool {
@@ -396,8 +465,12 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let is_ws = req.headers().get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
+    let gzip_ok = accepts_gzip(req.headers());
 
     let mut resp = if method == Method::OPTIONS { Response::builder().status(204).body(Body::empty()).unwrap() } else { next.run(req).await };
+    if gzip_ok && method != Method::HEAD && !is_ws {
+        resp = gzip_response(resp).await;
+    }
     let h = resp.headers_mut();
     h.insert("Strict-Transport-Security", HeaderValue::from_static("max-age=31536000; includeSubDomains; preload"));
     h.insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
@@ -408,7 +481,7 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     if origin_allowed(&app, &origin) {
         h.insert("Access-Control-Allow-Origin", HeaderValue::from_str(&origin).unwrap_or(HeaderValue::from_static("null")));
         h.insert("Access-Control-Allow-Credentials", HeaderValue::from_static("true"));
-        h.insert(header::VARY, HeaderValue::from_static("Origin"));
+        h.append(header::VARY, HeaderValue::from_static("Origin"));
     }
     h.insert("Access-Control-Allow-Methods", HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
     h.insert("Access-Control-Allow-Headers", HeaderValue::from_static("Authorization, Content-Type"));

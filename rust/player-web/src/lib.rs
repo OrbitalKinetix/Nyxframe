@@ -8,7 +8,7 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use nyxframe_player::abr::Abr;
 use nyxframe_player::m3u8::{self, MediaPlaylist, Variant};
 use nyxframe_player::transmux::Transmuxer;
-use nyxframe_player::{music, policy, vtt};
+use nyxframe_player::{chapters, music, policy, vtt};
 use wasm_bindgen::prelude::*;
 
 fn set(o: &Object, k: &str, v: impl Into<JsValue>) {
@@ -293,6 +293,99 @@ pub fn finished(position: f64, duration: f64) -> bool {
 #[wasm_bindgen]
 pub fn format_time(seconds: f64) -> String {
     policy::format_time(seconds)
+}
+
+/// One step up (`dir` > 0) or down the speed ladder.
+#[wasm_bindgen]
+pub fn step_speed(current: f64, dir: i32) -> f64 {
+    policy::step_speed(current, dir)
+}
+
+/// The speed ladder for the menu.
+#[wasm_bindgen]
+pub fn speeds() -> Vec<f64> {
+    policy::SPEEDS.to_vec()
+}
+
+#[wasm_bindgen]
+pub fn hold_speed() -> f64 {
+    policy::HOLD_SPEED
+}
+
+#[wasm_bindgen]
+pub fn frame_seconds(fps: f64) -> f64 {
+    policy::frame_seconds(fps)
+}
+
+#[wasm_bindgen]
+pub fn estimate_fps(frames: f64, seconds: f64) -> f64 {
+    policy::estimate_fps(frames, seconds)
+}
+
+/// A-B repeat: the time to jump back to, or -1.
+#[wasm_bindgen]
+pub fn ab_jump(position: f64, a: f64, b: f64) -> f64 {
+    policy::ab_jump(position, a, b).unwrap_or(-1.0)
+}
+
+#[wasm_bindgen]
+pub fn skip_amount(repeats: u32) -> f64 {
+    policy::skip_amount(repeats)
+}
+
+/// A video's chapters (from its description, worked out by the server or
+/// parsed here from text).
+#[wasm_bindgen]
+pub struct Chapters {
+    list: Vec<chapters::Chapter>,
+}
+
+#[wasm_bindgen]
+impl Chapters {
+    /// From parallel lists of start times and titles.
+    #[wasm_bindgen(constructor)]
+    pub fn new(starts: Vec<f64>, titles: Vec<String>) -> Chapters {
+        let mut list: Vec<chapters::Chapter> = starts.into_iter().zip(titles).map(|(start, title)| chapters::Chapter { start, title }).collect();
+        list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        Chapters { list }
+    }
+
+    /// Parsed from description text.
+    pub fn parse(text: &str) -> Chapters {
+        Chapters { list: chapters::parse(text) }
+    }
+
+    /// Keep only the chapters that fit a video this long.
+    pub fn fit(&mut self, duration: f64) {
+        self.list = chapters::fit(std::mem::take(&mut self.list), duration);
+    }
+
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn start(&self, index: usize) -> f64 {
+        self.list.get(index).map_or(0.0, |c| c.start)
+    }
+
+    pub fn title(&self, index: usize) -> String {
+        self.list.get(index).map(|c| c.title.clone()).unwrap_or_default()
+    }
+
+    /// Chapter playing at `time`, or -1.
+    pub fn at(&self, time: f64) -> i32 {
+        chapters::at(&self.list, time).map_or(-1, |i| i as i32)
+    }
+
+    /// Start of the next chapter, or -1.
+    pub fn next_start(&self, time: f64) -> f64 {
+        chapters::next_start(&self.list, time).unwrap_or(-1.0)
+    }
+
+    /// Start of this chapter (or the previous one near its start), or -1.
+    pub fn previous_start(&self, time: f64) -> f64 {
+        chapters::previous_start(&self.list, time).unwrap_or(-1.0)
+    }
 }
 
 /// Background music queue and volume rules (shared with the apps).

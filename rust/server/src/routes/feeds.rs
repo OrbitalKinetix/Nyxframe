@@ -49,7 +49,7 @@ pub async fn category(req: Req) -> R<Reply> {
     let slug = strip_xml(&req.p("file"));
     let Some(c) = req.app.db.opt("SELECT id, name FROM categories WHERE slug=$1", &[slug.as_str().into()]).await else { return Err(not_found("Category not found.")) };
     let name = c.s("name").unwrap_or_default();
-    let rows = req.app.db.all(&format!("{SELECT} WHERE {PUBLIC} AND m.category_id=$1 ORDER BY m.created_at DESC LIMIT 50"), &[c.i("id").unwrap_or(0).into()]).await;
+    let rows = req.app.db.all(&format!("{SELECT} WHERE {PUBLIC} AND {} ORDER BY m.created_at DESC LIMIT 50", crate::media::in_category("$1")), &[c.i("id").unwrap_or(0).into()]).await;
     Ok(feed(&req.origin(), &format!("Nyxframe: {name}"), &format!("Recent public uploads in {name}"), &format!("/feed/category/{slug}.xml"), &rows))
 }
 

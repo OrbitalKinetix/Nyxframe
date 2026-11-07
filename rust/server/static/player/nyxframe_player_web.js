@@ -37,9 +37,7 @@ function takeObject(idx) {
     return ret;
 }
 
-const cachedTextDecoder = (typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }) : { decode: () => { throw Error('TextDecoder not available') } } );
-
-if (typeof TextDecoder !== 'undefined') { cachedTextDecoder.decode(); };
+let WASM_VECTOR_LEN = 0;
 
 let cachedUint8ArrayMemory0 = null;
 
@@ -49,73 +47,6 @@ function getUint8ArrayMemory0() {
     }
     return cachedUint8ArrayMemory0;
 }
-
-function getStringFromWasm0(ptr, len) {
-    ptr = ptr >>> 0;
-    return cachedTextDecoder.decode(getUint8ArrayMemory0().subarray(ptr, ptr + len));
-}
-/**
- * Where to start playing given a saved position.
- * @param {number} saved
- * @param {number} duration
- * @returns {number}
- */
-export function resume_position(saved, duration) {
-    const ret = wasm.resume_position(saved, duration);
-    return ret;
-}
-
-/**
- * @param {number} position
- * @param {number} last_saved
- * @param {boolean} playing
- * @returns {boolean}
- */
-export function should_save(position, last_saved, playing) {
-    const ret = wasm.should_save(position, last_saved, playing);
-    return ret !== 0;
-}
-
-/**
- * @param {number} position
- * @param {number} duration
- * @returns {boolean}
- */
-export function finished(position, duration) {
-    const ret = wasm.finished(position, duration);
-    return ret !== 0;
-}
-
-let cachedDataViewMemory0 = null;
-
-function getDataViewMemory0() {
-    if (cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined && cachedDataViewMemory0.buffer !== wasm.memory.buffer)) {
-        cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
-    }
-    return cachedDataViewMemory0;
-}
-/**
- * @param {number} seconds
- * @returns {string}
- */
-export function format_time(seconds) {
-    let deferred1_0;
-    let deferred1_1;
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-        wasm.format_time(retptr, seconds);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        deferred1_0 = r0;
-        deferred1_1 = r1;
-        return getStringFromWasm0(r0, r1);
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
-        wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
-    }
-}
-
-let WASM_VECTOR_LEN = 0;
 
 const cachedTextEncoder = (typeof TextEncoder !== 'undefined' ? new TextEncoder('utf-8') : { encode: () => { throw Error('TextEncoder not available') } } );
 
@@ -175,11 +106,313 @@ function isLikeNone(x) {
     return x === undefined || x === null;
 }
 
+let cachedDataViewMemory0 = null;
+
+function getDataViewMemory0() {
+    if (cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined && cachedDataViewMemory0.buffer !== wasm.memory.buffer)) {
+        cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
+    }
+    return cachedDataViewMemory0;
+}
+
+const cachedTextDecoder = (typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }) : { decode: () => { throw Error('TextDecoder not available') } } );
+
+if (typeof TextDecoder !== 'undefined') { cachedTextDecoder.decode(); };
+
+function getStringFromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return cachedTextDecoder.decode(getUint8ArrayMemory0().subarray(ptr, ptr + len));
+}
+/**
+ * Where to start playing given a saved position.
+ * @param {number} saved
+ * @param {number} duration
+ * @returns {number}
+ */
+export function resume_position(saved, duration) {
+    const ret = wasm.resume_position(saved, duration);
+    return ret;
+}
+
+/**
+ * @param {number} position
+ * @param {number} last_saved
+ * @param {boolean} playing
+ * @returns {boolean}
+ */
+export function should_save(position, last_saved, playing) {
+    const ret = wasm.should_save(position, last_saved, playing);
+    return ret !== 0;
+}
+
+/**
+ * @param {number} position
+ * @param {number} duration
+ * @returns {boolean}
+ */
+export function finished(position, duration) {
+    const ret = wasm.finished(position, duration);
+    return ret !== 0;
+}
+
+/**
+ * @param {number} seconds
+ * @returns {string}
+ */
+export function format_time(seconds) {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.format_time(retptr, seconds);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred1_0 = r0;
+        deferred1_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_3(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * One step up (`dir` > 0) or down the speed ladder.
+ * @param {number} current
+ * @param {number} dir
+ * @returns {number}
+ */
+export function step_speed(current, dir) {
+    const ret = wasm.step_speed(current, dir);
+    return ret;
+}
+
+let cachedFloat64ArrayMemory0 = null;
+
+function getFloat64ArrayMemory0() {
+    if (cachedFloat64ArrayMemory0 === null || cachedFloat64ArrayMemory0.byteLength === 0) {
+        cachedFloat64ArrayMemory0 = new Float64Array(wasm.memory.buffer);
+    }
+    return cachedFloat64ArrayMemory0;
+}
+
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+/**
+ * The speed ladder for the menu.
+ * @returns {Float64Array}
+ */
+export function speeds() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.speeds(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export_3(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @returns {number}
+ */
+export function hold_speed() {
+    const ret = wasm.hold_speed();
+    return ret;
+}
+
+/**
+ * @param {number} fps
+ * @returns {number}
+ */
+export function frame_seconds(fps) {
+    const ret = wasm.frame_seconds(fps);
+    return ret;
+}
+
+/**
+ * @param {number} frames
+ * @param {number} seconds
+ * @returns {number}
+ */
+export function estimate_fps(frames, seconds) {
+    const ret = wasm.estimate_fps(frames, seconds);
+    return ret;
+}
+
+/**
+ * A-B repeat: the time to jump back to, or -1.
+ * @param {number} position
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ */
+export function ab_jump(position, a, b) {
+    const ret = wasm.ab_jump(position, a, b);
+    return ret;
+}
+
+/**
+ * @param {number} repeats
+ * @returns {number}
+ */
+export function skip_amount(repeats) {
+    const ret = wasm.skip_amount(repeats);
+    return ret;
+}
+
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
+}
+
+function passArrayF64ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 8, 8) >>> 0;
+    getFloat64ArrayMemory0().set(arg, ptr / 8);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayJsValueToWasm0(array, malloc) {
+    const ptr = malloc(array.length * 4, 4) >>> 0;
+    const mem = getDataViewMemory0();
+    for (let i = 0; i < array.length; i++) {
+        mem.setUint32(ptr + 4 * i, addHeapObject(array[i]), true);
+    }
+    WASM_VECTOR_LEN = array.length;
+    return ptr;
+}
+
+const ChaptersFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_chapters_free(ptr >>> 0, 1));
+/**
+ * A video's chapters (from its description, worked out by the server or
+ * parsed here from text).
+ */
+export class Chapters {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(Chapters.prototype);
+        obj.__wbg_ptr = ptr;
+        ChaptersFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ChaptersFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_chapters_free(ptr, 0);
+    }
+    /**
+     * Start of the next chapter, or -1.
+     * @param {number} time
+     * @returns {number}
+     */
+    next_start(time) {
+        const ret = wasm.chapters_next_start(this.__wbg_ptr, time);
+        return ret;
+    }
+    /**
+     * Start of this chapter (or the previous one near its start), or -1.
+     * @param {number} time
+     * @returns {number}
+     */
+    previous_start(time) {
+        const ret = wasm.chapters_previous_start(this.__wbg_ptr, time);
+        return ret;
+    }
+    /**
+     * Chapter playing at `time`, or -1.
+     * @param {number} time
+     * @returns {number}
+     */
+    at(time) {
+        const ret = wasm.chapters_at(this.__wbg_ptr, time);
+        return ret;
+    }
+    /**
+     * Keep only the chapters that fit a video this long.
+     * @param {number} duration
+     */
+    fit(duration) {
+        wasm.chapters_fit(this.__wbg_ptr, duration);
+    }
+    /**
+     * @returns {number}
+     */
+    len() {
+        const ret = wasm.chapters_len(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * From parallel lists of start times and titles.
+     * @param {Float64Array} starts
+     * @param {string[]} titles
+     */
+    constructor(starts, titles) {
+        const ptr0 = passArrayF64ToWasm0(starts, wasm.__wbindgen_export_1);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayJsValueToWasm0(titles, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.chapters_new(ptr0, len0, ptr1, len1);
+        this.__wbg_ptr = ret >>> 0;
+        ChaptersFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Parsed from description text.
+     * @param {string} text
+     * @returns {Chapters}
+     */
+    static parse(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.chapters_parse(ptr0, len0);
+        return Chapters.__wrap(ret);
+    }
+    /**
+     * @param {number} index
+     * @returns {number}
+     */
+    start(index) {
+        const ret = wasm.chapters_start(this.__wbg_ptr, index);
+        return ret;
+    }
+    /**
+     * @param {number} index
+     * @returns {string}
+     */
+    title(index) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.chapters_title(retptr, this.__wbg_ptr, index);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_3(deferred1_0, deferred1_1, 1);
+        }
+    }
 }
 
 const EngineFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -223,7 +456,7 @@ export class Engine {
             return getStringFromWasm0(r0, r1);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+            wasm.__wbindgen_export_3(deferred1_0, deferred1_1, 1);
         }
     }
     /**
@@ -235,9 +468,9 @@ export class Engine {
      * @param {string | null} [final_url]
      */
     set_playlist(variant, text, final_url) {
-        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         const len0 = WASM_VECTOR_LEN;
-        var ptr1 = isLikeNone(final_url) ? 0 : passStringToWasm0(final_url, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        var ptr1 = isLikeNone(final_url) ? 0 : passStringToWasm0(final_url, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         var len1 = WASM_VECTOR_LEN;
         wasm.engine_set_playlist(this.__wbg_ptr, variant, ptr0, len0, ptr1, len1);
     }
@@ -247,7 +480,7 @@ export class Engine {
      * @returns {number}
      */
     quality_index(name) {
-        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.engine_quality_index(this.__wbg_ptr, ptr0, len0);
         return ret;
@@ -275,9 +508,9 @@ export class Engine {
      * @param {string} base
      */
     load_thumbnails(text, base) {
-        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passStringToWasm0(base, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        const ptr1 = passStringToWasm0(base, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         const len1 = WASM_VECTOR_LEN;
         wasm.engine_load_thumbnails(this.__wbg_ptr, ptr0, len0, ptr1, len1);
     }
@@ -303,9 +536,9 @@ export class Engine {
      * @param {string} master_text
      */
     constructor(master_url, master_text) {
-        const ptr0 = passStringToWasm0(master_url, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        const ptr0 = passStringToWasm0(master_url, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passStringToWasm0(master_text, wasm.__wbindgen_export_2, wasm.__wbindgen_export_3);
+        const ptr1 = passStringToWasm0(master_text, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
         const len1 = WASM_VECTOR_LEN;
         const ret = wasm.engine_new(ptr0, len0, ptr1, len1);
         this.__wbg_ptr = ret >>> 0;
@@ -341,7 +574,7 @@ export class Engine {
     push(bytes, variant, index) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_export_2);
+            const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_export_1);
             const len0 = WASM_VECTOR_LEN;
             wasm.engine_push(retptr, this.__wbg_ptr, ptr0, len0, variant, index);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
@@ -561,6 +794,14 @@ function __wbg_get_imports() {
     imports.wbg.__wbindgen_object_drop_ref = function(arg0) {
         takeObject(arg0);
     };
+    imports.wbg.__wbindgen_string_get = function(arg0, arg1) {
+        const obj = getObject(arg1);
+        const ret = typeof(obj) === 'string' ? obj : undefined;
+        var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        var len1 = WASM_VECTOR_LEN;
+        getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
+        getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
+    };
     imports.wbg.__wbindgen_string_new = function(arg0, arg1) {
         const ret = getStringFromWasm0(arg0, arg1);
         return addHeapObject(ret);
@@ -580,6 +821,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     __wbg_init.__wbindgen_wasm_module = module;
     cachedDataViewMemory0 = null;
+    cachedFloat64ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
 
 

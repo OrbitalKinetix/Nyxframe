@@ -1,17 +1,20 @@
-//! Comments imported from a post's original source. For a post whose
-//! source link is a YouTube video, the video's top comments (and a few
-//! replies each) are fetched with yt-dlp and kept as a JSON file next to the
-//! other per-post caches. Pages and the API show them after the post's own
-//! comments, credited to the YouTube author. They're refreshed every few
-//! days; nothing is written to the comments table, so they never count
-//! towards notifications or trending.
+//! Comments and the description imported from a post's original source.
+//! For a post whose source link is a YouTube video, the video's top
+//! comments (and a few replies each), its description and its chapters
+//! are fetched with yt-dlp (one run) and kept as JSON files next to the
+//! other per-post caches: `<id>.json` (comments) and `<id>.about.json`
+//! (description, chapters). Pages and the API show the comments after the
+//! post's own, credited to the YouTube author, and the description under
+//! the post's own (or in its place when the post has none). They're
+//! refreshed every few days; nothing is written to the comments table or
+//! the post, so they never count towards notifications or trending.
 
 use crate::app::{App, AppRef};
 use crate::db::J;
 use serde_json::{Value, json};
-use std::collections::HashSet;
-use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
 /// Refresh an import after this long.
 const REFRESH_SECONDS: u64 = 3 * 24 * 3600;
@@ -29,13 +32,87 @@ fn path(app: &App, media_id: i64) -> String {
     format!("{}/{media_id}.json", dir(app))
 }
 
+fn about_path(app: &App, media_id: i64) -> String {
+    format!("{}/{media_id}.about.json", dir(app))
+}
+
+/// Shaped files by path, reused while the file is unchanged (watch pages
+/// read them on every view; a comments file can be a few hundred KB).
+static PARSED: LazyLock<Mutex<HashMap<String, (SystemTime, Arc<Value>)>>> = LazyLock::new(Default::default);
+const PARSED_MAX: usize = 96;
+
+/// The file at `p` parsed and passed through `shape`, cached by mtime.
+async fn read_cached(p: &str, shape: impl FnOnce(Value) -> Value) -> Option<Arc<Value>> {
+    let modified = tokio::fs::metadata(p).await.ok()?.modified().ok()?;
+    if let Some((m, v)) = PARSED.lock().unwrap_or_else(|e| e.into_inner()).get(p) {
+        if *m == modified {
+            return Some(v.clone());
+        }
+    }
+    let text = tokio::fs::read(p).await.ok()?;
+    let v: Arc<Value> = Arc::new(shape(serde_json::from_slice(&text).unwrap_or_default()));
+    let mut cache = PARSED.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= PARSED_MAX {
+        // Drop the oldest-modified half; cheap and good enough here.
+        let mut keys: Vec<(SystemTime, String)> = cache.iter().map(|(k, (m, _))| (*m, k.clone())).collect();
+        keys.sort();
+        for (_, k) in keys.into_iter().take(PARSED_MAX / 2) {
+            cache.remove(&k);
+        }
+    }
+    cache.insert(p.to_string(), (modified, v.clone()));
+    Some(v)
+}
+
+async fn write_atomic(p: &str, v: &Value) -> Result<(), String> {
+    let tmp = format!("{p}.tmp");
+    tokio::fs::write(&tmp, v.to_string()).await.map_err(|e| e.to_string())?;
+    tokio::fs::rename(&tmp, p).await.map_err(|e| e.to_string())
+}
+
 fn age_seconds(p: &str) -> Option<u64> {
     std::fs::metadata(p).ok()?.modified().ok()?.elapsed().ok().map(|d| d.as_secs())
 }
 
+/// What one yt-dlp run brings back: comments and the video's own details.
+struct Fetched {
+    comments: Vec<Value>,
+    about: Value,
+}
+
+/// The video's description, chapters and channel from yt-dlp's JSON.
+fn about_of(v: &Value, video_id: &str) -> Value {
+    let description = nyxframe_forms::clean_multiline(&v.s("description").unwrap_or_default());
+    let description = crate::util::cut(&description, 8000);
+    // yt-dlp lists chapters when YouTube has them; otherwise read the
+    // timestamps in the description.
+    let mut chapters: Vec<Value> = v["chapters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let title = nyxframe_forms::clean_text(&c.s("title")?);
+            let start = c.get("start_time").and_then(Value::as_f64)?;
+            (!title.is_empty() && start.is_finite() && start >= 0.0).then(|| json!({ "start": start, "title": crate::util::cut(&title, 100) }))
+        })
+        .collect();
+    if chapters.len() < 2 {
+        chapters = nyxframe_player::chapters::parse(&description).into_iter().map(|c| json!({ "start": c.start, "title": c.title })).collect();
+    }
+    json!({
+        "source": "youtube", "video_id": video_id, "fetched_at": crate::util::iso_now(),
+        "title": v.s("title").map(|t| nyxframe_forms::clean_title(&t)),
+        "channel": v.s("channel").or_else(|| v.s("uploader")),
+        "channel_url": v.s("channel_url").or_else(|| v.s("uploader_url")),
+        "duration": v.get("duration").and_then(Value::as_f64),
+        "description": description,
+        "chapters": chapters,
+    })
+}
+
 /// Runs yt-dlp for one video and returns its comments, oldest threads
-/// first by like count (top comments first).
-async fn fetch_youtube(video_id: &str) -> Result<Vec<Value>, String> {
+/// first by like count (top comments first), and its details.
+async fn fetch_youtube(video_id: &str) -> Result<Fetched, String> {
     let url = format!("https://www.youtube.com/watch?v={video_id}");
     let child = tokio::process::Command::new("yt-dlp")
         .args(["--skip-download", "--no-warnings", "--no-playlist", "--write-comments", "--dump-single-json", "--extractor-args", YT_ARGS, &url])
@@ -75,29 +152,27 @@ async fn fetch_youtube(video_id: &str) -> Result<Vec<Value>, String> {
         })
         .collect();
     comments.truncate(MAX_COMMENTS * 6);
-    Ok(comments)
+    Ok(Fetched { comments, about: about_of(&v, video_id) })
 }
 
 /// Import (or refresh) the comments for one post. Returns how many.
 pub async fn import(app: &App, media_id: i64, video_id: &str) -> Result<usize, String> {
     {
-        let mut running = RUNNING.lock().unwrap();
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
         if !running.insert(media_id) {
             return Err("already importing".into());
         }
     }
     let result = async {
-        let comments = fetch_youtube(video_id).await?;
+        let f = fetch_youtube(video_id).await?;
         let _ = tokio::fs::create_dir_all(dir(app)).await;
-        let doc = json!({ "source": "youtube", "video_id": video_id, "fetched_at": crate::util::iso_now(), "comments": comments });
-        let p = path(app, media_id);
-        let tmp = format!("{p}.tmp");
-        tokio::fs::write(&tmp, doc.to_string()).await.map_err(|e| e.to_string())?;
-        tokio::fs::rename(&tmp, &p).await.map_err(|e| e.to_string())?;
-        Ok(comments.len())
+        let doc = json!({ "source": "youtube", "video_id": video_id, "fetched_at": crate::util::iso_now(), "comments": f.comments });
+        write_atomic(&about_path(app, media_id), &f.about).await?;
+        write_atomic(&path(app, media_id), &doc).await?;
+        Ok(f.comments.len())
     }
     .await;
-    RUNNING.lock().unwrap().remove(&media_id);
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).remove(&media_id);
     result
 }
 
@@ -117,9 +192,15 @@ pub fn queue(app: &AppRef, media_id: i64, video_id: Option<String>) {
 /// Imported comments for a post, shaped like site comments, with replies
 /// nested under their thread. Empty when there are none.
 pub async fn load(app: &App, media_id: i64) -> Value {
-    let Ok(text) = tokio::fs::read_to_string(path(app, media_id)).await else { return json!({ "source": null, "comments": [] }) };
-    let doc: Value = serde_json::from_str(&text).unwrap_or_default();
-    let all = doc["comments"].as_array().cloned().unwrap_or_default();
+    match read_cached(&path(app, media_id), shape_comments).await {
+        Some(v) => (*v).clone(),
+        None => json!({ "source": null, "comments": [] }),
+    }
+}
+
+fn shape_comments(doc: Value) -> Value {
+    let empty = vec![];
+    let all = doc["comments"].as_array().unwrap_or(&empty);
     let to_comment = |c: &Value| {
         let created = c.i("timestamp").and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string());
         json!({
@@ -128,10 +209,15 @@ pub async fn load(app: &App, media_id: i64) -> Value {
             "created_at": created, "uploader": c["uploader"], "pinned": c["pinned"],
         })
     };
+    let mut replies: HashMap<String, Vec<Value>> = HashMap::new();
+    for r in all.iter().filter(|c| !c["parent"].is_null()) {
+        if let Some(p) = r.s("parent") {
+            replies.entry(p).or_default().push(to_comment(r));
+        }
+    }
     let mut threads: Vec<Value> = all.iter().filter(|c| c["parent"].is_null()).take(MAX_COMMENTS).map(|c| {
         let mut t = to_comment(c);
-        let id = c.s("id").unwrap_or_default();
-        t["replies"] = Value::Array(all.iter().filter(|r| r.s("parent").as_deref() == Some(id.as_str())).map(to_comment).collect());
+        t["replies"] = Value::Array(replies.remove(&c.s("id").unwrap_or_default()).unwrap_or_default());
         t
     }).collect();
     // Pinned first, then by likes.
@@ -143,14 +229,47 @@ pub async fn load(app: &App, media_id: i64) -> Value {
     })
 }
 
+/// The source video's description and chapters, or null before an import
+/// (or when the video had neither).
+pub async fn load_about(app: &App, media_id: i64) -> Value {
+    match read_cached(&about_path(app, media_id), shape_about).await {
+        Some(v) => (*v).clone(),
+        None => Value::Null,
+    }
+}
+
+fn shape_about(doc: Value) -> Value {
+    let description = doc.s("description").unwrap_or_default();
+    let chapters = doc["chapters"].as_array().cloned().unwrap_or_default();
+    if description.is_empty() && chapters.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "source": doc["source"], "video_id": doc["video_id"], "fetched_at": doc["fetched_at"],
+        "video_url": doc.s("video_id").map(|v| format!("https://www.youtube.com/watch?v={v}")),
+        "title": doc["title"], "channel": doc["channel"], "channel_url": doc["channel_url"],
+        "description": description, "chapters": chapters,
+    })
+}
+
+/// A post's chapters: from its own description when that lists them,
+/// otherwise from the source video. Each is {start, title}.
+pub async fn chapters(app: &App, media_id: i64, own_description: &str) -> Vec<Value> {
+    let own = nyxframe_player::chapters::parse(own_description);
+    if !own.is_empty() {
+        return own.into_iter().map(|c| json!({ "start": c.start, "title": c.title })).collect();
+    }
+    load_about(app, media_id).await["chapters"].as_array().cloned().unwrap_or_default()
+}
+
 /// Background job: import posts with a YouTube source that have none yet,
 /// and refresh old imports, one at a time.
 pub async fn sweep(app: AppRef) -> Option<Value> {
     // YouTube changes often; keep yt-dlp current (at most daily).
     static LAST_UPDATE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    let due = LAST_UPDATE.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(86_400));
+    let due = LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed() > Duration::from_secs(86_400));
     if due {
-        *LAST_UPDATE.lock().unwrap() = Some(std::time::Instant::now());
+        *LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         let _ = tokio::time::timeout(Duration::from_secs(120), tokio::process::Command::new("yt-dlp").arg("-U").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()).await;
     }
     let rows = app
@@ -160,7 +279,8 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     let mut done = 0;
     for r in rows {
         let (Some(id), Some(vid)) = (r.i("id"), r.s("youtube_video_id")) else { continue };
-        if age_seconds(&path(&app, id)).is_some_and(|a| a < REFRESH_SECONDS) {
+        let fresh = age_seconds(&path(&app, id)).is_some_and(|a| a < REFRESH_SECONDS);
+        if fresh && std::path::Path::new(&about_path(&app, id)).exists() {
             continue;
         }
         match import(&app, id, &vid).await {
@@ -174,6 +294,9 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
                 let _ = tokio::fs::create_dir_all(dir(&app)).await;
                 if !std::path::Path::new(&path(&app, id)).exists() {
                     let _ = tokio::fs::write(path(&app, id), json!({ "source": "youtube", "video_id": vid, "error": e, "comments": [] }).to_string()).await;
+                }
+                if !std::path::Path::new(&about_path(&app, id)).exists() {
+                    let _ = tokio::fs::write(about_path(&app, id), json!({ "source": "youtube", "video_id": vid, "error": e }).to_string()).await;
                 }
             }
         }

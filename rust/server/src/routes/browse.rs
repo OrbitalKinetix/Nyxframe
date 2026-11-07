@@ -15,8 +15,11 @@ pub async fn list_categories(req: Req) -> R<Reply> {
     let db = &req.app.db;
     let mut cats = db
         .all(
-            "SELECT c.id, c.name, c.slug, c.media_kind, c.created_by, c.created_at, COUNT(m.id) AS media_count FROM categories c \
-             LEFT JOIN media_items m ON m.category_id = c.id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY c.name",
+            &format!(
+                "SELECT c.id, c.name, c.slug, c.media_kind, c.created_by, c.created_at, COUNT(m.id) AS media_count FROM categories c \
+                 LEFT JOIN {} cl ON cl.category_id = c.id LEFT JOIN media_items m ON m.id = cl.media_id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY c.name",
+                media::CATEGORY_LINKS
+            ),
             &[],
         )
         .await;
@@ -172,7 +175,7 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
         c.push(format!("m.media_kind={}", q.bind(k)));
     }
     if let Some(id) = f.category_id {
-        c.push(format!("m.category_id={}", q.bind(id)));
+        c.push(media::in_category(&q.bind(id)));
     }
     if let Some(id) = f.subcategory_id {
         c.push(format!("EXISTS (SELECT 1 FROM media_item_subcategories ms WHERE ms.media_id=m.id AND ms.subcategory_id={})", q.bind(id)));

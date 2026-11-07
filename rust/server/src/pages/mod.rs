@@ -64,13 +64,13 @@ where
     q.sort();
     let key = format!("{}?{}", req.path, q.join("&"));
     let ttl = std::time::Duration::from_secs(ttl_secs);
-    if let Some((_, html)) = PAGE_CACHE.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed() < ttl) {
+    if let Some((_, html)) = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(at, _)| at.elapsed() < ttl) {
         return Ok(Reply::html(html.clone()).header("Cache-Control", "private, no-cache"));
     }
     let r = f(req).await?;
     if r.status == 200 {
         if let crate::http::Payload::Html(h) = &r.payload {
-            let mut c = PAGE_CACHE.lock().unwrap();
+            let mut c = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             if c.len() > 500 {
                 c.retain(|_, (at, _)| at.elapsed() < ttl);
             }
@@ -366,10 +366,12 @@ pub async fn home(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
     let viewer = user.as_ref().map(uid);
     // Every row is an independent query: run them together.
-    let cats_q = req.app.db.all(
-        "SELECT c.id, c.name, COUNT(m.id) AS n FROM categories c JOIN media_items m ON m.category_id=c.id AND m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false GROUP BY c.id HAVING COUNT(m.id) >= 4 ORDER BY n DESC LIMIT 6",
-        &[],
+    let cats_sql = format!(
+        "SELECT c.id, c.name, COUNT(m.id) AS n FROM categories c JOIN {} cl ON cl.category_id=c.id \
+         JOIN media_items m ON m.id=cl.media_id AND m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false GROUP BY c.id HAVING COUNT(m.id) >= 4 ORDER BY n DESC LIMIT 6",
+        crate::media::CATEGORY_LINKS
     );
+    let cats_q = req.app.db.all(&cats_sql, &[]);
     let personal = async {
         match viewer {
             Some(v) => {
@@ -396,7 +398,7 @@ pub async fn home(req: Req) -> R<Reply> {
         let cid = c.i("id").unwrap_or(0);
         let name = s(c, "name");
         let req = &req;
-        async move { (name, cid, fetch_feed(req, viewer, move |q| Some(format!("m.category_id={}", q.bind(cid))), RECENT, 18, 0).await.unwrap_or_default()) }
+        async move { (name, cid, fetch_feed(req, viewer, move |q| Some(crate::media::in_category(&q.bind(cid))), RECENT, 18, 0).await.unwrap_or_default()) }
     }))
     .await;
     let body = html! {
@@ -450,26 +452,46 @@ pub async fn watch(req: Req) -> R<Reply> {
         return not_found(&req).await;
     }
     let mut item = item.unwrap();
-    let similar = crate::routes::media_actions::compute_similar(&req, id, &item, adult, 16, 0).await;
     let db = &req.app.db;
     let key = viewer.map(|v| format!("user:{v}")).unwrap_or_else(|| format!("ip:{}", req.client_ip));
-    if db.opt("INSERT INTO media_views (media_id, viewer_key) VALUES ($1, $2) ON CONFLICT (media_id, viewer_key) DO NOTHING RETURNING media_id", &[id.into(), key.into()]).await.is_some() {
-        let _ = db.exec("UPDATE media_items SET views=views+1 WHERE id=$1", &[id.into()]).await;
-    }
+    // Independent lookups: run them together.
+    let count_view = async {
+        if db.opt("INSERT INTO media_views (media_id, viewer_key) VALUES ($1, $2) ON CONFLICT (media_id, viewer_key) DO NOTHING RETURNING media_id", &[id.into(), key.into()]).await.is_some() {
+            let _ = db.exec("UPDATE media_items SET views=views+1 WHERE id=$1", &[id.into()]).await;
+        }
+    };
+    let comment_params = [id.into()];
+    let comments_q = db.all(
+        "SELECT cm.id, cm.body, cm.created_at, u.username, CASE WHEN u.public_profile THEN u.display_name ELSE u.username END AS display_name, \
+           CASE WHEN u.public_profile THEN u.avatar_path ELSE NULL END AS avatar_path, u.id AS user_id \
+         FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 ORDER BY cm.created_at ASC LIMIT 80",
+        &comment_params,
+    );
+    let resume_q = async {
+        match viewer {
+            Some(v) => db.opt("SELECT position_seconds FROM media_watch_progress WHERE user_id=$1 AND media_id=$2", &[v.into(), id.into()]).await.and_then(|r| r.f("position_seconds")).unwrap_or(0.0),
+            None => 0.0,
+        }
+    };
+    let (similar, (), comments, external, about, resume) = tokio::join!(
+        crate::routes::media_actions::compute_similar(&req, id, &item, adult, 16, 0),
+        count_view,
+        comments_q,
+        crate::external_comments::load(&req.app, id),
+        crate::external_comments::load_about(&req.app, id),
+        resume_q,
+    );
     decode_media_row(&req, &mut item, adult);
-    let comments = db
-        .all(
-            "SELECT cm.id, cm.body, cm.created_at, u.username, CASE WHEN u.public_profile THEN u.display_name ELSE u.username END AS display_name, \
-               CASE WHEN u.public_profile THEN u.avatar_path ELSE NULL END AS avatar_path, u.id AS user_id \
-             FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 ORDER BY cm.created_at ASC LIMIT 80",
-            &[id.into()],
-        )
-        .await;
-    let external = crate::external_comments::load(&req.app, id).await;
     let ext_threads = external["comments"].as_array().cloned().unwrap_or_default();
-    let resume = match viewer {
-        Some(v) => db.opt("SELECT position_seconds FROM media_watch_progress WHERE user_id=$1 AND media_id=$2", &[v.into(), id.into()]).await.and_then(|r| r.f("position_seconds")).unwrap_or(0.0),
-        None => 0.0,
+    let own_desc = item.s("description").filter(|d| !d.trim().is_empty());
+    let yt_desc = about.s("description").filter(|d| !d.trim().is_empty());
+    let chapters: Vec<(f64, String)> = {
+        let own = nyxframe_player::chapters::parse(own_desc.as_deref().unwrap_or(""));
+        if !own.is_empty() {
+            own.into_iter().map(|c| (c.start, c.title)).collect()
+        } else {
+            about["chapters"].as_array().into_iter().flatten().filter_map(|c| Some((c.get("start")?.as_f64()?, c.s("title")?))).collect()
+        }
     };
     let locked = tobool(item.get("locked"));
     let video = item.s("media_kind").as_deref() == Some("video");
@@ -519,9 +541,26 @@ pub async fn watch(req: Req) -> R<Reply> {
                     div.stats {
                         (compact(item.i("views").unwrap_or(0))) " views · "
                         @if let Some(c) = item.s("category_name") { a href=(format!("/category/{}", item.i("category_id").unwrap_or(0))) { (c) } }
+                        @for c in item["extra_categories"].as_array().into_iter().flatten() { ", " a href=(format!("/category/{}", c.i("id").unwrap_or(0))) { (s(c, "name")) } }
                         @for sub in item["subcategory_names"].as_array().into_iter().flatten() { " · " (sub.as_str().unwrap_or("")) }
                     }
-                    @match item.s("description").filter(|d| !d.is_empty()) { Some(d) => (d), None => span style="color:var(--dim)" { "No description." } }
+                    @match (&own_desc, &yt_desc) {
+                        (Some(d), _) => (rich_text(d)),
+                        (None, Some(d)) => div.from-src { span.src-label { (icon("play")) "From the YouTube video" } (rich_text(d)) },
+                        (None, None) => span style="color:var(--dim)" { "No description." },
+                    }
+                    @if let (Some(_), Some(d)) = (&own_desc, &yt_desc) {
+                        details.ext-desc {
+                            summary { (icon("play")) "Description from YouTube" }
+                            div { (rich_text(d)) }
+                        }
+                    }
+                    @if video && !chapters.is_empty() {
+                        div.chapters {
+                            b { "Chapters" }
+                            @for (t, name) in &chapters { button.chapter type="button" data-seek=(t) { span { (nyxframe_player::policy::format_time(*t)) } (name) } }
+                        }
+                    }
                     @if let Some(src) = item.s("source_url") { div style="margin-top:8px" { "Source: " a href=(src) rel="nofollow noopener" target="_blank" style="color:var(--accent2)" { (cut(&src, 80)) } } }
                     div.tags { @for t in tags.as_array().into_iter().flatten() { @let t = t.as_str().unwrap_or(""); a href=(format!("/search?tags={}", urlencoding::encode(t))) { "#" (t) } } }
                 }
@@ -562,6 +601,45 @@ pub async fn watch(req: Req) -> R<Reply> {
     };
     let head = Head { title: title_of(&item), description: item.s("description").map(|d| cut(&d, 200)).or(Some(format!("Shared by @{} on Nyxframe", s(&item, "username")))), image: if locked { None } else { poster } };
     Ok(layout(&req, user.as_ref(), "", head, body))
+}
+
+/// Text with its timestamps as seek links (on a video page they jump the
+/// player) and its web links clickable. Line breaks stay (the box is
+/// pre-wrap).
+pub(crate) fn rich_text(text: &str) -> Markup {
+    enum Piece<'a> {
+        Link(&'a str, &'a str),
+        Stamp(f64, &'a str),
+        Text(&'a str),
+    }
+    let mut pieces: Vec<Piece> = Vec::new();
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end_matches(char::is_whitespace);
+        let tail = &piece[word.len()..];
+        if (word.starts_with("https://") || word.starts_with("http://")) && word.len() > 10 {
+            let end = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"', '\'']).len();
+            pieces.push(Piece::Link(&word[..end], &word[end..]));
+            pieces.push(Piece::Text(tail));
+            continue;
+        }
+        let core = word.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | '.' | ';'));
+        match nyxframe_player::chapters::stamp_seconds(core).filter(|_| core.contains(':')) {
+            Some(t) => {
+                pieces.push(Piece::Stamp(t, word));
+                pieces.push(Piece::Text(tail));
+            }
+            None => pieces.push(Piece::Text(piece)),
+        }
+    }
+    html! {
+        @for p in &pieces {
+            @match p {
+                Piece::Link(url, rest) => { a href=(url) rel="nofollow noopener ugc" target="_blank" { (cut(url, 80)) } (rest) }
+                Piece::Stamp(t, word) => { a.ts href=(format!("#t={}", *t as i64)) data-seek=(t) { (word) } }
+                Piece::Text(t) => (t),
+            }
+        }
+    }
 }
 
 fn external_comment(c: &Value, hidden: bool) -> Markup {
@@ -644,8 +722,11 @@ pub async fn browse(req: Req) -> R<Reply> {
         .app
         .db
         .all(
-            "SELECT c.id, c.name, COUNT(m.id) AS n, MAX(m.id) FILTER (WHERE m.is_adult=false AND m.visibility='public') AS cover FROM categories c \
-             LEFT JOIN media_items m ON m.category_id=c.id AND m.deleted_at IS NULL GROUP BY c.id HAVING COUNT(m.id) > 0 ORDER BY n DESC",
+            &format!(
+                "SELECT c.id, c.name, COUNT(m.id) AS n, MAX(m.id) FILTER (WHERE m.is_adult=false AND m.visibility='public') AS cover FROM categories c \
+                 JOIN {} cl ON cl.category_id=c.id JOIN media_items m ON m.id=cl.media_id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY n DESC",
+                crate::media::CATEGORY_LINKS
+            ),
             &[],
         )
         .await;
@@ -875,11 +956,12 @@ pub async fn upload(req: Req) -> R<Reply> {
     let body = html! {
         main.page data-page="upload" {
             div.page-head { div.grow { h1 { "Upload" } p { "Videos and images up to " (limit) " each. Leave details blank and AI fills them in." } } }
+            div.up-steps #up-steps hidden {}
             form.upload #upload novalidate {
                 div.up-media {
                     label.drop.big #drop {
                         input type="file" #file accept="image/*,video/*" multiple hidden;
-                        div.drop-empty { (icon("upload")) b { "Drop files here or click to choose" } span { "Add several at once: the first gets the details below, the rest are filled in by AI." } }
+                        div.drop-empty { (icon("upload")) b { "Drop files here or click to choose" } span { "Add several at once: you fill in the details for each one in turn, then they upload in the order you picked them." } }
                         div.drop-preview hidden {}
                     }
                     div.file-info #file-info hidden {}
@@ -894,7 +976,11 @@ pub async fn upload(req: Req) -> R<Reply> {
                             }
                         }
                     }
-                    div.extra #extra hidden { h3 { "Also uploading" } div.list #extra-list {} }
+                    section.queue #queue hidden {
+                        div.queue-head { h3 { "Your files" } span.dim #queue-count {} }
+                        p.dim.small { "Fill in each file's details, then upload them all. Click a file to go back to it." }
+                        ol.list #queue-list {}
+                    }
                     section.ai-panel #ai-panel hidden {
                         div.set-head { span.set-ico { (icon("spark")) } div { h3 { "AI auto-fill" } p { "Suggest a title, category, subcategories and tags from the file. Fills only what's empty." } } }
                         button.btn #analyze type="button" { (icon("spark")) "Analyze" }
@@ -916,9 +1002,14 @@ pub async fn upload(req: Req) -> R<Reply> {
                     }
                     section.set-card {
                         h2 { "Where it goes" }
-                        div.field { label { "Category" } input name="category" list="cat-list" placeholder="Pick one or type a new one"; datalist #cat-list { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(s(c, "name")) {} } } }
+                        div.field { label { "Category" } input name="category" data-suggest="cat-list" autocomplete="off" placeholder="Pick one or type a new one"; datalist #cat-list { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(s(c, "name")) {} } } }
                         div #sub-slots {}
-                        p.dim.small { "Subcategories nest under the category: series, then character, then variant. New names are created for you." }
+                        p.dim.small { "Subcategories nest under the main category: series, then character, then variant. New names are created for you." }
+                        div #extra-cats {}
+                        button.link #add-cat type="button" { (icon("plus")) "Also list it in another category" }
+                        p.dim.small #extra-hint hidden { "Fits more than one? It shows up in every category you add here (up to 3 in all)." }
+                        div.place-err #place-err hidden {}
+                        div.tag-tools { button.link type="button" #reuse-place { (icon("library")) "Reuse categories & subcategories from a post" } button.link type="button" #clear-place hidden { "Clear" } }
                     }
                     section.set-card {
                         h2 { "Visibility and options" }
@@ -940,19 +1031,23 @@ pub async fn upload(req: Req) -> R<Reply> {
                         div.progress #up-progress hidden { div {} }
                         div.up-status #up-status {}
                         div.err {}
-                        div.row-actions { button.btn.primary type="submit" #up-go { (icon("upload")) "Upload" } button.btn type="button" #up-cancel hidden { "Cancel" } }
+                        div.row-actions {
+                            button.btn type="button" #up-prev hidden { "Previous file" }
+                            button.btn.primary type="submit" #up-go { (icon("upload")) "Upload" }
+                            button.btn type="button" #up-cancel hidden { "Cancel" }
+                        }
                     }
                 }
             }
             dialog #picker-dialog {
                 div.picker {
-                    div.drawer-head { h2 { "Reuse tags from a post" } button.iconbtn type="button" #picker-close aria-label="Close" { (icon("x")) } }
+                    div.drawer-head { h2 #picker-title { "Reuse tags from a post" } button.iconbtn type="button" #picker-close aria-label="Close" { (icon("x")) } }
                     div.search.wide { (icon("search")) input #picker-q placeholder="Search your posts"; }
-                    div.chips { label.chip { input type="radio" name="picker-mode" value="add" checked; " Add to my tags" } label.chip { input type="radio" name="picker-mode" value="replace"; " Replace my tags" } }
+                    div.chips #picker-modes { label.chip { input type="radio" name="picker-mode" value="add" checked; " Add to my tags" } label.chip { input type="radio" name="picker-mode" value="replace"; " Replace my tags" } }
                     div.picker-grid #picker-grid {}
                 }
             }
-            (boot(&json!({ "categories": cats["categories"], "chunk": 4 * 1024 * 1024 })))
+            (boot(&json!({ "categories": cats["categories"], "chunk": 4 * 1024 * 1024, "max_categories": nyxframe_forms::MAX_CATEGORIES })))
         }
     };
     Ok(layout(&req, Some(&user), "", Head::t("Upload"), body))

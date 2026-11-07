@@ -115,7 +115,7 @@ impl App {
 
     // ---- users ----------------------------------------------------------------------------------
     pub fn invalidate_user(&self, id: i64) {
-        self.users.lock().unwrap().remove(&id);
+        self.users.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
 
     async fn load_user(&self, id: i64) -> Option<(Value, bool)> {
@@ -136,11 +136,11 @@ impl App {
     }
 
     pub async fn get_user_ban(&self, id: i64) -> Option<(Value, bool)> {
-        if let Some(c) = self.users.lock().unwrap().get(&id).filter(|c| c.at.elapsed() < Duration::from_secs(5)) {
+        if let Some(c) = self.users.lock().unwrap_or_else(|e| e.into_inner()).get(&id).filter(|c| c.at.elapsed() < Duration::from_secs(5)) {
             return Some((c.user.clone(), c.ban_active));
         }
         let (user, ban) = self.load_user(id).await?;
-        let mut m = self.users.lock().unwrap();
+        let mut m = self.users.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() >= 500 {
             m.retain(|_, c| c.at.elapsed() < Duration::from_secs(5));
         }
@@ -156,7 +156,7 @@ impl App {
     /// last_seen_at refresh, at most once a minute per account.
     pub async fn touch_last_seen(&self, id: i64) {
         {
-            let mut m = self.seen.lock().unwrap();
+            let mut m = self.seen.lock().unwrap_or_else(|e| e.into_inner());
             if m.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
                 return;
             }
@@ -176,7 +176,7 @@ impl App {
         let row = self.db.opt("SELECT id, user_id FROM api_keys WHERE token_hash=$1 AND revoked_at IS NULL", &[auth::sha256_hex(raw).into()]).await?;
         let key_id = row.i("id")?;
         let stale = {
-            let mut m = self.api_keys_seen.lock().unwrap();
+            let mut m = self.api_keys_seen.lock().unwrap_or_else(|e| e.into_inner());
             let stale = m.get(&key_id).is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
             if stale {
                 m.insert(key_id, Instant::now());
