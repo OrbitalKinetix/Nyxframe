@@ -72,10 +72,19 @@ pub fn image_cache_control(item: &Value, max_age: i64) -> String {
     format!("{}, max-age={max_age}, immutable", if shareable { "public" } else { "private" })
 }
 
+/// A usable original-bytes cache file: present and, when the post's size
+/// is known, exactly that size. Two half-written copies from October
+/// (posts 4323, 4326) made every remux of them stop partway, so those
+/// videos never finished loading.
+fn cached_original_ok(path: &str, item: &Value) -> bool {
+    let size = file_size(path);
+    size > 0 && item.i("file_size").filter(|s| *s > 0).is_none_or(|s| s as u64 == size)
+}
+
 /// Write a DB-stored original to the original-bytes cache; returns its path.
 pub async fn db_blob_to_cache(app: &App, id: i64, item: &Value) -> Option<String> {
     let path = video::original_cache_path(app, id, item);
-    if file_size(&path) > 0 {
+    if cached_original_ok(&path, item) {
         return Some(path);
     }
     mf::get_media_file_info(&app.db, id).await?;
@@ -90,7 +99,7 @@ pub async fn db_blob_to_cache(app: &App, id: i64, item: &Value) -> Option<String
 pub fn source_path(app: &App, item: &Value) -> Option<String> {
     let id = item.i("id")?;
     let cache = video::original_cache_path(app, id, item);
-    if file_size(&cache) > 0 {
+    if cached_original_ok(&cache, item) {
         return Some(cache);
     }
     legacy_upload_path(&app.settings.uploads_dir, &item.s("storage_path").unwrap_or_default())
