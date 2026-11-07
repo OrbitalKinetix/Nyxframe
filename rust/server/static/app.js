@@ -209,33 +209,6 @@
     location.href = "/studio";
   })));
 
-  // ---- app downloads ----
-  $$("[data-ipa]").forEach((a) => a.addEventListener("click", guard(async (e) => {
-    e.preventDefault();
-    a.classList.add("busy");
-    const old = a.innerHTML;
-    a.textContent = "Fetching…";
-    try {
-      for (let i = 0; i < 40; i++) {
-        const r = await fetch(a.href, { credentials: "same-origin" });
-        const type = r.headers.get("content-type") || "";
-        if (r.ok && !type.includes("json")) {
-          const blob = await r.blob();
-          const name = ((r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/) || [])[1] || "app.ipa";
-          const u = URL.createObjectURL(blob);
-          const l = document.createElement("a");
-          l.href = u; l.download = name; l.click();
-          setTimeout(() => URL.revokeObjectURL(u), 10000);
-          return;
-        }
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok && r.status !== 202) throw new Error(d.detail || "Download failed.");
-        await new Promise((res) => setTimeout(res, 3000));
-      }
-      throw new Error("Still preparing — try again in a minute.");
-    } finally { a.innerHTML = old; a.classList.remove("busy"); }
-  })));
-
   // ---- full-size image viewer (watch page) ----
   const stageImg = $("#stage-image");
   if (stageImg) stageImg.addEventListener("click", () => {

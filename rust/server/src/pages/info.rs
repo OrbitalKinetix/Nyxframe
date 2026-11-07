@@ -80,21 +80,49 @@ pub async fn api_docs(req: Req) -> R<Reply> {
 
 pub async fn other_projects(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
+    // (id, name, blurb, website). Builds come from the hosthub mirror's newest successful CI run.
     let apps = [
-        ("nyxframe", "Nyxframe for iPhone and Apple TV", "This site as a native app, with the swipe feed and the big-screen player.", Some("/api/projects/nyxframe/download"), None),
-        ("lumisound", "Lumisound", "A music app for iPhone.", Some("/api/projects/lumisound/download"), None),
-        ("swarmpanel", "SwarmPanel", "Dashboard and control panel for a Discord bot swarm.", None, Some("https://swarmpanel.xenusanimations.studio")),
+        ("nyxframe", "Nyxframe", "This site as a native app, with the swipe feed and the big-screen player.", None),
+        ("lumisound", "Lumisound", "A music app for iPhone and Apple TV.", None),
+        ("lumimusic", "LumiMusic", "The Android edition of Lumisound: same account, same cloud library.", None),
+        ("pixelboost", "PixelBoost", "On-device photo upscaling and editing for iPhone.", None),
+        ("swarmpanel", "SwarmPanel", "Dashboard and control panel for a Discord bot swarm.", Some("https://swarmpanel.xenusanimations.studio")),
     ];
+    let mut cards = Vec::with_capacity(apps.len());
+    for (id, name, tag, link) in apps {
+        cards.push((id, name, tag, link, crate::routes::projects::builds(id).await));
+    }
+    let label = |p: &str| match p {
+        "ios" => "iPhone",
+        "tvos" => "Apple TV",
+        "android" => "Android",
+        other => other,
+    }
+    .to_string();
+    let mb = |b: u64| format!("{:.1} MB", b as f64 / 1048576.0);
     let body = html! {
         main.page {
-            div.page-head { div.grow { h1 { "Apps" } p { "Other things made alongside Nyxframe. iPhone apps install with AltStore or a signing tool." } } }
+            div.page-head { div.grow { h1 { "Apps" } p { "Other things made alongside Nyxframe. Always the latest build. iPhone and Apple TV apps install with AltStore or a signing tool; the Android app installs directly." } } }
             div.apps {
-                @for (id, name, tag, dl, link) in apps {
+                @for (id, name, tag, link, builds) in &cards {
                     div.app-card {
                         img src=(format!("/site/img/{id}.png")) alt="" loading="lazy";
-                        div { h3 { (name) } p { (tag) } }
-                        @if let Some(d) = dl { a.btn.primary href=(d) data-ipa { (icon("download")) "Download latest" } }
-                        @if let Some(l) = link { a.btn href=(l) target="_blank" rel="noopener" { "Open" } }
+                        div {
+                            h3 { (name) }
+                            p { (tag) }
+                            @if let Some(b) = builds.first() {
+                                p.dim { @if let Some(v) = &b.version { "v" (v) " · " } "built " (b.built_at.get(..10).unwrap_or("")) }
+                            }
+                        }
+                        div.app-dl {
+                            @for b in builds {
+                                a.btn.primary[b.platform == "ios" || builds.len() == 1] href=(format!("/api/projects/{id}/download?platform={}", b.platform)) download {
+                                    (icon("download")) (label(&b.platform)) span.dim { " · " (mb(b.size)) }
+                                }
+                            }
+                            @if builds.is_empty() { span.dim { "No build available yet." } }
+                            @if let Some(l) = link { a.btn href=(l) target="_blank" rel="noopener" { "Open" } }
+                        }
                     }
                 }
             }
@@ -159,6 +187,8 @@ fn file(name: &str) -> Option<(&'static [u8], &'static str)> {
         "nyxframe.png" => (asset!("nyxframe.png"), "image/png"),
         "lumisound.png" => (asset!("lumisound.png"), "image/png"),
         "swarmpanel.png" => (asset!("swarmpanel.png"), "image/png"),
+        "pixelboost.png" => (asset!("pixelboost.png"), "image/png"),
+        "lumimusic.png" => (asset!("lumimusic.png"), "image/png"),
         _ => return None,
     })
 }
