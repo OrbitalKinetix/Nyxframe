@@ -125,7 +125,9 @@ async fn fetch_youtube(video_id: &str) -> Result<Fetched, String> {
         None => None,
     };
     let mut cmd = tokio::process::Command::new("yt-dlp");
-    cmd.args(["--skip-download", "--no-warnings", "--no-playlist", "--write-comments", "--dump-single-json", "--extractor-args", YT_ARGS]);
+    // --ignore-no-formats-error: we only want metadata, and signed-in or
+    // age-restricted pages often list no playable formats.
+    cmd.args(["--skip-download", "--no-warnings", "--no-playlist", "--ignore-no-formats-error", "--write-comments", "--dump-single-json", "--extractor-args", YT_ARGS]);
     if let Some(c) = &cookies {
         cmd.arg("--cookies").arg(c);
     }

@@ -21,7 +21,7 @@ Server
 - [x] Background jobs pause while the disk is stalled (`/proc/pressure/io` full avg10 >= `GALLERY_IO_STALL_FULL_PCT`, default 30)
 - [x] Disk health on `/status` + `/api/status` (`storage`: state, IO pressure, lookup ms, RAM cache) and `uptime_seconds`
 - [x] YouTube import: growing back-off for failed videos (1, 2, 4 ... 30 days; `attempts` / `retry_at` in the comments file)
-- [x] YouTube import: `GALLERY_YTDLP_COOKIES` (Netscape cookies.txt; yt-dlp gets a private copy). NOT wired in compose: mounting the shared cookies was blocked by the safety check. To enable, add to the nyxframe service in web-stack compose: env `GALLERY_YTDLP_COOKIES=/run/yt/cookies.txt` + volume `../musicsplit-bots/cookies.txt:/run/yt/cookies.txt:ro`
+- [x] YouTube import: `GALLERY_YTDLP_COOKIES` (Netscape cookies.txt; yt-dlp gets a private copy), wired in web-stack compose to `musicsplit-bots/cookies.txt` (read-only) with user approval 2026-11-08. `--ignore-no-formats-error` added (signed-in pages list no formats). Age-restricted videos give description + chapters but YouTube still withholds their comments. Old error files: `_external_comments_agegate_backup/`
 - [x] Uploads: chunk data + range log flushed before replying (fixes "Upload is incomplete: missing data")
 - [x] Interrupted request bodies answer 408 (not 413); the web uploader retries 408
 - [x] `/api/users/search`: other people's `email_verified_at` / `adult_content_consent` no longer sent
