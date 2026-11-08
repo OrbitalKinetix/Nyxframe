@@ -1109,7 +1109,8 @@ pub async fn analyze_media(request: Request) -> R<Reply> {
     let guard = TempFile(temp.clone());
     let Some((fname, _)) = file.filter(|f| f.1 > 0) else { return Err(Reply::err(400, "Upload is empty.")) };
     app.rate_check(&format!("analyze:{}", uid(&user)), app.settings.analyze_rate_limit_per_hour, 3600).await?;
-    let prefix = tokio::fs::read(&temp).await.map(|b| b[..b.len().min(512)].to_vec()).unwrap_or_default();
+    // Only the first 512 bytes: the file can be up to the upload limit (2 GB).
+    let prefix = read_prefix(&temp, 512).await;
     let Some((mime, kind)) = crate::sniff::sniff_magic(&prefix) else { return Err(Reply::err(400, "Unsupported or invalid file bytes.")) };
     let filename = crate::sniff::clean_filename(&fname, "upload");
     let title_hint = cut(form.get("title").map(|s| s.trim()).unwrap_or(""), 160);
@@ -1197,3 +1198,12 @@ pub async fn hot_tier_pass(app: &App) -> usize {
     moved
 }
 
+/// Up to `n` bytes from the start of `path` (empty on error).
+async fn read_prefix(path: &str, n: usize) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    let mut buf = Vec::with_capacity(n);
+    if let Ok(f) = tokio::fs::File::open(path).await {
+        let _ = f.take(n as u64).read_to_end(&mut buf).await;
+    }
+    buf
+}

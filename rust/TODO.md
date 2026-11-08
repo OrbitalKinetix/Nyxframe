@@ -39,6 +39,11 @@ Core (apps)
 - [x] GET retries on 408/502/504/520-524; stale cached reply (up to 30 min) on network/server failure
 - [x] Identical in-flight cached GETs share one request
 
+## 2026-11-08 memory pass
+- [x] Upload analyzer read the whole uploaded file (up to 2 GB) into RAM to sniff 512 bytes; now reads only the first 512 (`upload.rs` `read_prefix`)
+- [x] Checked: mimalloc already in use; media is streamed (256 KB chunks); every in-memory cache is capped (RAM cache 128 MB, parsed comments 96, rate-limit 2000 keys, user/seen maps pruned). Idle RSS ~22 MB
+- [ ] Optional: `MAX_BODY` (96 MB) buffers whole non-streamed bodies; uploads use <=16 MB, so it could drop to ~24 MB if nothing else needs more
+
 ## Next
 - [ ] Core: move the apps' upload form building (`uploadForm`) into Rust so iOS only passes values
 - [ ] Core: admin API calls for the iOS admin screens (see ios/TODO.md)
