@@ -129,7 +129,7 @@ async fn finalize_sprite_vtt(app: &App, id: i64, item: &Value) {
     }
 }
 
-fn captions_ready(app: &App, id: i64, item: &Value) -> bool {
+pub(crate) fn captions_ready(app: &App, id: i64, item: &Value) -> bool {
     exists(&Paths::new(app, id, item).f("captions.vtt"))
 }
 

@@ -20,8 +20,12 @@ struct MediaDetailView: View {
     /// post, which changes WHICH manifest the player is pointed at -- see
     /// `videoQualityURL`.
     @State private var hasCaptions = false
+    /// Bumped to scroll the player back into view (a timestamp or chapter
+    /// tapped further down the page).
+    @State private var scrollToPlayer = 0
 
     private static let qualityOptions: [(String, String)] = [
+        ("auto", "Auto"),
         ("original", "Original"),
         ("1080p", "1080p HD"),
         ("720p", "720p"),
@@ -36,26 +40,38 @@ struct MediaDetailView: View {
     @Environment(\.nyxTabIsActive) private var tabIsActive
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if let media = viewModel.media {
-                    mediaViewer(media)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if let media = viewModel.media {
+                        mediaViewer(media)
+                            .id("player")
 
-                    infoPanel(media)
-                    similarSection
-                    commentsPanel
-                    ExternalCommentsSection(viewModel: viewModel)
-                } else if viewModel.isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 120)
-                } else if let errorMessage = viewModel.errorMessage {
-                    InlineErrorView(message: errorMessage) { await viewModel.load() }
-                        .padding(.top, 40)
+                        infoPanel(media)
+                        similarSection
+                        commentsPanel
+                        ExternalCommentsSection(viewModel: viewModel)
+                    } else if viewModel.isLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 120)
+                    } else if let errorMessage = viewModel.errorMessage {
+                        InlineErrorView(message: errorMessage) { await viewModel.load() }
+                            .padding(.top, 40)
+                    }
                 }
+                .padding(.bottom, 32)
             }
-            .padding(.bottom, 32)
+            .onChange(of: scrollToPlayer) { _ in
+                withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("player", anchor: .top) }
+            }
         }
+        // Timestamps in descriptions open as nyxseek://<seconds>.
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "nyxseek" else { return .systemAction }
+            if let seconds = Double(url.lastPathComponent) { seekVideo(to: seconds) }
+            return .handled
+        })
         .background(ambientBackdrop)
         .hidesDock()
         .navigationTitle(viewModel.media?.title ?? "")
@@ -183,13 +199,12 @@ struct MediaDetailView: View {
                 if let eyebrow = metaLine(media) {
                     Text(eyebrow).font(.footnote.weight(.semibold)).foregroundStyle(Nyx.mist)
                 }
-                if let description = media.description, !description.isEmpty {
-                    Text(description)
-                        .font(.callout)
-                        .foregroundStyle(Color.primary.opacity(0.9))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("No description.").font(.callout).foregroundStyle(Nyx.dim)
+                descriptionBody(media)
+                if media.isVideo, media.locked != true {
+                    let chapters = chapterList(media)
+                    if !chapters.isEmpty {
+                        chaptersRow(chapters)
+                    }
                 }
                 if let tags = media.tags, !tags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -228,6 +243,77 @@ struct MediaDetailView: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    /// The post's description (links and timestamps tappable), or the
+    /// source video's when the post has none; with both, the source's is
+    /// tucked under a disclosure -- like the website.
+    @ViewBuilder
+    private func descriptionBody(_ media: MediaItem) -> some View {
+        let own = media.description?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let source = viewModel.externalDescription?.description?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        if let own {
+            RichDescriptionText(text: own)
+            if let source {
+                DisclosureGroup {
+                    RichDescriptionText(text: source).padding(.top, 6)
+                } label: {
+                    Label("Description from YouTube", systemImage: "play.rectangle").font(.footnote.weight(.semibold))
+                }
+                .tint(Nyx.mist)
+            }
+        } else if let source {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("From the YouTube video", systemImage: "play.rectangle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Nyx.mist)
+                RichDescriptionText(text: source)
+            }
+        } else {
+            Text("No description.").font(.callout).foregroundStyle(Nyx.dim)
+        }
+    }
+
+    /// Chapters from the post's own description, else the source video's.
+    private func chapterList(_ media: MediaItem) -> [VideoChapter] {
+        let own = chaptersFromDescription(text: media.description ?? "")
+        if !own.isEmpty { return own }
+        return (viewModel.externalDescription?.chapters ?? []).map { VideoChapter(start: $0.start, title: $0.title) }
+    }
+
+    private func chaptersRow(_ chapters: [VideoChapter]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Chapters").font(.subheadline.weight(.bold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(chapters.enumerated()), id: \.offset) { _, chapter in
+                        Button { seekVideo(to: chapter.start) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(playerFormatTime(seconds: chapter.start))
+                                    .font(.caption.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(chapter.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .frame(width: 132, alignment: .leading)
+                            .padding(10)
+                            .background(Nyx.skyTop, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(NyxPressStyle(scale: 0.96))
+                    }
+                }
+            }
+        }
+    }
+
+    private func seekVideo(to seconds: Double) {
+        guard let controller = videoController else { return }
+        controller.seek(to: seconds)
+        scrollToPlayer += 1
+        Haptics.light()
     }
 
     private var commentsPanel: some View {
@@ -287,7 +373,8 @@ struct MediaDetailView: View {
     /// "Wallpapers · 3 days ago", from whichever of the two is known.
     private func metaLine(_ media: MediaItem) -> String? {
         var parts: [String] = []
-        if let category = media.categoryName?.nilIfEmpty { parts.append(category) }
+        let categories = ([media.categoryName?.nilIfEmpty] + (media.extraCategories ?? []).map { Optional($0.name) }).compactMap { $0 }
+        if !categories.isEmpty { parts.append(categories.joined(separator: ", ")) }
         if media.createdAt != nil { parts.append(DateFormatting.relative(media.createdAt)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -314,6 +401,17 @@ struct MediaDetailView: View {
         let accessToken = (components.queryItems ?? []).first { $0.name == "access" }?.value
         guard components.path.hasSuffix("/file") else { return nil }
         let base = String(components.path.dropLast("/file".count))
+        // Auto: the full ladder (the original at its real bitrate on top),
+        // AVPlayer picking the rung -- the website's Auto. subs=1 adds the
+        // captions as a subtitle rendition when they're ready.
+        if quality == "auto" {
+            components.path = base + "/hls/master.m3u8"
+            var items = [URLQueryItem(name: "v", value: "2")]
+            if hasCaptions { items.append(URLQueryItem(name: "subs", value: "1")) }
+            if let accessToken { items.append(URLQueryItem(name: "access", value: accessToken)) }
+            components.queryItems = items
+            return components.url
+        }
         let rendition = (quality == "original" || quality.isEmpty || quality == "high") ? "original" : quality
         // Direct play: the stored file itself for "original", when it's a
         // format AVPlayer plays as-is and there are no captions (captions
@@ -347,7 +445,7 @@ struct MediaDetailView: View {
     /// controller's readiness preflight has to wait on. See
     /// `VideoPlayerController.preflightURL`.
     private func variantPlaylistURL(_ media: MediaItem, quality: String) -> URL? {
-        guard hasCaptions else { return nil }
+        guard hasCaptions, quality != "auto" else { return nil }
         guard let urlString = media.url, var components = URLComponents(string: urlString) else { return nil }
         let accessToken = (components.queryItems ?? []).first { $0.name == "access" }?.value
         guard components.path.hasSuffix("/file") else { return nil }
@@ -425,8 +523,7 @@ struct MediaDetailView: View {
 
     /// "access=..." from the post's file URL, for the player's own requests.
     static func accessQuery(_ media: MediaItem) -> String {
-        guard let u = media.url, let c = URLComponents(string: u), let a = c.queryItems?.first(where: { $0.name == "access" })?.value else { return "" }
-        return "access=\(a)"
+        MediaItem.accessQuery(media)
     }
 
 

@@ -610,35 +610,13 @@ pub async fn watch(req: Req) -> R<Reply> {
 /// player) and its web links clickable. Line breaks stay (the box is
 /// pre-wrap).
 pub(crate) fn rich_text(text: &str) -> Markup {
-    enum Piece<'a> {
-        Link(&'a str, &'a str),
-        Stamp(f64, &'a str),
-        Text(&'a str),
-    }
-    let mut pieces: Vec<Piece> = Vec::new();
-    for piece in text.split_inclusive(char::is_whitespace) {
-        let word = piece.trim_end_matches(char::is_whitespace);
-        let tail = &piece[word.len()..];
-        if (word.starts_with("https://") || word.starts_with("http://")) && word.len() > 10 {
-            let end = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"', '\'']).len();
-            pieces.push(Piece::Link(&word[..end], &word[end..]));
-            pieces.push(Piece::Text(tail));
-            continue;
-        }
-        let core = word.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | '.' | ';'));
-        match nyxframe_player::chapters::stamp_seconds(core).filter(|_| core.contains(':')) {
-            Some(t) => {
-                pieces.push(Piece::Stamp(t, word));
-                pieces.push(Piece::Text(tail));
-            }
-            None => pieces.push(Piece::Text(piece)),
-        }
-    }
+    use nyxframe_player::text::Piece;
+    let pieces = nyxframe_player::text::pieces(text);
     html! {
         @for p in &pieces {
             @match p {
-                Piece::Link(url, rest) => { a href=(url) rel="nofollow noopener ugc" target="_blank" { (cut(url, 80)) } (rest) }
-                Piece::Stamp(t, word) => { a.ts href=(format!("#t={}", *t as i64)) data-seek=(t) { (word) } }
+                Piece::Link { url, rest } => { a href=(url) rel="nofollow noopener ugc" target="_blank" { (cut(url, 80)) } (rest) }
+                Piece::Stamp { seconds, word } => { a.ts href=(format!("#t={}", *seconds as i64)) data-seek=(seconds) { (word) } }
                 Piece::Text(t) => (t),
             }
         }

@@ -35,6 +35,22 @@ struct MediaDetailResponse: Decodable {
     var similar: [MediaItem]?
     var personalTags: [String]?
     var externalComments: ExternalComments?
+    var externalDescription: ExternalDescription?
+}
+
+/// The source video's own description and chapters (YouTube imports).
+struct ExternalDescription: Decodable {
+    var videoUrl: String?
+    var title: String?
+    var channel: String?
+    var channelUrl: String?
+    var description: String?
+    var chapters: [ExternalChapter]?
+}
+
+struct ExternalChapter: Decodable {
+    var start: Double
+    var title: String
 }
 
 /// Comments imported from the post's original source (YouTube).
@@ -335,6 +351,13 @@ extension GalleryAPIClient {
         var checkSiteDuplicates: Bool = true
         /// From `stageUploadThumbnail` -- a custom thumbnail for a video.
         var thumbnailToken: String? = nil
+        /// Subcategories of the main category, by name (new ones are made).
+        var subcategoryNames: [String] = []
+        /// Up to two more categories the post is also listed in, by name.
+        var extraCategoryNames: [String] = []
+        /// Where the media came from; a YouTube link also imports that
+        /// video's comments, description and chapters.
+        var sourceURL: String = ""
     }
 
     /// Internal, not private -- `BackgroundUploadManager` (which does the
@@ -357,7 +380,18 @@ extension GalleryAPIClient {
         if let publishAt = fields.publishAt, !publishAt.isEmpty { form["publish_at"] = publishAt }
         if fields.checkSiteDuplicates { form["check_site_duplicates"] = "true" }
         if let token = fields.thumbnailToken, !token.isEmpty { form["thumbnail_token"] = token }
+        let subs = fields.subcategoryNames.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if !subs.isEmpty, let json = Self.jsonList(subs) { form["subcategory_names_json"] = json }
+        let extras = fields.extraCategoryNames.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if !extras.isEmpty, let json = Self.jsonList(extras) { form["extra_category_names_json"] = json }
+        let source = fields.sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !source.isEmpty { form["source_url"] = source }
         return form
+    }
+
+    /// A JSON array of strings, as the upload form's *_json fields take.
+    static func jsonList(_ items: [String]) -> String? {
+        (try? JSONEncoder().encode(items)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     /// Pre-submit AI autofill preview -- mirrors web's dedicated "Analyze"
@@ -460,6 +494,11 @@ extension GalleryAPIClient {
         var commentsEnabled: Bool
         var downloadsEnabled: Bool
         var pinned: Bool
+        /// Left out (nil) keeps the post's extra categories as they are.
+        var extraCategoryIds: [Int]? = nil
+        var extraCategoryNames: [String]? = nil
+        /// Left out keeps the source link; "" removes it.
+        var sourceUrl: String? = nil
     }
 
     /// Invalidates the cached list endpoints (`listMedia`/`myMedia` via

@@ -32,6 +32,10 @@ struct MediaEditSheet: View {
     @State private var thumbnailItem: PhotosPickerItem?
     @State private var thumbnailBusy = false
     @State private var thumbnailError: String?
+    /// Up to two more categories the post is listed in (ids, 0 = none).
+    @State private var extraIds: [Int] = [0, 0]
+    @State private var sourceURL = ""
+    @State private var formError: String?
 
     private var selectedCategory: CategorySummary? {
         categories.first { $0.id == categoryId }
@@ -83,6 +87,33 @@ struct MediaEditSheet: View {
                         }
                     }
                     TextField("Or add a new subcategory", text: $newSubcategory)
+                }
+                Section {
+                    ForEach(0..<2, id: \.self) { slot in
+                        Picker(slot == 0 ? "Also in" : "And in", selection: $extraIds[slot]) {
+                            Text("None").tag(0)
+                            ForEach(categories.filter { $0.id != categoryId }) { category in
+                                Text(category.name).tag(category.id)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("More categories")
+                } footer: {
+                    Text("A post can be listed in up to \(formMaxCategories()) categories.")
+                }
+                Section {
+                    TextField("https://…", text: $sourceURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Source link")
+                } footer: {
+                    Text("Where this came from. A YouTube link also brings in that video's comments, description and chapters.")
+                }
+                if let formError {
+                    Section { Label(formError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
                 }
                 Section {
                     Toggle("Mark as 18+", isOn: $isAdult)
@@ -200,6 +231,9 @@ struct MediaEditSheet: View {
         categoryId = media.categoryId ?? 0
         subcategoryIds = media.subcategoryIds ?? []
         isAdult = media.isAdult ?? false
+        sourceURL = media.sourceUrl ?? ""
+        let extras = media.extraCategoryIds ?? media.extraCategories?.map(\.id) ?? []
+        extraIds = [extras.first ?? 0, extras.dropFirst().first ?? 0]
         categories = (try? await GalleryAPIClient.shared.categories()) ?? []
     }
 
@@ -211,6 +245,17 @@ struct MediaEditSheet: View {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let newNames = newSubcategory.trimmingCharacters(in: .whitespaces)
+        // The same rules the server and the website apply: no category or
+        // subcategory twice.
+        let name = { (id: Int) in categories.first { $0.id == id }?.name ?? "" }
+        let extraChosen = extraIds.filter { $0 != 0 }
+        let subNames = subcategoryIds.map { id in selectedCategory?.subcategories?.first { $0.id == id }?.name ?? "" } + (newNames.isEmpty ? [] : [newNames])
+        if let problem = formPlacementError(categories: [name(categoryId)] + extraChosen.map(name), subcategories: subNames) {
+            formError = problem
+            return
+        }
+        formError = nil
+        let trimmedSource = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let ok = await viewModel.updatePost(
             title: title,
             description: description,
@@ -218,8 +263,10 @@ struct MediaEditSheet: View {
             categoryId: categoryId,
             subcategoryIds: subcategoryIds,
             subcategoryNames: newNames.isEmpty ? [] : [newNames],
-            isAdult: isAdult
+            isAdult: isAdult,
+            extraCategoryIds: extraChosen,
+            sourceUrl: trimmedSource == (viewModel.media?.sourceUrl ?? "") ? nil : trimmedSource
         )
-        if ok { dismiss() }
+        if ok { dismiss() } else { formError = viewModel.errorMessage }
     }
 }

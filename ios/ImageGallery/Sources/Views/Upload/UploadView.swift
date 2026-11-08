@@ -6,13 +6,14 @@ struct UploadView: View {
     @StateObject private var viewModel = UploadViewModel()
     @State private var showingQueued = false
     @State private var showingPostPicker = false
+    @State private var queuedCount = 0
 
     // The backend (the server's max_tags_per_upload/max_tag_length,
     // defaults 12/32) silently truncates instead of rejecting an
     // over-the-limit submission — surface a heads-up client-side instead of
     // letting tags quietly disappear with no explanation.
     private var tagsWarning: String? {
-        let parsed = viewModel.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let parsed = viewModel.details.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if parsed.count > 12 {
             return "Only the first 12 tags will be kept."
         }
@@ -22,32 +23,23 @@ struct UploadView: View {
         return nil
     }
 
-    private var hasPickedFile: Bool {
-        viewModel.pickedData != nil || viewModel.pickedFileURL != nil
+    private var canSubmit: Bool {
+        viewModel.hasFiles && viewModel.currentIsComplete && !viewModel.isLoadingFiles
     }
 
-    // No longer gated on viewModel.isUploading -- that now tracks the most
-    // recently enqueued upload's own background transfer, which can (and
-    // should) keep running while the user picks and starts a completely
-    // different upload. Nothing about the new BackgroundUploadManager
-    // architecture requires serializing submissions on this screen.
-    private var canSubmit: Bool {
-        hasPickedFile && !viewModel.title.isEmpty
+    /// The thumbnail binding for the on-screen file.
+    private var thumbnailBinding: Binding<Data?> {
+        Binding(get: { viewModel.currentFile?.customThumbnail }, set: { viewModel.setCustomThumbnail($0) })
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                MediaPickerHeroCard(
-                    pickerItem: $viewModel.pickerItem,
-                    pickedData: viewModel.pickedData,
-                    pickedFileURL: viewModel.pickedFileURL,
-                    isVideo: viewModel.isVideo,
-                    isUploading: viewModel.isUploading
-                )
-                .onChange(of: viewModel.pickerItem) { _ in
-                    Task { await viewModel.handlePickerSelection() }
-                }
+                MediaPickerHeroCard(viewModel: viewModel)
+                    .onChange(of: viewModel.pickerItems) { items in
+                        guard !items.isEmpty else { return }
+                        Task { await viewModel.handlePickerSelection() }
+                    }
 
                 if let errorMessage = viewModel.errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -58,46 +50,109 @@ struct UploadView: View {
                         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
-                if hasPickedFile {
-                    Button {
-                        Task { await viewModel.analyze() }
-                    } label: {
-                        HStack {
-                            if viewModel.isAnalyzing {
-                                ProgressView().tint(.white)
-                            } else {
-                                Image(systemName: "wand.and.stars")
+                if let file = viewModel.currentFile {
+                    Group {
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await viewModel.analyze() }
+                        } label: {
+                            HStack {
+                                if viewModel.isAnalyzing {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "wand.and.stars")
+                                }
+                                Text(viewModel.isAnalyzing ? "Analyzing…" : "Analyze")
                             }
-                            Text(viewModel.isAnalyzing ? "Analyzing…" : "Analyze")
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.isAnalyzing)
+                        if viewModel.isBulk && viewModel.current > 0 {
+                            Button { viewModel.reusePlacement() } label: {
+                                Label("Same as previous", systemImage: "square.on.square")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(viewModel.isAnalyzing || viewModel.isUploading)
 
                     UploadCardSection("Details", "text.alignleft") {
-                        TextField("Title", text: $viewModel.title)
-                            .onChange(of: viewModel.title) { newValue in
-                                if newValue.count > 160 { viewModel.title = String(newValue.prefix(160)) }
+                        TextField("Title", text: $viewModel.details.title)
+                            .onChange(of: viewModel.details.title) { newValue in
+                                if newValue.count > 160 { viewModel.details.title = String(newValue.prefix(160)) }
                             }
                         Divider()
-                        TextField("Description", text: $viewModel.description, axis: .vertical)
-                            .lineLimit(3...6)
-                            .onChange(of: viewModel.description) { newValue in
-                                if newValue.count > 2000 { viewModel.description = String(newValue.prefix(2000)) }
+                        TextField("Description", text: $viewModel.details.description, axis: .vertical)
+                            .lineLimit(3...8)
+                            .onChange(of: viewModel.details.description) { newValue in
+                                if newValue.count > 5000 { viewModel.details.description = String(newValue.prefix(5000)) }
                             }
+                        Text("Lines starting with times (0:00 Intro, 1:24 Next part…) become chapters.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
                     UploadCardSection("Category", "square.grid.2x2") {
-                        UploadCategoryChipsRow(categories: viewModel.categories, selectedName: $viewModel.categoryName)
-                        TextField("Category", text: $viewModel.categoryName)
-                            .onChange(of: viewModel.categoryName) { newValue in
-                                if newValue.count > 80 { viewModel.categoryName = String(newValue.prefix(80)) }
+                        UploadCategoryChipsRow(categories: viewModel.categories, selectedName: $viewModel.details.categoryName)
+                        TextField("Category", text: $viewModel.details.categoryName)
+                            .onChange(of: viewModel.details.categoryName) { newValue in
+                                if newValue.count > 80 { viewModel.details.categoryName = String(newValue.prefix(80)) }
                             }
+                        Divider()
+                        TextField("Subcategories (comma separated, up to 3)", text: $viewModel.details.subcategories)
+                        if let subs = subcategorySuggestions, !subs.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(subs, id: \.self) { name in
+                                        Button { addSubcategory(name) } label: {
+                                            Text(name).font(.caption.weight(.medium))
+                                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    UploadCardSection("More categories", "square.grid.3x1.below.line.grid.1x2") {
+                        ForEach(0..<2, id: \.self) { slot in
+                            HStack {
+                                TextField(slot == 0 ? "Also list in…" : "And in…", text: extraBinding(slot))
+                                if !extraName(slot).isEmpty {
+                                    Button { extraBinding(slot).wrappedValue = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            if slot == 0 { Divider() }
+                        }
+                        let suggestions = activeExtraSlot.map { extraSuggestions(extraName($0)) } ?? []
+                        if !suggestions.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(suggestions, id: \.self) { name in
+                                        Button { pickExtra(name) } label: {
+                                            Text(name).font(.caption.weight(.medium))
+                                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        if let problem = viewModel.placementError {
+                            Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
+                        } else {
+                            Text("Up to \(formMaxCategories()) categories in all, each name once.").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
 
                     UploadCardSection("Tags", "tag") {
-                        TagChipsField(tags: $viewModel.tags)
+                        TagChipsField(tags: $viewModel.details.tags)
                         if let tagsWarning {
                             Text(tagsWarning).font(.footnote).foregroundStyle(.secondary)
                         }
@@ -110,19 +165,43 @@ struct UploadView: View {
                         .buttonStyle(.borderless)
                     }
 
-                    if viewModel.isVideo {
-                        ThumbnailPickerCard(
-                            thumbnail: $viewModel.customThumbnail,
-                            videoURL: viewModel.pickedFileURL
-                        )
+                    UploadCardSection("Source", "link") {
+                        TextField("https://… (optional)", text: $viewModel.details.sourceURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text("A YouTube link also brings in that video's comments, description and chapters.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
-                    UploadCardSection("Visibility", "eye") {
+                    if file.isVideo {
+                        ThumbnailPickerCard(thumbnail: thumbnailBinding, videoURL: file.fileURL)
+                            .id(file.id)
+                    }
+                    }
+                    Group {
+
+                    UploadCardSection(viewModel.isBulk ? "This file" : "Settings", "slider.horizontal.3") {
+                        Toggle("18+", isOn: $viewModel.details.isAdult)
+                    }
+
+                    if viewModel.isBulk {
+                        Button {
+                            viewModel.finishCurrent()
+                        } label: {
+                            Label(viewModel.filledCount + (viewModel.isFilled(viewModel.current) ? 0 : 1) >= viewModel.files.count ? "Done with this file" : "Done — next file", systemImage: "checkmark.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!viewModel.currentIsComplete)
+                    }
+
+                    UploadCardSection(viewModel.isBulk ? "Visibility (all files)" : "Visibility", "eye") {
                         VisibilityCardPicker(visibility: $viewModel.visibility)
                     }
 
-                    UploadCardSection("Settings", "slider.horizontal.3") {
-                        Toggle("18+", isOn: $viewModel.isAdult)
+                    UploadCardSection(viewModel.isBulk ? "Settings (all files)" : "More settings", "gearshape") {
                         Toggle("Comments enabled", isOn: $viewModel.commentsEnabled)
                         Toggle("Downloads enabled", isOn: $viewModel.downloadsEnabled)
                         Toggle("AI metadata", isOn: $viewModel.autoAI)
@@ -146,10 +225,11 @@ struct UploadView: View {
                             }
                         }
                     }
+                    }
                 }
             }
             .padding()
-            .animation(.easeOut(duration: 0.25), value: hasPickedFile)
+            .animation(.easeOut(duration: 0.25), value: viewModel.hasFiles)
         }
         .safeAreaInset(edge: .bottom) {
             publishBar
@@ -158,28 +238,85 @@ struct UploadView: View {
         .nyxScreen()
         .sheet(isPresented: $showingPostPicker) {
             PostPickerSheet { tags, replace, _ in
-                viewModel.tags = TagMerge.apply(tags, to: viewModel.tags, replace: replace).tags
+                viewModel.details.tags = TagMerge.apply(tags, to: viewModel.details.tags, replace: replace).tags
                 Haptics.light()
             }
         }
         .task { await viewModel.loadCategories() }
-        // "Queued", not "complete" -- the transfer now runs in
-        // BackgroundUploadManager independent of this screen (see
-        // UploadViewModel.submit()'s doc comment), so this only confirms
-        // the handoff happened. The real outcome (finished/failed) arrives
-        // later as a separate notice -- see ImageGalleryApp.swift's alert
-        // bound to BackgroundUploadManager.shared.completionNotice.
-        .alert("Uploading in the background", isPresented: $showingQueued) {
+        // "Queued", not "complete": the transfers run in
+        // BackgroundUploadManager; the real outcome arrives later as a
+        // separate notice (ImageGalleryApp.swift's completionNotice alert).
+        .alert(queuedCount > 1 ? "Uploading \(queuedCount) files in the background" : "Uploading in the background", isPresented: $showingQueued) {
             Button("OK") {}
         } message: {
             Text("You can leave this screen — we'll let you know when it's ready.")
         }
     }
 
+    // MARK: Category helpers
+
+    private var selectedCategory: CategorySummary? {
+        viewModel.categories.first { formSameName(a: $0.name, b: viewModel.details.categoryName) }
+    }
+
+    /// The chosen category's subcategories not picked yet.
+    private var subcategorySuggestions: [String]? {
+        let picked = viewModel.details.subcategoryList
+        return selectedCategory?.subcategories?.map(\.name).filter { name in !picked.contains { formSameName(a: $0, b: name) } }
+    }
+
+    private func addSubcategory(_ name: String) {
+        var list = viewModel.details.subcategoryList
+        guard list.count < 3 else { return }
+        list.append(name)
+        viewModel.details.subcategories = list.joined(separator: ", ")
+    }
+
+    private func extraName(_ slot: Int) -> String {
+        viewModel.details.extraCategories.indices.contains(slot) ? viewModel.details.extraCategories[slot] : ""
+    }
+
+    private func extraBinding(_ slot: Int) -> Binding<String> {
+        Binding(get: { extraName(slot) }, set: { value in
+            var list = viewModel.details.extraCategories
+            while list.count <= slot { list.append("") }
+            list[slot] = String(value.prefix(80))
+            while let last = list.last, last.isEmpty { list.removeLast() }
+            viewModel.details.extraCategories = list
+        })
+    }
+
+    /// Existing categories matching what's typed (the website's dropdown
+    /// ranking, from the Rust form rules), minus ones already used.
+    private func extraSuggestions(_ query: String) -> [String] {
+        let used = [viewModel.details.categoryName] + viewModel.details.extraCategories
+        let names = viewModel.categories.map(\.name).filter { name in !used.contains { formSameName(a: $0, b: name) } }
+        return formRank(query: query, options: names, limit: 8).map { names[Int($0)] }
+    }
+
+    private func isExistingCategory(_ name: String) -> Bool {
+        viewModel.categories.contains { formSameName(a: $0.name, b: name) }
+    }
+
+    /// The slot suggestions fill: the first one until it holds a real
+    /// category, then the second (none once both do).
+    private var activeExtraSlot: Int? {
+        if !isExistingCategory(extraName(0)) { return 0 }
+        if !isExistingCategory(extraName(1)) { return 1 }
+        return nil
+    }
+
+    private func pickExtra(_ name: String) {
+        guard let slot = activeExtraSlot else { return }
+        extraBinding(slot).wrappedValue = name
+    }
+
     private var publishBar: some View {
         Button {
             Task {
+                let count = viewModel.files.count
                 if await viewModel.submit() {
+                    queuedCount = count
                     showingQueued = true
                     viewModel.reset()
                 }
@@ -191,7 +328,7 @@ struct UploadView: View {
                 } else if viewModel.isUploading {
                     ProgressView().tint(.white)
                 } else {
-                    Text("Publish").font(.headline)
+                    Text(viewModel.isBulk ? "Publish \(viewModel.files.count) files" : "Publish").font(.headline)
                 }
             }
             .frame(maxWidth: .infinity)

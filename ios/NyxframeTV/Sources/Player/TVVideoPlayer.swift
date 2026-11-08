@@ -54,12 +54,15 @@ struct TVVideoPlayerScreen: View {
     @State private var controller: VideoPlayerController?
     @State private var quality = PlaybackPreferences.quality
     @State private var hasCaptions = false
+    /// From the post's description (or the source video's), shown as the
+    /// native chapter list in the transport bar.
+    @State private var chapters: [VideoChapter] = []
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let controller {
-                TVPlayerHost(controller: controller, quality: quality) { newQuality in
+                TVPlayerHost(controller: controller, quality: quality, chapters: chapters) { newQuality in
                     changeQuality(newQuality)
                 }
                 .ignoresSafeArea()
@@ -81,6 +84,10 @@ struct TVVideoPlayerScreen: View {
             controller = nil
         }
         .task { await loadCaptions() }
+        .task {
+            let access = MediaItem.accessQuery(media)
+            chapters = await NyxCoreBridge.shared.playbackPlan(mediaId: Int64(media.id), accessQuery: access).chapters
+        }
     }
 
     private func setUp() {
@@ -141,12 +148,18 @@ private struct TVPlayerErrorOverlay: View {
 private struct TVPlayerHost: UIViewControllerRepresentable {
     @ObservedObject var controller: VideoPlayerController
     let quality: String
+    let chapters: [VideoChapter]
     let onQuality: (String) -> Void
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let viewController = AVPlayerViewController()
         viewController.player = controller.player
         viewController.transportBarCustomMenuItems = [qualityMenu()]
+        // The engine's speed list (the website's and the iPhone's).
+        viewController.speeds = playerSpeeds().map { rate in
+            AVPlaybackSpeed(rate: Float(rate), localizedName: rate == 1 ? "Normal" : "\(Float(rate).formatted())×")
+        }
+        applyChapters()
         return viewController
     }
 
@@ -156,6 +169,26 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
             controller.player?.play()
         }
         viewController.transportBarCustomMenuItems = [qualityMenu()]
+        applyChapters()
+    }
+
+    /// Chapters as navigation markers: tvOS lists them in the transport
+    /// bar and the remote can jump between them.
+    private func applyChapters() {
+        guard !chapters.isEmpty, let item = controller.player?.currentItem, item.navigationMarkerGroups.isEmpty else { return }
+        let total = item.duration.seconds.isFinite && item.duration.seconds > 0 ? item.duration.seconds : 86_400
+        let fitted = chaptersFit(chapters: chapters, duration: item.duration.seconds.isFinite ? item.duration.seconds : 0)
+        let markers: [AVTimedMetadataGroup] = fitted.enumerated().map { index, chapter in
+            let end = index + 1 < fitted.count ? fitted[index + 1].start : total
+            let title = AVMutableMetadataItem()
+            title.identifier = .commonIdentifierTitle
+            title.value = chapter.title as NSString
+            title.extendedLanguageTag = "und"
+            let range = CMTimeRange(start: CMTime(seconds: chapter.start, preferredTimescale: 600), end: CMTime(seconds: max(end, chapter.start + 1), preferredTimescale: 600))
+            return AVTimedMetadataGroup(items: [title], timeRange: range)
+        }
+        guard !markers.isEmpty else { return }
+        item.navigationMarkerGroups = [AVNavigationMarkersGroup(title: nil, timedNavigationMarkers: markers)]
     }
 
     private func qualityMenu() -> UIMenu {

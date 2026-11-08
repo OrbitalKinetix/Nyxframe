@@ -174,6 +174,19 @@ final class VideoPlayerController: ObservableObject {
         player?.play()
     }
 
+    /// Jump to a time (a chapter or a timestamp in the description),
+    /// starting playback if it hasn't begun.
+    func seek(to seconds: Double) {
+        resumedFrom = nil
+        guard let player, player.currentItem?.status == .readyToPlay else {
+            pendingSeek = seconds
+            startIfNeeded()
+            return
+        }
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
+        if player.timeControlStatus == .paused { player.play() }
+    }
+
     func dismissResumeNotice() {
         resumedFrom = nil
     }

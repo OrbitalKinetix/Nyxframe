@@ -14,6 +14,7 @@
 //! - [`chapters`]: chapters from timestamps in a video's description.
 //! - [`policy`]: when to resume, when to save progress, what counts as
 //!   finished.
+//! - [`text`]: links and clickable timestamps in a description.
 
 pub mod abr;
 pub mod chapters;
@@ -21,6 +22,7 @@ pub mod fmp4;
 pub mod m3u8;
 pub mod music;
 pub mod policy;
+pub mod text;
 pub mod transmux;
 pub mod ts;
 pub mod vtt;

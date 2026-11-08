@@ -581,16 +581,34 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     if let Some(i) = info {
         orig.push_str(&format!(",RESOLUTION={}x{}", i.width, i.height));
     }
-    let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into(), orig, format!("/api/media/{id}/hls/original/playlist.m3u8{qs}")];
+    // subs=1 (the apps' Auto): the captions as a subtitle rendition, the
+    // only way AVPlayer shows WebVTT captions. The website adds its own
+    // <track>, so its master stays the same.
+    let subs = req.q("subs").as_deref() == Some("1") && crate::extras::captions_ready(&req.app, id, &item);
+    let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into()];
+    if subs {
+        lines.push(format!(
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English (auto)\",LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"/api/media/{id}/captions/subs.m3u8{qs}\""
+        ));
+        orig.push_str(",SUBTITLES=\"subs\"");
+    }
+    lines.push(orig);
+    lines.push(format!("/api/media/{id}/hls/original/playlist.m3u8{qs}"));
     for q in video::QUALITIES {
         if info.is_some_and(|i| video::upscale_or_same(q, &i)) {
             continue;
         }
         let bw = src_bps.map(|b| b.min(video::bandwidth(q))).unwrap_or(video::bandwidth(q));
-        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\""));
+        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
         lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
     }
-    Ok(Reply::text(200, lines.join("\n") + "\n", M3U8).header("Cache-Control", if public { "public, max-age=3600" } else { "no-cache" }))
+    // With subs=1 the captions can turn up later: keep it short.
+    let cache = match (public, req.q("subs").is_some()) {
+        (false, _) => "no-cache",
+        (true, true) => "public, max-age=60",
+        (true, false) => "public, max-age=3600",
+    };
+    Ok(Reply::text(200, lines.join("\n") + "\n", M3U8).header("Cache-Control", cache))
 }
 
 /// The nearest finished rendition. Rungs that aren't smaller than the

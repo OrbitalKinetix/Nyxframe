@@ -37,6 +37,13 @@ enum PlaybackPreferences {
         set { UserDefaults.standard.set(newValue, forKey: "playback_speed") }
     }
 
+    /// Caption text size: "s", "m" (normal), "l" or "xl" -- the website's
+    /// four sizes.
+    static var captionSize: String {
+        get { UserDefaults.standard.string(forKey: "playback_caption_size") ?? "m" }
+        set { UserDefaults.standard.set(newValue, forKey: "playback_caption_size") }
+    }
+
     static var quality: String {
         get { UserDefaults.standard.string(forKey: qualityKey) ?? "original" }
         set { UserDefaults.standard.set(newValue, forKey: qualityKey) }

@@ -9,6 +9,8 @@ final class MediaDetailViewModel: ObservableObject {
     @Published var externalComments: [ExternalComment] = []
     @Published var externalCount = 0
     @Published var externalVideoURL: String?
+    /// The source video's description and chapters (YouTube imports).
+    @Published var externalDescription: ExternalDescription?
     @Published var reactions = ReactionsSummary(counts: [:], myReaction: nil)
     @Published var similar: [MediaItem] = []
     @Published var personalTags: [String] = []
@@ -44,6 +46,7 @@ final class MediaDetailViewModel: ObservableObject {
             externalComments = detail.externalComments?.comments ?? []
             externalCount = detail.externalComments?.count ?? 0
             externalVideoURL = detail.externalComments?.videoUrl
+            externalDescription = detail.externalDescription
             reactions = detail.reactions ?? ReactionsSummary(counts: [:], myReaction: nil)
             similar = detail.similar ?? []
             personalTags = detail.personalTags ?? []
@@ -217,7 +220,10 @@ final class MediaDetailViewModel: ObservableObject {
         categoryId: Int,
         subcategoryIds: [Int],
         subcategoryNames: [String],
-        isAdult: Bool
+        isAdult: Bool,
+        extraCategoryIds: [Int]? = nil,
+        extraCategoryNames: [String]? = nil,
+        sourceUrl: String? = nil
     ) async -> Bool {
         guard let media else { return false }
         do {
@@ -232,9 +238,15 @@ final class MediaDetailViewModel: ObservableObject {
                 visibility: media.visibility ?? "public",
                 commentsEnabled: media.commentsEnabled ?? true,
                 downloadsEnabled: media.downloadsEnabled ?? true,
-                pinned: media.pinnedAt != nil
+                pinned: media.pinnedAt != nil,
+                extraCategoryIds: extraCategoryIds,
+                extraCategoryNames: extraCategoryNames,
+                sourceUrl: sourceUrl
             ))
             self.media = updated
+            // A new source link starts an import (comments, description,
+            // chapters): reload so the page shows what's there already.
+            if let sourceUrl, sourceUrl != (media.sourceUrl ?? "") { await load() }
             return true
         } catch {
             if !error.isCancellation { errorMessage = error.localizedDescription }

@@ -48,6 +48,10 @@ struct MediaItem: Codable, Identifiable, Hashable {
     /// Needed to pre-select the post's existing subcategories when editing;
     /// `subcategoryNames` alone can't be mapped back to ids reliably.
     var subcategoryIds: [Int]?
+    /// The other categories the post is listed in (up to two).
+    var extraCategories: [CategoryRef]?
+    var extraCategoryIds: [Int]?
+    var extraCategoryNames: [String]?
     var createdAt: String?
     var deletedAt: String?
     var yearsAgo: Int?
@@ -66,6 +70,12 @@ struct MediaItem: Codable, Identifiable, Hashable {
 
     var isVideo: Bool { mediaKind == "video" }
 
+    /// "access=..." from the file URL, for the player engine's own requests.
+    static func accessQuery(_ media: MediaItem) -> String {
+        guard let u = media.url, let c = URLComponents(string: u), let a = c.queryItems?.first(where: { $0.name == "access" })?.value else { return "" }
+        return "access=\(a)"
+    }
+
     /// 0...1 through the video, for continue-watching rows.
     var watchProgress: Double? {
         guard let p = watchPositionSeconds, let d = watchDurationSeconds, d > 0 else { return nil }
@@ -74,6 +84,12 @@ struct MediaItem: Codable, Identifiable, Hashable {
 
     static func == (lhs: MediaItem, rhs: MediaItem) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// `{id, name}` of a category a post is also listed in.
+struct CategoryRef: Codable, Hashable {
+    var id: Int
+    var name: String
 }
 
 /// `{counts: {emoji: count}, my_reaction: emoji?}` from `/api/media/{id}` and `/react`.

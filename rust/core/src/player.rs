@@ -5,7 +5,7 @@
 //! times read.
 
 use crate::{CoreError, NyxCore, on_rt};
-use nyxframe_player::{m3u8, policy, vtt};
+use nyxframe_player::{chapters, m3u8, policy, text, vtt};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -27,6 +27,111 @@ pub fn player_finished(position: f64, duration: f64) -> bool {
 #[uniffi::export]
 pub fn player_format_time(seconds: f64) -> String {
     policy::format_time(seconds)
+}
+
+/// Speeds the speed menu offers, slowest first.
+#[uniffi::export]
+pub fn player_speeds() -> Vec<f64> {
+    policy::SPEEDS.to_vec()
+}
+
+/// One speed step up (`dir` > 0) or down.
+#[uniffi::export]
+pub fn player_step_speed(current: f64, dir: i32) -> f64 {
+    policy::step_speed(current, dir)
+}
+
+/// Speed while a finger is held on the picture.
+#[uniffi::export]
+pub fn player_hold_speed() -> f64 {
+    policy::HOLD_SPEED
+}
+
+/// Length of one frame, from a measured or guessed frame rate.
+#[uniffi::export]
+pub fn player_frame_seconds(fps: f64) -> f64 {
+    policy::frame_seconds(fps)
+}
+
+/// Frame rate from frames decoded over seconds played (0 when unknown).
+#[uniffi::export]
+pub fn player_estimate_fps(frames: f64, seconds: f64) -> f64 {
+    policy::estimate_fps(frames, seconds)
+}
+
+/// A-B repeat: where to jump back to, once the playhead passed `b`.
+#[uniffi::export]
+pub fn player_ab_jump(position: f64, a: f64, b: f64) -> Option<f64> {
+    policy::ab_jump(position, a, b)
+}
+
+/// Double-tap skip length: 10 s, growing with quick repeats.
+#[uniffi::export]
+pub fn player_skip_amount(repeats: u32) -> f64 {
+    policy::skip_amount(repeats)
+}
+
+/// One chapter of a video.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct VideoChapter {
+    pub start: f64,
+    pub title: String,
+}
+
+fn to_engine(list: &[VideoChapter]) -> Vec<chapters::Chapter> {
+    list.iter().map(|c| chapters::Chapter { start: c.start, title: c.title.clone() }).collect()
+}
+
+/// Chapters listed in a description (none unless at least two, from 0:00).
+#[uniffi::export]
+pub fn chapters_from_description(text: String) -> Vec<VideoChapter> {
+    chapters::parse(&text).into_iter().map(|c| VideoChapter { start: c.start, title: c.title }).collect()
+}
+
+/// Drops chapters past the end of a video of `duration` seconds.
+#[uniffi::export]
+pub fn chapters_fit(chapters: Vec<VideoChapter>, duration: f64) -> Vec<VideoChapter> {
+    chapters::fit(to_engine(&chapters), duration).into_iter().map(|c| VideoChapter { start: c.start, title: c.title }).collect()
+}
+
+/// Index of the chapter playing at `time`.
+#[uniffi::export]
+pub fn chapter_index_at(chapters: Vec<VideoChapter>, time: f64) -> Option<u32> {
+    chapters::at(&to_engine(&chapters), time).map(|i| i as u32)
+}
+
+/// Where "next chapter" goes from `time`.
+#[uniffi::export]
+pub fn chapter_next_start(chapters: Vec<VideoChapter>, time: f64) -> Option<f64> {
+    chapters::next_start(&to_engine(&chapters), time)
+}
+
+/// Where "previous chapter" goes from `time`.
+#[uniffi::export]
+pub fn chapter_previous_start(chapters: Vec<VideoChapter>, time: f64) -> Option<f64> {
+    chapters::previous_start(&to_engine(&chapters), time)
+}
+
+/// One run of a description: plain text, a link or a timestamp.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+pub enum TextPiece {
+    Plain { text: String },
+    Link { url: String, rest: String },
+    Stamp { seconds: f64, text: String },
+}
+
+/// A description split into text, links and timestamps (the website's
+/// rich text, so both show the same tappable times).
+#[uniffi::export]
+pub fn description_pieces(text: String) -> Vec<TextPiece> {
+    text::pieces(&text)
+        .into_iter()
+        .map(|p| match p {
+            text::Piece::Text(t) => TextPiece::Plain { text: t.to_string() },
+            text::Piece::Link { url, rest } => TextPiece::Link { url: url.to_string(), rest: rest.to_string() },
+            text::Piece::Stamp { seconds, word } => TextPiece::Stamp { seconds, text: word.to_string() },
+        })
+        .collect()
 }
 
 /// A rectangle of the sprite sheet.
@@ -58,16 +163,34 @@ impl ScrubThumbnails {
     }
 }
 
+/// One rendition: its label ("Original", "1080p") and the key the
+/// server's URLs use ("original", "1080p").
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct PlaybackQuality {
+    pub name: String,
+    pub key: String,
+}
+
+/// The rendition key in a variant URI: ".../hls/<key>/playlist.m3u8".
+fn quality_key(uri: &str) -> String {
+    let path = uri.split('?').next().unwrap_or(uri);
+    let mut parts = path.rsplit('/');
+    parts.next();
+    parts.next().unwrap_or("").to_string()
+}
+
 /// Where a video starts and what it offers.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct PlaybackPlan {
     /// Seconds to start at (0 = from the top), from the viewer's saved
     /// progress on the server and the resume rules.
     pub start_at: f64,
-    /// Quality names from the master playlist ("Original", "1080p", ...).
-    pub qualities: Vec<String>,
+    /// The renditions the master playlist offers, best first.
+    pub qualities: Vec<PlaybackQuality>,
     /// Auto-generated captions playlist is available.
     pub has_captions: bool,
+    /// Chapters (from the post's description, else the source video's).
+    pub chapters: Vec<VideoChapter>,
 }
 
 #[uniffi::export]
@@ -85,12 +208,23 @@ impl NyxCore {
             if let Some(a) = access_query.strip_prefix("access=") {
                 q.insert("access".to_string(), a.to_string());
             }
-            let master = i.exchange_json("GET", &format!("/api/media/{media_id}/hls/master.m3u8"), &q, None).await.ok().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let master = i.exchange_json("GET", &format!("/api/media/{media_id}/hls/master.m3u8"), &{
+                // v=2: the ladder from the probed source (same URL as the website).
+                let mut q = q.clone();
+                q.insert("v".to_string(), "2".to_string());
+                q
+            }, None).await.ok().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
             let extras: serde_json::Value = i.exchange_json("GET", &format!("/api/media/{media_id}/playback-extras"), &q, None).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             PlaybackPlan {
                 start_at: policy::resume_position(saved, duration),
-                qualities: m3u8::parse_master(&master).into_iter().map(|v| v.name).collect(),
+                qualities: m3u8::parse_master(&master).into_iter().map(|v| PlaybackQuality { key: quality_key(&v.uri), name: v.name }).filter(|q| !q.key.is_empty()).collect(),
                 has_captions: extras["captions"]["status"].as_str() == Some("ready"),
+                chapters: extras["chapters"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| Some(VideoChapter { start: c.get("start")?.as_f64()?, title: c.get("title")?.as_str()?.to_string() }))
+                    .collect(),
             }
         })
         .await
@@ -118,5 +252,21 @@ impl NyxCore {
             Ok(Some(Arc::new(ScrubThumbnails { thumbs: vtt::parse_sprites(&text), base })))
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_and_pieces() {
+        assert_eq!(quality_key("/api/media/4459/hls/original/playlist.m3u8"), "original");
+        assert_eq!(quality_key("/api/media/1/hls/480p/playlist.m3u8?access=x"), "480p");
+        let c = chapters_from_description("0:00 A\n1:00 B".into());
+        assert_eq!(c.len(), 2);
+        assert_eq!(chapter_index_at(c.clone(), 70.0), Some(1));
+        assert_eq!(chapter_next_start(c, 5.0), Some(60.0));
+        assert!(matches!(description_pieces("at 1:00".into())[1], TextPiece::Stamp { seconds, .. } if seconds == 60.0));
     }
 }
