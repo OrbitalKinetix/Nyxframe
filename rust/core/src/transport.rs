@@ -31,11 +31,24 @@ pub struct ProbeReply {
 
 pub(crate) struct Cache {
     entries: Mutex<HashMap<String, (Instant, Vec<u8>)>>,
+    /// One lock per URL being fetched: identical GETs made at the same
+    /// time (two views asking for the same list) share one request.
+    inflight: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
+
+/// How old a cached reply may be and still stand in when the network fails.
+const STALE_MAX: Duration = Duration::from_secs(30 * 60);
 
 impl Cache {
     pub(crate) fn new() -> Self {
-        Cache { entries: Mutex::new(HashMap::new()) }
+        Cache { entries: Mutex::new(HashMap::new()), inflight: Mutex::new(HashMap::new()) }
+    }
+    fn gate(&self, key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        let mut m = self.inflight.lock().unwrap();
+        if m.len() > 200 {
+            m.retain(|_, g| std::sync::Arc::strong_count(g) > 1);
+        }
+        m.entry(key.to_string()).or_default().clone()
     }
     fn get(&self, key: &str, ttl: Duration) -> Option<Vec<u8>> {
         let m = self.entries.lock().unwrap();
@@ -45,6 +58,9 @@ impl Cache {
         let mut m = self.entries.lock().unwrap();
         if m.len() > 400 {
             m.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
+        }
+        if m.len() > 600 {
+            m.clear();
         }
         m.insert(key, (Instant::now(), body));
     }
@@ -68,6 +84,22 @@ fn detail_message(body: &[u8], status: u16) -> String {
 
 fn transient(e: &reqwest::Error) -> bool {
     e.is_connect() || e.is_timeout() || e.is_request()
+}
+
+/// Replies that mean "the server (or Cloudflare in front of it) had a
+/// moment": worth one more try for a request that changes nothing.
+pub(crate) fn retryable_status(status: u16) -> bool {
+    matches!(status, 408 | 502 | 504 | 520 | 521 | 522 | 523 | 524)
+}
+
+/// The network or the server failed (not "you can't do that"): a stale
+/// cached copy is better than an error screen.
+fn outage(e: &CoreError) -> bool {
+    match e {
+        CoreError::Network { .. } => true,
+        CoreError::Server { status_code, .. } => *status_code >= 500 || *status_code == 408,
+        _ => false,
+    }
 }
 
 pub(crate) enum Payload {
@@ -147,6 +179,12 @@ impl Inner {
                             continue;
                         }
                     }
+                    let idempotent = method == reqwest::Method::GET || method == reqwest::Method::HEAD;
+                    if idempotent && retryable_status(status) && attempt < 2 {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(500 * attempt as u64)).await;
+                        continue;
+                    }
                     return Err(CoreError::Server { status_code: status, message: detail_message(&body, status) });
                 }
                 Err(e) if transient(&e) && attempt < 2 => {
@@ -206,12 +244,25 @@ impl NyxCore {
         let i = self.inner.clone();
         on_rt(async move {
             let key = format!("{}|{}", i.url(&path, &query)?, i.token.read().unwrap().is_some());
-            if let Some(hit) = i.cache.get(&key, Duration::from_secs_f64(ttl_seconds.max(0.0))) {
+            let ttl = Duration::from_secs_f64(ttl_seconds.max(0.0));
+            if let Some(hit) = i.cache.get(&key, ttl) {
                 return Ok(hit);
             }
-            let body = i.exchange("GET", &path, &query, Payload::None, Some(QUICK)).await?;
-            i.cache.put(key, body.clone());
-            Ok(body)
+            // Wait for an identical request already on its way, then use
+            // what it brought back.
+            let gate = i.cache.gate(&key);
+            let _held = gate.lock().await;
+            if let Some(hit) = i.cache.get(&key, ttl.max(Duration::from_secs(2))) {
+                return Ok(hit);
+            }
+            match i.exchange("GET", &path, &query, Payload::None, Some(QUICK)).await {
+                Ok(body) => {
+                    i.cache.put(key, body.clone());
+                    Ok(body)
+                }
+                Err(e) if outage(&e) => i.cache.get(&key, STALE_MAX).ok_or(e),
+                Err(e) => Err(e),
+            }
         })
         .await
     }
@@ -310,5 +361,20 @@ mod tests {
         assert_eq!(super::detail_message(br#"{"detail":"Nope."}"#, 400), "Nope.");
         assert_eq!(super::detail_message(br#"{"detail":[{"msg":"a"},{"msg":"b"}]}"#, 422), "a; b");
         assert_eq!(super::detail_message(b"<html>bad gateway</html>", 502), "Request failed (502).");
+    }
+
+    #[test]
+    fn retries_only_passing_failures() {
+        assert!(super::retryable_status(524) && super::retryable_status(502) && super::retryable_status(408));
+        assert!(!super::retryable_status(404) && !super::retryable_status(500) && !super::retryable_status(401));
+    }
+
+    #[test]
+    fn stale_copy_only_for_outages() {
+        use crate::CoreError;
+        assert!(super::outage(&CoreError::Network { message: "x".into() }));
+        assert!(super::outage(&CoreError::Server { status_code: 502, message: "x".into() }));
+        assert!(!super::outage(&CoreError::Server { status_code: 404, message: "x".into() }));
+        assert!(!super::outage(&CoreError::Unauthorized));
     }
 }

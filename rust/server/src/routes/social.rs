@@ -91,6 +91,13 @@ pub async fn search_users(req: Req) -> R<Reply> {
                 Some(x) if x == id => "self",
                 _ => statuses.get(&id).copied().unwrap_or("none"),
             });
+            // Account details are only for the account itself.
+            if viewer != Some(id) {
+                if let Some(o) = r.as_object_mut() {
+                    o.remove("email_verified_at");
+                    o.remove("adult_content_consent");
+                }
+            }
             req.with_user_urls(r)
         })
         .collect();

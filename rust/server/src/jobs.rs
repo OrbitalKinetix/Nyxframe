@@ -25,7 +25,26 @@ fn ncpu() -> f64 {
 }
 
 fn system_busy() -> bool {
-    load1().is_some_and(|l| l > ncpu() * 0.7)
+    load1().is_some_and(|l| l > ncpu() * 0.7) || io_stalled()
+}
+
+/// Linux pressure stall info for disk I/O: share of the last 10 s in which
+/// every task waiting on I/O was stalled ("full"), and some task was ("some").
+pub fn io_pressure() -> Option<(f64, f64)> {
+    let text = std::fs::read_to_string("/proc/pressure/io").ok()?;
+    let avg10 = |kind: &str| -> Option<f64> {
+        let line = text.lines().find(|l| l.starts_with(kind))?;
+        line.split_whitespace().find_map(|w| w.strip_prefix("avg10="))?.parse().ok()
+    };
+    Some((avg10("some")?, avg10("full")?))
+}
+
+/// The disks are stalled: background work that reads or writes the media
+/// drive waits so pages and playback get the drive. Threshold:
+/// `GALLERY_IO_STALL_FULL_PCT` (default 30, 0 turns the check off).
+pub fn io_stalled() -> bool {
+    let limit = env_num("GALLERY_IO_STALL_FULL_PCT", 30.0);
+    limit > 0.0 && io_pressure().is_some_and(|(_, full)| full >= limit)
 }
 
 fn env_num(k: &str, d: f64) -> f64 {
@@ -62,7 +81,13 @@ where
     let app = app.clone();
     tokio::spawn(async move {
         tokio::time::sleep(secs(first_delay)).await;
+        // Sweeps that walk or write the media drive wait out disk stalls.
+        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments");
         loop {
+            if disk_heavy && io_stalled() {
+                tokio::time::sleep(secs(60)).await;
+                continue;
+            }
             let t0 = Instant::now();
             let summary = f(app.clone()).await;
             app.telemetry.job_result(name, true, t0.elapsed().as_millis() as i64, summary);
@@ -176,7 +201,7 @@ fn start_media_warmer(app: &AppRef) {
                 ready_since = Instant::now();
             }
             let status: &str = 'pass: {
-                if load1().is_some_and(|l| l > max_load) || video::active_slots(&app) > 0 {
+                if load1().is_some_and(|l| l > max_load) || video::active_slots(&app) > 0 || io_stalled() {
                     break 'pass "busy";
                 }
                 let rows = app
@@ -291,9 +316,11 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
     let now = crate::util::now();
     let mut reaped = 0;
     let mut viewers: Option<bool> = None;
-    let Ok(rd) = std::fs::read_dir(&root) else { return None };
-    let dirs: Vec<String> = rd.flatten().filter(|e| e.path().join(".pid").exists()).map(|e| e.path().to_string_lossy().to_string()).collect();
-    let read_num = |p: String| std::fs::read_to_string(p).ok().and_then(|s| s.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse::<f64>().ok());
+    let dirs: Vec<String> = crate::util::blocking(|| {
+        let rd = std::fs::read_dir(&root).ok()?;
+        Some(rd.flatten().filter(|e| e.path().join(".pid").exists()).map(|e| e.path().to_string_lossy().to_string()).collect())
+    })?;
+    let read_num = |p: String| crate::util::blocking(|| std::fs::read_to_string(p)).ok().and_then(|s| s.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse::<f64>().ok());
     for dir in dirs {
         tokio::task::yield_now().await;
         let Some(pid) = read_num(format!("{dir}/.pid")).map(|p| p as i64) else { continue };
@@ -307,12 +334,12 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
         }
         let beat = video::heartbeat(&dir);
         let last = beat.map(|b| b.0);
-        let warm = std::path::Path::new(&format!("{dir}/.warm")).exists();
+        let warm = crate::util::blocking(|| std::path::Path::new(&format!("{dir}/.warm")).exists());
         let kill = if last.is_none() && warm {
             *viewers.get_or_insert_with(|| video::someone_is_watching(&app, 120))
         } else if let Some(l) = last {
             let just_launched = read_num(format!("{dir}.pending")).is_some_and(|t| now - (t as i64) < 90);
-            let nearly_done = match (read_num(format!("{dir}/.expected_duration")), std::fs::read_to_string(format!("{dir}/playlist.m3u8"))) {
+            let nearly_done = match (read_num(format!("{dir}/.expected_duration")), crate::util::blocking(|| std::fs::read_to_string(format!("{dir}/playlist.m3u8")))) {
                 (Some(e), Ok(t)) if e > 0.0 => video::playlist_duration(&t) >= e * 0.8,
                 _ => false,
             };

@@ -24,7 +24,11 @@ final class VideoPlayerController: ObservableObject {
     private var rateObservation: NSKeyValueObservation?
     private var likelyToKeepUpObservation: NSKeyValueObservation?
     private var retryAttempt = 0
-    private static let maxRetries = 2
+    private static let maxRetries = 3
+    /// One extra reload for a failure that doesn't look like a network
+    /// error: Cloudflare cutting a long response or the server answering
+    /// late reaches AVPlayer as a generic media error.
+    private var usedLastChance = false
     private var preflightTask: Task<Void, Never>?
     /// Playlist URLs whose preflight returned 200 this app session.
     private static var readyPlaylists = Set<URL>()
@@ -157,6 +161,7 @@ final class VideoPlayerController: ObservableObject {
 
     func retry() {
         retryAttempt = 0
+        usedLastChance = false
         errorMessage = nil
         hadFatalError = false
         startPlayback(autoplay: true)
@@ -544,16 +549,24 @@ final class VideoPlayerController: ObservableObject {
             startPlayback(autoplay: true)
             return
         }
-        guard isTransientNetworkError(error), retryAttempt < Self.maxRetries else {
+        let transient = isTransientNetworkError(error)
+        guard (transient && retryAttempt < Self.maxRetries) || !usedLastChance else {
             errorMessage = error?.localizedDescription ?? "Unknown error."
             hadFatalError = true
             return
         }
-        retryAttempt += 1
+        if transient { retryAttempt += 1 } else { usedLastChance = true }
+        // Come back at the same spot, not the start (or the old resume
+        // point): the viewer may be minutes in.
+        let position = player?.currentTime().seconds ?? lastKnownTime
+        player?.pause()
+        teardownPlayerObservers()
         player = nil
-        let delay = 0.5 * Double(retryAttempt)
+        if position.isFinite && position > 1 { pendingSeek = position }
+        let delay = transient ? pow(2, Double(retryAttempt - 1)) : 1.5
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.startPlayback(autoplay: true)
+            guard let self, self.player == nil, !self.hadFatalError else { return }
+            self.startPlayback(autoplay: true)
         }
     }
 

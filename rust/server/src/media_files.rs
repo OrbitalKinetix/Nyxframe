@@ -49,11 +49,11 @@ pub async fn run_out(mut c: Command) -> Option<String> {
 }
 
 pub fn exists(p: &str) -> bool {
-    Path::new(p).is_file()
+    crate::util::blocking(|| Path::new(p).is_file())
 }
 
 pub fn file_size(p: &str) -> u64 {
-    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+    crate::util::blocking(|| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
 }
 
 /// SHA-256 of a file, streamed (SHA-NI accelerated), off the async threads.

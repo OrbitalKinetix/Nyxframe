@@ -379,4 +379,98 @@
     });
   }
 
+  // A prefetched watch page skipped counting its view; count it now that
+  // it's really open.
+  const cv = $("#count-view");
+  if (cv) api(`/api/media/${cv.dataset.id}/view`, { json: {} }).catch(() => {});
+
+  // ---- quick jump (Ctrl/Cmd+K or "/") ----
+  // Posts, people and pages as you type; arrows + Enter to go.
+  const PAGES = [
+    ["Home", "/"], ["Browse", "/browse"], ["Trending", "/trending"], ["Search", "/search"], ["People", "/users"],
+    ["Library", "/library"], ["For you", "/for-you"], ["Following", "/following"], ["Liked", "/liked"], ["Collections", "/collections"],
+    ["Notifications", "/notifications"], ["Messages", "/messages"], ["Friends", "/friends"], ["Upload", "/upload"], ["Studio", "/studio"],
+    ["Settings", "/settings"], ["Year in review", "/year-recap"], ["Visual search", "/visual-search"], ["Status", "/status"], ["Apps", "/other-projects"], ["API", "/api-docs"],
+  ];
+  const escHtml = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let jump = null;
+  const openJump = () => {
+    if (jump) { jump.input.focus(); jump.input.select(); return; }
+    const box = document.createElement("div");
+    box.className = "qj";
+    box.innerHTML = `<div class="qj-card" role="dialog" aria-modal="true" aria-label="Quick jump">
+      <div class="qj-field"><input type="search" placeholder="Jump to a post, person or page…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="qj-list"><kbd>Esc</kbd></div>
+      <div class="qj-list" id="qj-list" role="listbox"></div>
+      <div class="qj-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> search all</span></div>
+    </div>`;
+    document.body.appendChild(box);
+    const input = box.querySelector("input"), list = box.querySelector(".qj-list");
+    let items = [], active = 0, seq = 0, timer = null;
+    const prevFocus = document.activeElement;
+    const close = () => {
+      box.parentNode && box.parentNode.removeChild(box);
+      jump = null;
+      document.removeEventListener("keydown", onKey, true);
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+    };
+    const go = (it, all) => {
+      const q = input.value.trim();
+      const href = all || !it ? (q ? `/search?q=${encodeURIComponent(q)}` : "/search") : it.href;
+      close();
+      location.href = href;
+    };
+    const paint = () => {
+      if (!items.length) { list.innerHTML = `<p class="qj-empty">${input.value.trim() ? "Nothing here yet. Enter searches everything." : "Type to search."}</p>`; return; }
+      let group = "";
+      list.innerHTML = items.map((it, i) => {
+        const head = it.group !== group ? `<div class="qj-group">${escHtml((group = it.group))}</div>` : "";
+        const pic = it.img ? `<img src="${escHtml(it.img)}" alt="" loading="lazy">` : `<span class="qj-ic">${escHtml(it.title.slice(0, 1))}</span>`;
+        return `${head}<a class="qj-item${i === active ? " on" : ""}" id="qj-${i}" role="option" aria-selected="${i === active}" data-i="${i}" href="${escHtml(it.href)}">${pic}<span><b>${escHtml(it.title)}</b>${it.sub ? `<small>${escHtml(it.sub)}</small>` : ""}</span></a>`;
+      }).join("");
+      input.setAttribute("aria-activedescendant", `qj-${active}`);
+      const on = list.querySelector(".on");
+      if (on) on.scrollIntoView({ block: "nearest" });
+    };
+    const pagesFor = (q) => PAGES.filter(([t]) => !q || t.toLowerCase().includes(q.toLowerCase())).slice(0, q ? 5 : 8).map(([t, h]) => ({ group: "Pages", title: t, href: h }));
+    const run = async () => {
+      const q = input.value.trim();
+      const mine = ++seq;
+      items = pagesFor(q);
+      active = 0;
+      paint();
+      if (q.length < 2) return;
+      const [media, users] = await Promise.all([
+        api(`/api/media?q=${encodeURIComponent(q)}&limit=6`).catch(() => null),
+        api(`/api/users/search?q=${encodeURIComponent(q)}&limit=4`).catch(() => null),
+      ]);
+      if (mine !== seq) return;
+      const posts = ((media && media.media) || []).map((m) => ({ group: "Posts", title: m.title || "Untitled", sub: [m.display_name || m.username, m.category_name].filter(Boolean).join(" · "), img: m.thumb_url, href: `/media/${m.id}` }));
+      const people = ((users && users.users) || []).map((u) => ({ group: "People", title: u.display_name || u.username, sub: `@${u.username}`, img: u.avatar_url, href: `/users/${encodeURIComponent(u.username)}` }));
+      items = [...posts, ...people, ...pagesFor(q)];
+      active = 0;
+      paint();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); if (items.length) { active = (active + 1) % items.length; paint(); } }
+      else if (e.key === "ArrowUp") { e.preventDefault(); if (items.length) { active = (active - 1 + items.length) % items.length; paint(); } }
+      else if (e.key === "Enter") { e.preventDefault(); go(items[active], e.shiftKey); }
+      else if (e.key === "Tab") { e.preventDefault(); input.focus(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 120); });
+    box.addEventListener("pointerdown", (e) => { if (e.target === box) close(); });
+    list.addEventListener("click", (e) => { const a = e.target.closest("[data-i]"); if (a && !e.ctrlKey && !e.metaKey && e.button === 0) { e.preventDefault(); go(items[+a.dataset.i]); } });
+    list.addEventListener("pointermove", (e) => { const a = e.target.closest("[data-i]"); if (a && +a.dataset.i !== active) { active = +a.dataset.i; paint(); } });
+    jump = { input };
+    run();
+    input.focus();
+  };
+  document.addEventListener("keydown", (e) => {
+    const typing = e.target && e.target.closest && e.target.closest("input, textarea, select, [contenteditable=true]");
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key || "").toLowerCase() === "k") { e.preventDefault(); openJump(); }
+    else if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openJump(); }
+  });
+  $$("[data-quick-jump]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openJump(); }));
+
 })();

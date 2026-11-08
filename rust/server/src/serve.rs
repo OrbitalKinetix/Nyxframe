@@ -121,7 +121,12 @@ pub async fn write_atomic(path: &str, bytes: &[u8]) -> bool {
     if tokio::fs::write(&tmp, bytes).await.is_err() {
         return false;
     }
-    tokio::fs::rename(&tmp, path).await.is_ok()
+    let ok = tokio::fs::rename(&tmp, path).await.is_ok();
+    crate::ramcache::forget(path);
+    if ok {
+        crate::ramcache::put(path, bytes::Bytes::copy_from_slice(bytes));
+    }
+    ok
 }
 
 // ---- streaming ------------------------------------------------------------------------------------
@@ -147,8 +152,40 @@ fn parse_range(h: Option<&str>, total: u64) -> (u16, u64, u64) {
 }
 
 /// Stream a file (optionally honoring Range) with the given headers.
+/// Small images and caption files come from (and go into) the RAM cache.
+fn ram_cacheable(ctype: &str, ranges: bool) -> bool {
+    !ranges && (ctype.starts_with("image/") || ctype.starts_with("text/vtt"))
+}
+
+fn ram_reply(data: bytes::Bytes, ctype: &str, headers: &[(&str, String)]) -> Reply {
+    let len = data.len();
+    let mut r = Reply::stream(200, Body::from(data), ctype).header("Content-Length", len.to_string());
+    for (k, v) in headers {
+        r = r.header(k, v.clone());
+    }
+    r
+}
+
 pub async fn file_reply(req: &Req, path: &str, ctype: &str, headers: &[(&str, String)], ranges: bool) -> R<Reply> {
+    let cacheable = ram_cacheable(ctype, ranges);
+    if cacheable {
+        if let Some(data) = crate::ramcache::get(path) {
+            return Ok(ram_reply(data, ctype, headers));
+        }
+    }
     let mut f = tokio::fs::File::open(path).await.map_err(|_| Reply::err(404, "File is missing."))?;
+    if cacheable {
+        let small = f.metadata().await.map(|m| m.len()).is_ok_and(|n| n <= crate::ramcache::MAX_FILE);
+        if small {
+            let mut buf = Vec::new();
+            if f.read_to_end(&mut buf).await.is_ok() {
+                let data = bytes::Bytes::from(buf);
+                crate::ramcache::put(path, data.clone());
+                return Ok(ram_reply(data, ctype, headers));
+            }
+            let _ = f.seek(std::io::SeekFrom::Start(0)).await;
+        }
+    }
     let total = f.metadata().await.map(|m| m.len()).unwrap_or(0);
     let (status, start, end) = if ranges { parse_range(req.header("range"), total) } else { (200, 0, total.saturating_sub(1)) };
     let mut r = if status == 416 {
@@ -292,7 +329,7 @@ pub async fn thumb(req: Req) -> R<Reply> {
     let kind = item.s("media_kind").unwrap_or_default().to_lowercase();
     let cache = if kind == "video" { format!("{}/_thumb_cache/{}/{id}_{width}.webp", app.settings.uploads_dir, shard(id)) } else { image_thumb_path(&app, id, width) };
     let cc = image_cache_control(&item, 604800);
-    if exists(&cache) {
+    if crate::ramcache::has(&cache) || exists(&cache) {
         return file_reply(&req, &cache, "image/webp", &[("Cache-Control", cc)], false).await;
     }
     if kind == "video" {
@@ -348,7 +385,7 @@ pub async fn preview(req: Req) -> R<Reply> {
     let (edge, q) = preview_size(&size).unwrap();
     let cc = image_cache_control(&item, 604800);
     let cache = video::preview_cache_path(&app, id, &item, &size);
-    if exists(&cache) {
+    if crate::ramcache::has(&cache) || exists(&cache) {
         return file_reply(&req, &cache, "image/webp", &[("Cache-Control", cc)], false).await;
     }
     let src = source_or_blob(&app, &item).await.ok_or_else(|| Reply::err(404, "Preview is missing. Re-upload this post once so it can be saved into the new DB-backed file store."))?;
@@ -509,7 +546,7 @@ pub async fn avatar(req: Req) -> R<Reply> {
     if let Some(m) = meta.as_ref().filter(|m| m.s("mime_type").as_deref() != Some("image/gif")) {
         let sha = m.s("sha256").unwrap_or_default();
         let path = format!("{}/_preview_cache/avatars/{uid_}_{}_{}.webp", app.settings.uploads_dir, m.i("id").unwrap_or(0), crate::util::cut(sha.trim(), 12));
-        if exists(&path) {
+        if crate::ramcache::has(&path) || exists(&path) {
             return file_reply(&req, &path, "image/webp", &[("Cache-Control", cc)], false).await;
         }
         if let Some((_, content)) = mf::get_avatar_file(&app.db, uid_).await {
@@ -743,7 +780,7 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
         // was stopped (idle reaper, redeploy) while this player was paused.
         // Restart it if needed and give it a moment instead of a 404, which
         // AVPlayer treats as fatal.
-        let running = std::fs::read_to_string(format!("{dir}/.pid")).ok().and_then(|p| p.trim().parse::<i64>().ok()).is_some_and(video::ffmpeg_running);
+        let running = crate::util::blocking(|| std::fs::read_to_string(format!("{dir}/.pid"))).ok().and_then(|p| p.trim().parse::<i64>().ok()).is_some_and(video::ffmpeg_running);
         let encoding = running || {
             let app = req.app.clone();
             video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item) }).await.is_ok()
@@ -786,7 +823,9 @@ fn custom_thumb_ext(content: &[u8]) -> Result<&'static str, String> {
 fn clear_thumb_cache(app: &App, id: i64) {
     let base = format!("{}/_thumb_cache", app.settings.uploads_dir);
     let prefix = format!("{id}_");
-    for dir in [format!("{base}/{}", shard(id)), base] {
+    crate::ramcache::forget_prefix(&format!("{base}/{}/{prefix}", shard(id)));
+    crate::ramcache::forget_prefix(&format!("{base}/{prefix}"));
+    crate::util::blocking(|| for dir in [format!("{base}/{}", shard(id)), base] {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 if e.file_name().to_string_lossy().starts_with(&prefix) && e.path().is_file() {
@@ -794,7 +833,7 @@ fn clear_thumb_cache(app: &App, id: i64) {
                 }
             }
         }
-    }
+    });
 }
 
 pub async fn set_custom_thumb(app: &App, id: i64, content: Option<&[u8]>, ext: &str) -> Result<(), String> {
@@ -811,7 +850,7 @@ pub async fn set_custom_thumb(app: &App, id: i64, content: Option<&[u8]>, ext: &
     app.db.exec("UPDATE media_items SET custom_thumb_path=$1, updated_at=now() WHERE id=$2", &[rel.clone().into(), id.into()]).await.map_err(|e| format!("Could not save thumbnail: {e}"))?;
     if let Some(o) = old.filter(|o| Some(o) != rel.as_ref()) {
         for root in [Some(app.settings.uploads_dir.clone()), mf::hot_root()].into_iter().flatten() {
-            let _ = std::fs::remove_file(format!("{root}/{o}"));
+            let _ = crate::util::blocking(|| std::fs::remove_file(format!("{root}/{o}")));
         }
     }
     clear_thumb_cache(app, id);

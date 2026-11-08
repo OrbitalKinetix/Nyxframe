@@ -30,6 +30,15 @@ Since v1.48 (catch-up with the website):
 - **Edit post:** more categories and the source link.
 - **Apple TV:** chapters as native transport-bar markers and the full speed list.
 
+Since v1.49:
+
+- **Home:** the site's announcement (or maintenance notice) as a banner; dismissing hides that message until a new one is posted.
+- **You:** "People to follow" with Follow buttons, the website's Apps page (newest build of each app, downloads open in Safari) and the Status page (site health, the media drive, incidents).
+- **Player:** after a dropped connection or a server hiccup it reloads at the same spot (up to three network retries, 1-2-4 s apart, plus one reload for other errors) before showing an error. The lock screen shows the current chapter.
+- **Upload:** starts from the last upload's visibility, comments, downloads and AI choices (and its category when AI fill-in is off).
+- **Apple TV:** a post without its own description shows the YouTube source's; extra categories are listed.
+- **Core:** reads retry on Cloudflare/gateway errors, fall back to a recent cached copy when the network fails, and identical reads in flight share one request.
+
 Deferred to a later pass: direct messages/group threads, the owner-only Admin dashboard (use the web app for that), Studio bulk-edit, and dedicated trending/category screens (Discover's filters cover the same queries).
 
 ## Dev loop

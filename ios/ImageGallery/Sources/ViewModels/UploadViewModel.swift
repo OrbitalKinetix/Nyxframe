@@ -73,6 +73,30 @@ struct UploadFileDetails: Codable, Equatable {
     }
 }
 
+/// The shared choices of the last upload (visibility, comments,
+/// downloads, AI fill-in, category), used as the next upload's starting
+/// point.
+struct LastUploadSettings: Codable {
+    var visibility = "public"
+    var commentsEnabled = true
+    var downloadsEnabled = true
+    var autoAI = true
+    var categoryName = ""
+
+    private static let key = "lastUploadSettings"
+
+    static func load() -> LastUploadSettings {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let saved = try? JSONDecoder().decode(LastUploadSettings.self, from: data)
+        else { return LastUploadSettings() }
+        return saved
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+}
+
 @MainActor
 final class UploadViewModel: ObservableObject {
     /// The Photos picker's selection (several at once for a bulk upload).
@@ -87,11 +111,12 @@ final class UploadViewModel: ObservableObject {
     /// The on-screen file's details.
     @Published var details = UploadFileDetails()
 
-    // Shared by every file in the upload.
-    @Published var visibility = "public"
-    @Published var commentsEnabled = true
-    @Published var downloadsEnabled = true
-    @Published var autoAI = true
+    // Shared by every file in the upload. Start from the last upload's
+    // choices (saved on submit), like the website's upload form.
+    @Published var visibility = LastUploadSettings.load().visibility
+    @Published var commentsEnabled = LastUploadSettings.load().commentsEnabled
+    @Published var downloadsEnabled = LastUploadSettings.load().downloadsEnabled
+    @Published var autoAI = LastUploadSettings.load().autoAI
     @Published var scheduleEnabled = false
     @Published var publishAt = Date().addingTimeInterval(3600)
 
@@ -294,7 +319,7 @@ final class UploadViewModel: ObservableObject {
         current = index
         _ = batch?.select(index: UInt32(index))
         let file = files[index]
-        details = drafts[file.id] ?? UploadFileDetails.from(json: batch?.details(index: UInt32(index))) ?? UploadFileDetails()
+        details = drafts[file.id] ?? UploadFileDetails.from(json: batch?.details(index: UInt32(index))) ?? Self.freshDetails()
         possibleDuplicates = []
     }
 
@@ -422,6 +447,10 @@ final class UploadViewModel: ObservableObject {
         errorMessage = nil
         isUploading = true
         uploadProgress = 0
+        LastUploadSettings(
+            visibility: visibility, commentsEnabled: commentsEnabled, downloadsEnabled: downloadsEnabled, autoAI: autoAI,
+            categoryName: details.categoryName
+        ).save()
         let publishAtString = scheduleEnabled ? ISO8601DateFormatter().string(from: publishAt) : nil
         var ids: [String] = []
         for index in batch.order().map({ Int($0) }) {
@@ -484,6 +513,15 @@ final class UploadViewModel: ObservableObject {
 
     /// Clears the form and removes the temp copies (BackgroundUploadManager
     /// keeps its own copy of anything queued).
+    /// A new file's details: blank, in the last upload's category. With AI
+    /// fill-in on the category stays empty so the AI can pick one.
+    static func freshDetails() -> UploadFileDetails {
+        var d = UploadFileDetails()
+        let last = LastUploadSettings.load()
+        if !last.autoAI { d.categoryName = last.categoryName }
+        return d
+    }
+
     func reset() {
         for file in files { try? FileManager.default.removeItem(at: file.fileURL) }
         files = []
@@ -491,7 +529,7 @@ final class UploadViewModel: ObservableObject {
         batch = nil
         batchVersion += 1
         current = 0
-        details = UploadFileDetails()
+        details = Self.freshDetails()
         pickerItems = []
         scheduleEnabled = false
         possibleDuplicates = []

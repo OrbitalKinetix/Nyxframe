@@ -231,6 +231,23 @@ pub async fn viewing_heartbeat(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "viewing_now": n })))
 }
 
+/// Counts a view for a watch page that was prefetched (the page render
+/// skipped it). Same once-per-viewer rule as the page.
+pub async fn record_view(req: Req) -> R<Reply> {
+    let id = mid(&req)?;
+    let viewer = req.viewer().await;
+    let item = fetch_by_id(&req, id, viewer).await;
+    ensure_visible(&req, item.as_ref(), viewer).await?;
+    req.app.rate_check(&format!("view:{}", req.client_ip), 600, 3600).await?;
+    let key = viewer.map(|v| format!("user:{v}")).unwrap_or_else(|| format!("ip:{}", req.client_ip));
+    let db = &req.app.db;
+    let counted = db.opt("INSERT INTO media_views (media_id, viewer_key) VALUES ($1, $2) ON CONFLICT (media_id, viewer_key) DO NOTHING RETURNING media_id", &[id.into(), key.into()]).await.is_some();
+    if counted {
+        let _ = db.exec("UPDATE media_items SET views=views+1 WHERE id=$1", &[id.into()]).await;
+    }
+    Ok(Reply::ok(json!({ "counted": counted })))
+}
+
 // ---- personal tags ---------------------------------------------------------------------------------
 fn clean_personal_tag(raw: &str) -> String {
     cut(&raw.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" "), 60)

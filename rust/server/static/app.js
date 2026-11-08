@@ -744,7 +744,7 @@
       x.send(body);
       if (uploading) uploading.xhrs.add(x);
     });
-    const retry = async (fn) => { for (let i = 0; ; i++) { try { return await fn(); } catch (e) { if (e.cancelled || i >= 4 || (e.status && e.status < 500 && e.status !== 429)) throw e; await new Promise((r) => setTimeout(r, 800 * (i + 1))); } } };
+    const retry = async (fn) => { for (let i = 0; ; i++) { try { return await fn(); } catch (e) { if (e.cancelled || i >= 4 || (e.status && e.status < 500 && e.status !== 429 && e.status !== 408)) throw e; await new Promise((r) => setTimeout(r, 800 * (i + 1))); } } };
     // One file's saved details as the upload fields. Subcategories and
     // extra categories go by name, in order (the server finds or creates
     // each one).

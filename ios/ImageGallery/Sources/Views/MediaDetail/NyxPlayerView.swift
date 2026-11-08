@@ -161,6 +161,9 @@ private struct PlayerStage: View {
                 player.seek(to: CMTime(seconds: jump, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.1, preferredTimescale: 600))
             }
         }
+        .onChange(of: currentChapter?.title) { title in
+            NowPlayingCenter.shared.setChapter(owner: controller, title: title)
+        }
         .task(id: mediaId) {
             thumbnails = try? await NyxCoreBridge.shared.scrubThumbnails(mediaId: Int64(mediaId), accessQuery: accessQuery)
             let plan = await NyxCoreBridge.shared.playbackPlan(mediaId: Int64(mediaId), accessQuery: accessQuery)

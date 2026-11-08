@@ -18,6 +18,7 @@ mod jobs;
 mod media;
 mod media_files;
 mod pages;
+mod ramcache;
 mod ratelimit;
 mod routes;
 mod serve;
@@ -81,6 +82,8 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}", get(ma::media_detail).patch(ma::update_media).delete(ma::delete_media))
         .route("/api/media/{media_id}/like", post(ma::like_media))
         .route("/api/media/{media_id}/viewing", post(ma::viewing_heartbeat))
+        .route("/api/media/{media_id}/view", post(ma::record_view))
+        .route("/api/projects", get(projects::list))
         .route("/api/media/{media_id}/bookmark", post(ma::bookmark_media))
         .route("/api/media/{media_id}/comments", post(ma::add_comment))
         .route("/api/media/{media_id}/react", post(ma::react_to_media))

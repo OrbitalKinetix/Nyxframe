@@ -40,12 +40,15 @@ final class NowPlayingCenter {
     private var handlers: Handlers?
     private var info: [String: Any] = [:]
     private var artworkTask: Task<Void, Never>?
+    /// The creator line without a chapter in front of it.
+    private var baseArtist = "Nyxframe"
 
     private init() {}
 
     func begin(owner newOwner: AnyObject, title: String, artist: String?, artworkURL: URL?, handlers: Handlers) {
         owner = ObjectIdentifier(newOwner)
         self.handlers = handlers
+        baseArtist = artist ?? "Nyxframe"
         info = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyArtist: artist ?? "Nyxframe",
@@ -64,6 +67,18 @@ final class NowPlayingCenter {
         if duration.isFinite, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, elapsed)
         info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// The chapter being watched, shown on the lock screen in front of the
+    /// creator ("Chapter · Creator"). nil goes back to just the creator.
+    func setChapter(owner candidate: AnyObject, title: String?) {
+        guard owner == ObjectIdentifier(candidate) else { return }
+        if let title, !title.isEmpty {
+            info[MPMediaItemPropertyArtist] = "\(title) · \(baseArtist)"
+        } else {
+            info[MPMediaItemPropertyArtist] = baseArtist
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 

@@ -349,7 +349,8 @@ export class NyxPlayer {
     this.$ = (s) => root.querySelector(s);
     // Playback telemetry (same endpoint and fields as the apps): sent once,
     // on an error or when the page goes away.
-    this.stats = { t0: performance.now(), firstFrame: null, stalls: 0, stallMs: 0, stallAt: 0, fallbacks: 0, sent: false };
+    this.stats = { t0: performance.now(), firstFrame: null, stalls: 0, stallMs: 0, stallAt: 0, fallbacks: 0, recoveries: 0, errorCode: null, sent: false };
+    this.recoverTries = 0;
     this.v.volume = pref.get("volume", 1);
     this.v.muted = pref.get("muted", false);
     this.v.playbackRate = pref.get("speed", 1);
@@ -430,7 +431,7 @@ export class NyxPlayer {
     const body = JSON.stringify({
       outcome, quality: String(name).toLowerCase(), error: error ? String(error).slice(0, 200) : undefined,
       time_to_first_frame_ms: s.firstFrame, stall_count: s.stalls, stall_total_ms: Math.round(s.stallMs),
-      quality_downgrade_count: s.fallbacks, using_hls_js: false, client: "web",
+      quality_downgrade_count: s.fallbacks, recoveries: s.recoveries, media_error_code: s.errorCode, using_hls_js: false, client: "web",
     });
     const url = `/api/media/${this.o.id}/diagnostics/playback`;
     try {
@@ -438,6 +439,32 @@ export class NyxPlayer {
     } catch (_) {
       fetch(url, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
     }
+  }
+
+  /// The file (or Safari's own HLS) dropped out: a network blip, Cloudflare
+  /// cutting a long response, or the media drive answering late. Reload the
+  /// same source at the same spot, waiting 1, 2, then 4 s, before falling
+  /// back or showing an error. Returns false once the tries are used up.
+  recover() {
+    if (this.stream || this.recoverTries >= 3) return false;
+    const v = this.v;
+    const src = v.currentSrc || v.src;
+    if (!src) return false;
+    this.recoverTries++;
+    this.stats.recoveries++;
+    const at = v.currentTime || this.lastTime || this.o.resume || 0;
+    const play = !v.paused || this.wantPlay;
+    this.$(".nyxp-spin").hidden = false;
+    clearTimeout(this.recoverTimer);
+    this.recoverTimer = setTimeout(() => {
+      v.addEventListener("loadedmetadata", () => {
+        try { if (at) v.currentTime = at; } catch (_) {}
+        if (play) v.play().catch(() => {});
+      }, { once: true });
+      v.src = src;
+      v.load();
+    }, 1000 * 2 ** (this.recoverTries - 1));
+    return true;
   }
 
   fallback(err) {
@@ -892,7 +919,34 @@ export class NyxPlayer {
     });
     v.addEventListener("progress", () => this.paint());
     v.addEventListener("durationchange", () => { this.paint(); this.fitChapters(); });
-    v.addEventListener("error", () => { if (!this.stream) this.fallback(new Error("This video couldn't load.")); });
+    v.addEventListener("error", () => {
+      if (this.stream) return;
+      const code = v.error ? v.error.code : 0;
+      this.stats.errorCode = code || null;
+      if (code === 1) return; // aborted on purpose (a new source)
+      if (this.recover()) return;
+      this.fallback(new Error(code === 4 && this.stats.firstFrame == null ? "This video can't play in this browser." : "This video couldn't load."));
+    });
+    // A load that hangs (no error, no data) gets the same treatment after 15 s.
+    const stuck = () => {
+      clearTimeout(this.stuckTimer);
+      if (this.stream) return;
+      this.stuckTimer = setTimeout(() => {
+        if (!v.paused && v.readyState < 3 && !v.seeking) this.recover();
+      }, 15000);
+    };
+    v.addEventListener("waiting", stuck);
+    v.addEventListener("stalled", stuck);
+    v.addEventListener("play", () => { this.wantPlay = true; });
+    v.addEventListener("pause", () => { if (!v.seeking && v.readyState >= 3) this.wantPlay = false; });
+    v.addEventListener("timeupdate", () => { if (v.currentTime > 0) this.lastTime = v.currentTime; });
+    v.addEventListener("playing", () => {
+      clearTimeout(this.stuckTimer);
+      // Played fine for 20 s: the next hiccup gets all three tries again.
+      clearTimeout(this.healthyTimer);
+      this.healthyTimer = setTimeout(() => { this.recoverTries = 0; }, 20000);
+    });
+    v.addEventListener("canplay", () => clearTimeout(this.stuckTimer));
     document.addEventListener("fullscreenchange", () => {
       const on = document.fullscreenElement === root;
       root.classList.toggle("full", on);

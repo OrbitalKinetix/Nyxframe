@@ -6,6 +6,35 @@ use crate::http::{R, Reply, Req};
 use crate::serve::file_reply;
 use serde_json::Value;
 
+/// The apps on the Apps page: (id, name, blurb, website).
+pub const APPS: &[(&str, &str, &str, Option<&str>)] = &[
+    ("nyxframe", "Nyxframe", "This site as a native app, with the swipe feed and the big-screen player.", None),
+    ("lumisound", "Lumisound", "A music app for iPhone and Apple TV.", None),
+    ("lumimusic", "LumiMusic", "The Android edition of Lumisound: same account, same cloud library.", None),
+    ("pixelboost", "PixelBoost", "On-device photo upscaling and editing for iPhone.", None),
+    ("swarmpanel", "SwarmPanel", "Dashboard and control panel for a Discord bot swarm.", Some("https://swarmpanel.xenusanimations.studio")),
+];
+
+/// GET /api/projects: the Apps page as JSON (for the apps).
+pub async fn list(req: Req) -> R<Reply> {
+    let origin = req.origin();
+    let mut out = Vec::with_capacity(APPS.len());
+    for (id, name, blurb, website) in APPS {
+        let builds: Vec<Value> = builds(id)
+            .await
+            .into_iter()
+            .map(|b| {
+                serde_json::json!({
+                    "platform": b.platform, "version": b.version, "build": b.build, "size": b.size, "built_at": b.built_at,
+                    "download_url": format!("{origin}/api/projects/{id}/download?platform={}", b.platform),
+                })
+            })
+            .collect();
+        out.push(serde_json::json!({ "id": id, "name": name, "blurb": blurb, "website": website, "icon_url": format!("{origin}/site/img/{id}.png"), "builds": builds }));
+    }
+    Ok(Reply::ok(serde_json::json!({ "apps": out })).header("Cache-Control", "public, max-age=300"))
+}
+
 /// One installable build, as listed in the mirror's manifest.json.
 pub struct Build {
     pub platform: String,

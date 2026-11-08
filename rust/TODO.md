@@ -1,13 +1,47 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-07.
+Updated 2026-11-08.
 
 ## Done
 - [x] `nyxframe-player::text` — description pieces (links, timestamps); the website's `rich_text` and the apps both use it
 - [x] `nyxframe-core` exports for the apps: chapters, speeds, hold speed, frame step, A-B repeat, skip lengths, description pieces, playback plan with quality keys + chapters, upload-form rules + `UploadBatch`
 - [x] `/hls/master.m3u8?subs=1` subtitle rendition for AVPlayer's Auto
 
+## 2026-11-08 upgrade + stability pass
+Found: on a cold page load every request stalled 5-8 s together. The FASTSSD USB drive
+flushes uploads at <1 MB/s (IO pressure ~70-88% "some"), and the server checked cache files
+with blocking `stat` calls on its 8 async worker threads, so 8 thumbnails froze the whole
+server. Also: uploads often ended "missing data" (chunk writes weren't flushed before the
+reply), a dropped connection mid-chunk came back as a fatal 413, and YouTube comment import
+re-ran ~23 failing (age-restricted) videos every sweep.
+
+Server
+- [x] No blocking disk calls on async threads (`util::blocking` = `block_in_place`) in request paths, HLS, sprites, slots, reaper
+- [x] RAM cache for small hot files (thumbs, previews, avatars, sprites, captions): `ramcache.rs`, `GALLERY_RAM_CACHE_MB` (default 128, 0 = off), 30 min TTL + invalidation on rewrite
+- [x] Background jobs pause while the disk is stalled (`/proc/pressure/io` full avg10 >= `GALLERY_IO_STALL_FULL_PCT`, default 30)
+- [x] Disk health on `/status` + `/api/status` (`storage`: state, IO pressure, lookup ms, RAM cache) and `uptime_seconds`
+- [x] YouTube import: growing back-off for failed videos (1, 2, 4 ... 30 days; `attempts` / `retry_at` in the comments file)
+- [x] YouTube import: `GALLERY_YTDLP_COOKIES` (Netscape cookies.txt; yt-dlp gets a private copy). NOT wired in compose: mounting the shared cookies was blocked by the safety check. To enable, add to the nyxframe service in web-stack compose: env `GALLERY_YTDLP_COOKIES=/run/yt/cookies.txt` + volume `../musicsplit-bots/cookies.txt:/run/yt/cookies.txt:ro`
+- [x] Uploads: chunk data + range log flushed before replying (fixes "Upload is incomplete: missing data")
+- [x] Interrupted request bodies answer 408 (not 413); the web uploader retries 408
+- [x] `/api/users/search`: other people's `email_verified_at` / `adult_content_consent` no longer sent
+- [x] `GET /api/projects`: the Apps page as JSON (for the apps)
+- [x] `POST /api/media/:id/view`: counts a view for a prefetched watch page
+
+Website
+- [x] Instant navigation: Speculation Rules prefetch on hover (Chromium); prefetches don't count views (`Sec-Purpose`), the page counts it when opened
+- [x] Player: reloads at the same spot after a network/media error or a 15 s hang (1, 2, 4 s back-off) before falling back or showing an error; reports `recoveries` + `media_error_code`
+- [x] Quick jump palette (Ctrl/Cmd+K or "/"): posts, people, pages; header search shows the hint
+- [-] Service worker thumbnail cache: dropped (HTTP cache already covers it; a fetch handler would slow every navigation)
+- [-] Mini player: already existed (`setupMini`)
+
+Core (apps)
+- [x] GET retries on 408/502/504/520-524; stale cached reply (up to 30 min) on network/server failure
+- [x] Identical in-flight cached GETs share one request
+
 ## Next
 - [ ] Core: move the apps' upload form building (`uploadForm`) into Rust so iOS only passes values
 - [ ] Core: admin API calls for the iOS admin screens (see ios/TODO.md)
 - [ ] Core: a frame-rate estimate from AVPlayer's access log (feeds `player_frame_seconds`)
+- [ ] Server: move `_hls_cache` writes off the USB drive if a faster disk is ever added (uploads + HLS writes are what stall it)
+- [ ] Server: Firefox/Safari prefetch fallback (they ignore speculation rules)

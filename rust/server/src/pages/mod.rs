@@ -191,6 +191,8 @@ impl Head {
     }
 }
 
+const SPECULATION_RULES: &str = r#"{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/api/*","/logout*","/login*","/upload*","/settings*","/admin*","/studio*","/messages*","/notifications*","/feed*","/site/*"]}},{"not":{"selector_matches":"[data-no-prefetch], [download], [target=_blank]"}}]},"eagerness":"moderate"}]}"#;
+
 pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, body: Markup) -> Reply {
     let nav = [("/", "Home"), ("/browse", "Browse"), ("/trending", "Trending"), ("/library", "My Library"), ("/other-projects", "Apps")];
     let accent = user
@@ -216,6 +218,9 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                 link rel="apple-touch-icon" href=(assets::url("apple-touch-icon.png"));
                 link rel="preload" as="font" type="font/woff2" crossorigin href=(assets::url("inter.woff2"));
                 link rel="stylesheet" href=(assets::url("site.css"));
+                // Instant navigation: Chromium fetches a page when the pointer
+                // rests on its link (site.js does the same for other browsers).
+                script type="speculationrules" { (maud::PreEscaped(SPECULATION_RULES)) }
                 @if let Some(a) = &accent { style { (maud::PreEscaped(format!(":root{{--accent:{a}}}"))) } }
             }
             body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] data-previews=[user.filter(|u| u["user_settings"]["autoplay_previews"].as_bool() == Some(false)).map(|_| "0")] {
@@ -230,6 +235,7 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                     form.search action="/search" {
                         (icon("search"))
                         input name="q" placeholder="Search titles, tags, people" value=(req.q("q").unwrap_or_default()) autocomplete="off";
+                        kbd.kbd-hint title="Quick jump" { "Ctrl K" }
                     }
                     @match user {
                         Some(u) => {
@@ -283,6 +289,13 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
         }
     };
     Reply::html(page.into_string()).header("Cache-Control", "private, no-cache")
+}
+
+/// A speculative load: Chromium's speculation rules and `<link
+/// rel=prefetch>` send `Sec-Purpose: prefetch`; older Firefox sends
+/// `X-Moz: prefetch`.
+pub(crate) fn is_prefetch(req: &Req) -> bool {
+    req.header("sec-purpose").is_some_and(|v| v.contains("prefetch")) || req.header("x-moz").is_some_and(|v| v.contains("prefetch")) || req.header("purpose").is_some_and(|v| v.contains("prefetch"))
 }
 
 pub(crate) async fn signed_in(req: &Req) -> Option<Value> {
@@ -458,7 +471,13 @@ pub async fn watch(req: Req) -> R<Reply> {
     let db = &req.app.db;
     let key = viewer.map(|v| format!("user:{v}")).unwrap_or_else(|| format!("ip:{}", req.client_ip));
     // Independent lookups: run them together.
+    // A prefetch (hover / speculation rules) isn't a view: the page counts
+    // it with POST /api/media/:id/view if it's really opened.
+    let prefetch = is_prefetch(&req);
     let count_view = async {
+        if prefetch {
+            return;
+        }
         if db.opt("INSERT INTO media_views (media_id, viewer_key) VALUES ($1, $2) ON CONFLICT (media_id, viewer_key) DO NOTHING RETURNING media_id", &[id.into(), key.into()]).await.is_some() {
             let _ = db.exec("UPDATE media_items SET views=views+1 WHERE id=$1", &[id.into()]).await;
         }
@@ -503,6 +522,7 @@ pub async fn watch(req: Req) -> R<Reply> {
     let tags = json_list(item.get("tags"));
     let poster = item.s("thumb_url").map(|t| big(&t, "1440"));
     let body = html! {
+        @if prefetch { span #count-view hidden data-id=(id) {} }
         section.theatre {
             div.stage.image[!video || locked] {
                 @if locked {

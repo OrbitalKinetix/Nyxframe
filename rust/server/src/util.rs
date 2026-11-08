@@ -200,3 +200,15 @@ mod tests {
         assert_eq!(super::slugify("!!!"), "category");
     }
 }
+
+/// Runs a short blocking filesystem call from async code without stalling
+/// the runtime: on a worker thread tokio hands that thread's other tasks to
+/// another thread first (`block_in_place`). The uploads drive is a USB disk
+/// that can take seconds to answer a `stat` while it flushes writes; without
+/// this, 8 thumbnail requests froze every request on the server.
+pub fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}

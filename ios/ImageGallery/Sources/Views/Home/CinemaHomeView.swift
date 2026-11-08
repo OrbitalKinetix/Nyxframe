@@ -31,6 +31,8 @@ struct CinemaHomeView: View {
                 } else {
                     Color.clear.frame(height: 90)
                 }
+                SiteAnnouncementBanner()
+                    .padding(.horizontal, 16)
                 if let errorMessage, trending.isEmpty, fresh.isEmpty {
                     InlineErrorView(message: errorMessage) { await load() }
                         .padding(.horizontal, 16)

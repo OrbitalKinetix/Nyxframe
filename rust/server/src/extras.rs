@@ -38,21 +38,23 @@ async fn probe_duration(path: &str) -> Option<f64> {
 }
 
 fn mtime(path: &str) -> Option<i64> {
-    std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64)
+    crate::util::blocking(|| std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64))
 }
 
 fn claim(marker: &str) -> bool {
     if mtime(marker).is_some_and(|t| crate::util::now() - t < JOB_STALE) {
         return false;
     }
-    if let Some(d) = std::path::Path::new(marker).parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::remove_file(marker);
-    std::fs::OpenOptions::new().write(true).create_new(true).open(marker).map(|mut f| {
-        use std::io::Write;
-        let _ = f.write_all(crate::util::now().to_string().as_bytes());
-    }).is_ok()
+    crate::util::blocking(|| {
+        if let Some(d) = std::path::Path::new(marker).parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::remove_file(marker);
+        std::fs::OpenOptions::new().write(true).create_new(true).open(marker).map(|mut f| {
+            use std::io::Write;
+            let _ = f.write_all(crate::util::now().to_string().as_bytes());
+        }).is_ok()
+    })
 }
 
 struct Paths {
@@ -86,7 +88,7 @@ fn write_sprite_vtt(path: &str, duration: f64, interval: i64, tile_h: i64) {
         lines.push(format!("sprite.jpg#xywh={},{},{TILE_W},{tile_h}", (i % COLS) * TILE_W, (i / COLS) * tile_h));
         lines.push(String::new());
     }
-    let _ = std::fs::write(path, lines.join("\n"));
+    let _ = crate::util::blocking(|| std::fs::write(path, lines.join("\n")));
 }
 
 async fn ensure_sprite(app: &App, id: i64, item: &Value) -> &'static str {
@@ -100,7 +102,7 @@ async fn ensure_sprite(app: &App, id: i64, item: &Value) -> &'static str {
         return "pending";
     }
     let interval = 1.max((duration / MAX_TILES as f64).ceil() as i64);
-    let _ = std::fs::write(p.f("sprite.meta"), format!("{interval}\n{duration:.3}\n"));
+    let _ = crate::util::blocking(|| std::fs::write(p.f("sprite.meta"), format!("{interval}\n{duration:.3}\n")));
     let mut c = Command::new("nice");
     c.args(["-n", "15", "ionice", "-c2", "-n6"]).arg(ffmpeg_bin()).args(["-nostdin", "-v", "error", "-allowed_extensions", "ALL", "-skip_frame", "nokey", "-i"]).arg(&src);
     c.arg("-vf").arg(format!("fps=1/{interval},scale={TILE_W}:-2,tile={COLS}x{ROWS}")).args(["-frames:v", "1", "-q:v", "6"]).arg(p.f("sprite.jpg")).arg("-y");
@@ -121,7 +123,7 @@ async fn finalize_sprite_vtt(app: &App, id: i64, item: &Value) {
     if exists(&vtt) || !exists(&sheet) {
         return;
     }
-    let Ok(meta) = std::fs::read_to_string(p.f("sprite.meta")) else { return };
+    let Ok(meta) = crate::util::blocking(|| std::fs::read_to_string(p.f("sprite.meta"))) else { return };
     let mut it = meta.split_whitespace();
     let (Some(interval), Some(duration)) = (it.next().and_then(|v| v.parse::<i64>().ok()), it.next().and_then(|v| v.parse::<f64>().ok())) else { return };
     if let Some((_, h)) = video::probe_dims(&sheet).await.filter(|d| d.1 > 0) {
@@ -144,8 +146,10 @@ async fn ensure_captions(app: &App, id: i64, item: &Value) -> &'static str {
     }
     let Some(src) = source_playlist(app, id, item) else { return "pending" };
     if probe_duration(&src).await.is_some_and(|d| d > CAPTION_MAX_SECS) {
-        let _ = std::fs::create_dir_all(&p.dir);
-        let _ = std::fs::write(&none, "too_long");
+        crate::util::blocking(|| {
+            let _ = std::fs::create_dir_all(&p.dir);
+            let _ = std::fs::write(&none, "too_long");
+        });
         return "unavailable";
     }
     if !claim(&p.f("captions.pending")) {
@@ -213,7 +217,7 @@ pub async fn sprite_sheet(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, public) = hls_access(&req, id).await?;
     let path = Paths::new(&req.app, id, &item).f("sprite.jpg");
-    if !exists(&path) {
+    if !crate::ramcache::has(&path) && !exists(&path) {
         return Err(Reply::err(404, "No preview sprite for this video yet."));
     }
     file_reply(&req, &path, "image/jpeg", &[("Cache-Control", cc(public))], false).await
@@ -224,7 +228,7 @@ pub async fn sprite_vtt(req: Req) -> R<Reply> {
     let (item, public) = hls_access(&req, id).await?;
     finalize_sprite_vtt(&req.app, id, &item).await;
     let path = Paths::new(&req.app, id, &item).f("sprite.vtt");
-    if !exists(&path) {
+    if !crate::ramcache::has(&path) && !exists(&path) {
         return Err(Reply::err(404, "No preview sprite for this video yet."));
     }
     file_reply(&req, &path, "text/vtt; charset=utf-8", &[("Cache-Control", cc(public))], false).await
@@ -234,7 +238,7 @@ pub async fn captions(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, public) = hls_access(&req, id).await?;
     let path = Paths::new(&req.app, id, &item).f("captions.vtt");
-    if !exists(&path) {
+    if !crate::ramcache::has(&path) && !exists(&path) {
         return Err(Reply::err(404, "No captions for this video."));
     }
     file_reply(&req, &path, "text/vtt; charset=utf-8", &[("Cache-Control", cc(public))], false).await

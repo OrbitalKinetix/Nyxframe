@@ -17,6 +17,7 @@ struct YouView: View {
                 if let user {
                     identity(user)
                     snapshot
+                    SuggestedPeopleRow()
                     menu(user)
                 }
             }
@@ -89,6 +90,8 @@ struct YouView: View {
             row("Friends", "person.2", badge: friendRequests.incoming.count) { FriendRequestsView() }
             row("Liked", "heart") { FollowingLikedView(mode: .liked) }
             row("Year in review", "sparkles") { YearRecapView() }
+            row("Apps", "square.grid.2x2") { SiteAppsView() }
+            row("Status", "waveform.path.ecg") { SiteStatusView() }
             row("Settings", "gearshape") { SettingsView() }
             if user.siteOwner == true {
                 row("Admin", "shield.lefthalf.filled") { AdminUsersView() }

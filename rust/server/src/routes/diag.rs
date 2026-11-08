@@ -43,6 +43,8 @@ pub async fn media_playback(req: Req) -> R<Reply> {
         "stall_count": num(&req, "stall_count").unwrap_or(0).max(0),
         "stall_total_ms": num(&req, "stall_total_ms").unwrap_or(0).max(0),
         "quality_downgrade_count": num(&req, "quality_downgrade_count").unwrap_or(0).max(0),
+        "recoveries": num(&req, "recoveries").unwrap_or(0).max(0),
+        "media_error_code": num(&req, "media_error_code"),
         "using_hls_js": truthy(req.json.get("using_hls_js")),
         "viewer_id": viewer,
         "client": some(field(&req, "client", 16)),

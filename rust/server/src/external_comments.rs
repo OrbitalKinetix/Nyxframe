@@ -71,7 +71,7 @@ async fn write_atomic(p: &str, v: &Value) -> Result<(), String> {
 }
 
 fn age_seconds(p: &str) -> Option<u64> {
-    std::fs::metadata(p).ok()?.modified().ok()?.elapsed().ok().map(|d| d.as_secs())
+    crate::util::blocking(|| std::fs::metadata(p).ok()?.modified().ok()?.elapsed().ok().map(|d| d.as_secs()))
 }
 
 /// What one yt-dlp run brings back: comments and the video's own details.
@@ -114,14 +114,33 @@ fn about_of(v: &Value, video_id: &str) -> Value {
 /// first by like count (top comments first), and its details.
 async fn fetch_youtube(video_id: &str) -> Result<Fetched, String> {
     let url = format!("https://www.youtube.com/watch?v={video_id}");
-    let child = tokio::process::Command::new("yt-dlp")
-        .args(["--skip-download", "--no-warnings", "--no-playlist", "--write-comments", "--dump-single-json", "--extractor-args", YT_ARGS, &url])
+    // Signed-in cookies (Netscape cookies.txt) get age-restricted videos.
+    // yt-dlp writes the jar back when it exits, so it gets a private copy
+    // and the shared file is never changed.
+    let cookies = match std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| !p.trim().is_empty()) {
+        Some(src) => {
+            let copy = std::env::temp_dir().join(format!("nyx-yt-cookies-{}.txt", rand::random_range(100000..999999)));
+            tokio::fs::copy(src.trim(), &copy).await.ok().map(|_| copy)
+        }
+        None => None,
+    };
+    let mut cmd = tokio::process::Command::new("yt-dlp");
+    cmd.args(["--skip-download", "--no-warnings", "--no-playlist", "--write-comments", "--dump-single-json", "--extractor-args", YT_ARGS]);
+    if let Some(c) = &cookies {
+        cmd.arg("--cookies").arg(c);
+    }
+    let child = cmd
+        .arg(&url)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("yt-dlp could not start: {e}"))?;
-    let out = tokio::time::timeout(Duration::from_secs(240), child.wait_with_output()).await.map_err(|_| "yt-dlp timed out".to_string())?.map_err(|e| e.to_string())?;
+    let out = tokio::time::timeout(Duration::from_secs(240), child.wait_with_output()).await;
+    if let Some(c) = cookies {
+        let _ = tokio::fs::remove_file(c).await;
+    }
+    let out = out.map_err(|_| "yt-dlp timed out".to_string())?.map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("yt-dlp failed").chars().take(300).collect());
@@ -262,6 +281,11 @@ pub async fn chapters(app: &App, media_id: i64, own_description: &str) -> Vec<Va
     load_about(app, media_id).await["chapters"].as_array().cloned().unwrap_or_default()
 }
 
+/// Seconds to wait before retrying a video after its `attempts`-th failure.
+fn retry_delay(attempts: i64) -> i64 {
+    86_400 * (1i64 << (attempts - 1).clamp(0, 5)).min(30)
+}
+
 /// Background job: import posts with a YouTube source that have none yet,
 /// and refresh old imports, one at a time.
 pub async fn sweep(app: AppRef) -> Option<Value> {
@@ -280,7 +304,12 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     for r in rows {
         let (Some(id), Some(vid)) = (r.i("id"), r.s("youtube_video_id")) else { continue };
         let fresh = age_seconds(&path(&app, id)).is_some_and(|a| a < REFRESH_SECONDS);
-        if fresh && std::path::Path::new(&about_path(&app, id)).exists() {
+        if fresh && crate::media_files::exists(&about_path(&app, id)) {
+            continue;
+        }
+        // A video that failed waits longer after each failure.
+        let last = tokio::fs::read(path(&app, id)).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        if last.as_ref().and_then(|d| d["retry_at"].as_i64()).is_some_and(|t| crate::util::now() < t) {
             continue;
         }
         match import(&app, id, &vid).await {
@@ -290,13 +319,18 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             }
             Err(e) => {
                 println!("[nyxframe] YouTube comments for post {id}: {e}");
-                // Don't retry a failing video every round: mark it fetched.
+                // Don't retry a failing video every round: remember the
+                // failure (keeping comments from an earlier good import)
+                // and wait 1, 2, 4 ... days, at most 30, before the next try.
                 let _ = tokio::fs::create_dir_all(dir(&app)).await;
-                if !std::path::Path::new(&path(&app, id)).exists() {
-                    let _ = tokio::fs::write(path(&app, id), json!({ "source": "youtube", "video_id": vid, "error": e, "comments": [] }).to_string()).await;
-                }
-                if !std::path::Path::new(&about_path(&app, id)).exists() {
-                    let _ = tokio::fs::write(about_path(&app, id), json!({ "source": "youtube", "video_id": vid, "error": e }).to_string()).await;
+                let attempts = last.as_ref().and_then(|d| d["attempts"].as_i64()).unwrap_or(0) + 1;
+                let mut doc = last.filter(|d| d["comments"].as_array().is_some_and(|c| !c.is_empty())).unwrap_or_else(|| json!({ "source": "youtube", "video_id": vid, "comments": [] }));
+                doc["error"] = json!(e);
+                doc["attempts"] = json!(attempts);
+                doc["retry_at"] = json!(crate::util::now() + retry_delay(attempts));
+                let _ = write_atomic(&path(&app, id), &doc).await;
+                if !crate::media_files::exists(&about_path(&app, id)) {
+                    let _ = write_atomic(&about_path(&app, id), &json!({ "source": "youtube", "video_id": vid, "error": e })).await;
                 }
             }
         }
@@ -306,4 +340,17 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
         tokio::time::sleep(Duration::from_secs(8)).await;
     }
     (done > 0).then(|| json!({ "imported": done }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn retry_delay_grows_to_30_days() {
+        let day = 86_400;
+        assert_eq!(super::retry_delay(1), day);
+        assert_eq!(super::retry_delay(2), 2 * day);
+        assert_eq!(super::retry_delay(4), 8 * day);
+        assert_eq!(super::retry_delay(6), 30 * day);
+        assert_eq!(super::retry_delay(60), 30 * day);
+    }
 }

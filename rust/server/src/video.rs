@@ -155,7 +155,7 @@ pub fn preview_cache_path(app: &App, id: i64, item: &Value, size: &str) -> Strin
 }
 
 fn read_num(path: &str) -> Option<f64> {
-    let s = std::fs::read_to_string(path).ok()?;
+    let s = crate::util::blocking(|| std::fs::read_to_string(path)).ok()?;
     let t: String = s.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
     t.parse().ok()
 }
@@ -165,7 +165,7 @@ pub fn variant_ready(dir: &str) -> bool {
     if exists(&format!("{dir}/.verified")) {
         return true;
     }
-    let Ok(text) = std::fs::read_to_string(format!("{dir}/playlist.m3u8")) else { return false };
+    let Ok(text) = crate::util::blocking(|| std::fs::read_to_string(format!("{dir}/playlist.m3u8"))) else { return false };
     if !text.contains("#EXT-X-ENDLIST") {
         return false;
     }
@@ -174,7 +174,7 @@ pub fn variant_ready(dir: &str) -> bool {
             return false;
         }
     }
-    let _ = std::fs::write(format!("{dir}/.verified"), "1");
+    let _ = crate::util::blocking(|| std::fs::write(format!("{dir}/.verified"), "1"));
     true
 }
 
@@ -221,12 +221,12 @@ pub fn ffmpeg_running(pid: i64) -> bool {
 // ---- slots ------------------------------------------------------------------------------------------
 fn slots_dir(app: &App) -> String {
     let d = format!("{}/_transcode_slots", app.settings.uploads_dir);
-    let _ = std::fs::create_dir_all(&d);
+    let _ = crate::util::blocking(|| std::fs::create_dir_all(&d));
     d
 }
 
 fn claimed_at(path: &str) -> Option<i64> {
-    let s = std::fs::read_to_string(path).ok()?;
+    let s = crate::util::blocking(|| std::fs::read_to_string(path)).ok()?;
     Some(s.trim().split_whitespace().next().and_then(|t| t.parse().ok()).unwrap_or_else(crate::util::now))
 }
 
@@ -244,18 +244,20 @@ pub fn slot_available(app: &App) -> bool {
 pub fn acquire_slot(app: &App, prefix: &str, count: usize) -> Option<String> {
     let dir = slots_dir(app);
     let now = crate::util::now();
-    for i in 1..=count {
-        let p = format!("{dir}/{prefix}{i}");
-        if claimed_at(&p).is_some_and(|t| now - t >= PENDING_STALE_SECS) {
-            let _ = std::fs::remove_file(&p);
+    crate::util::blocking(|| {
+        for i in 1..=count {
+            let p = format!("{dir}/{prefix}{i}");
+            if claimed_at(&p).is_some_and(|t| now - t >= PENDING_STALE_SECS) {
+                let _ = std::fs::remove_file(&p);
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                use std::io::Write;
+                let _ = f.write_all(now.to_string().as_bytes());
+                return Some(p);
+            }
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
-            use std::io::Write;
-            let _ = f.write_all(now.to_string().as_bytes());
-            return Some(p);
-        }
-    }
-    None
+        None
+    })
 }
 
 pub fn acquire_transcode_slot(app: &App) -> Option<String> {
@@ -398,7 +400,7 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         match acquire_slot(app, "warm_", warmer_jobs_max()) {
             Some(s) => Some(s),
             None => {
-                let _ = std::fs::remove_file(&cap_slot);
+                let _ = crate::util::blocking(|| std::fs::remove_file(&cap_slot));
                 return Err(HlsErr::Busy);
             }
         }
@@ -406,9 +408,11 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         None
     };
     let release = |extra: &[&str]| {
-        for p in [cap_slot.as_str()].iter().chain(extra.iter()).chain(warm_slot.as_deref().iter()) {
-            let _ = std::fs::remove_file(p);
-        }
+        crate::util::blocking(|| {
+            for p in [cap_slot.as_str()].iter().chain(extra.iter()).chain(warm_slot.as_deref().iter()) {
+                let _ = std::fs::remove_file(p);
+            }
+        })
     };
     let _ = tokio::fs::create_dir_all(&dir).await;
     let _ = tokio::fs::write(&pending, crate::util::now().to_string()).await;
@@ -541,8 +545,10 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
             });
         }
         Err(_) => {
-            let _ = std::fs::remove_file(&pending);
-            let _ = std::fs::remove_file(&slot);
+            crate::util::blocking(|| {
+                let _ = std::fs::remove_file(&pending);
+                let _ = std::fs::remove_file(&slot);
+            });
         }
     }
     None

@@ -167,7 +167,17 @@ impl<S: Send + Sync> FromRequest<S> for Req {
             Err(_) => HashMap::new(),
         };
         let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-        let raw_body = axum::body::to_bytes(body, MAX_BODY).await.map_err(|_| Reply::err(413, "Request body too large").into_response())?;
+        // Only a body that is really over the limit is a 413. A body cut off
+        // part way (dropped connection, proxy timeout) is a 408 so clients
+        // retry it instead of giving up on the whole upload.
+        let declared = parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
+        let raw_body = axum::body::to_bytes(body, MAX_BODY).await.map_err(|_| {
+            if declared.is_none_or(|n| n > MAX_BODY) {
+                Reply::err(413, "Request body too large").into_response()
+            } else {
+                Reply::err(408, "The request was interrupted. Please try again.").into_response()
+            }
+        })?;
         let ctype = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let mut json = json!({});
         let (mut form, mut files) = (HashMap::new(), Vec::new());

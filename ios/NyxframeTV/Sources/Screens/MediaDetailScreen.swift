@@ -149,6 +149,12 @@ private struct MediaDetailContent: View {
             }
             if let description = media.description?.nilIfEmpty {
                 Text(description).font(.callout).foregroundStyle(.secondary).lineLimit(6)
+            } else if let yt = viewModel.externalDescription?.description?.nilIfEmpty {
+                // No description of its own: the YouTube source's, as on the website.
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("From the YouTube video", systemImage: "play.rectangle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(yt).font(.callout).foregroundStyle(.secondary).lineLimit(6)
+                }
             }
             HStack(spacing: 28) {
                 stat("heart.fill", media.likeCount ?? 0)
@@ -156,6 +162,10 @@ private struct MediaDetailContent: View {
                 stat("text.bubble", viewModel.comments.count)
                 if let category = media.categoryName {
                     Label(([category] + (media.subcategoryNames ?? [])).joined(separator: " / "), systemImage: "folder")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if let extras = media.extraCategoryNames, !extras.isEmpty {
+                    Label(extras.joined(separator: " · "), systemImage: "folder.badge.plus")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

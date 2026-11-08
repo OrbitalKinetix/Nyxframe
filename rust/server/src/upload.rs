@@ -892,7 +892,7 @@ async fn stream_multipart(headers: &axum::http::HeaderMap, body: Body, dest: &st
                     Err(_) => {
                         drop(out);
                         let _ = tokio::fs::remove_file(dest).await;
-                        return Err(Reply::err(400, "Upload was interrupted."));
+                        return Err(Reply::err(408, "Upload was interrupted. Please try again."));
                     }
                 }
             }
@@ -990,9 +990,13 @@ pub async fn chunk_append(req: Req) -> R<Reply> {
         use tokio::io::AsyncSeekExt;
         let mut f = tokio::fs::OpenOptions::new().write(true).open(&temp).await.map_err(|_| nf())?;
         f.seek(std::io::SeekFrom::Start(off as u64)).await.map_err(|e| Reply::err(500, format!("Could not write chunk: {e}")))?;
+        // tokio files finish writes in the background: flush so the data
+        // is in the file before we say it arrived.
         f.write_all(chunk).await.map_err(|e| Reply::err(500, format!("Could not write chunk: {e}")))?;
+        f.flush().await.map_err(|e| Reply::err(500, format!("Could not write chunk: {e}")))?;
         let mut log = tokio::fs::OpenOptions::new().create(true).append(true).open(format!("{temp}.log")).await.map_err(|e| Reply::err(500, format!("Could not record chunk: {e}")))?;
         log.write_all(format!("{} {}\n", off as i64, chunk.len()).as_bytes()).await.map_err(|e| Reply::err(500, format!("Could not record chunk: {e}")))?;
+        log.flush().await.map_err(|e| Reply::err(500, format!("Could not record chunk: {e}")))?;
         return Ok(Reply::ok(json!({ "ok": true })));
     }
     let index = req.qi("index");
@@ -1011,6 +1015,7 @@ pub async fn chunk_append(req: Req) -> R<Reply> {
     }
     let mut f = tokio::fs::OpenOptions::new().append(true).open(&temp).await.map_err(|e| Reply::err(500, format!("Could not write chunk: {e}")))?;
     f.write_all(chunk).await.map_err(|e| Reply::err(500, format!("Could not write chunk: {e}")))?;
+    f.flush().await.map_err(|e| Reply::err(500, format!("Could not write chunk: {e}")))?;
     session["received_bytes"] = json!(received + chunk.len() as i64);
     session["next_index"] = json!(next + 1);
     session["last_chunk_bytes"] = json!(chunk.len());

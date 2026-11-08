@@ -79,13 +79,35 @@ pub async fn public_status(req: Req) -> R<Reply> {
             active += 1;
         }
     }
+    let storage = storage_health(&req.app).await;
     Ok(Reply::ok(json!({
         "ok": db_ok && active == 0,
         "database_reachable": db_ok,
         "active_incident_count": active,
         "incidents": incidents,
+        "storage": storage,
+        "uptime_seconds": req.app.started.elapsed().as_secs(),
         "server_time": iso_now(),
     })))
+}
+
+/// How the media drive is doing: Linux I/O pressure plus how long a
+/// directory lookup on it takes right now (capped at 2 s).
+pub async fn storage_health(app: &crate::app::App) -> Value {
+    let dir = app.settings.uploads_dir.clone();
+    let t0 = std::time::Instant::now();
+    let probe = tokio::time::timeout(std::time::Duration::from_secs(2), tokio::task::spawn_blocking(move || std::fs::metadata(&dir).is_ok())).await;
+    let probe_ms = t0.elapsed().as_millis() as i64;
+    let (some, full) = crate::jobs::io_pressure().unwrap_or((0.0, 0.0));
+    let state = if probe.is_err() || full >= 50.0 { "stalled" } else if full >= 20.0 || probe_ms > 300 { "busy" } else { "ok" };
+    let (entries, bytes, cap) = crate::ramcache::stats();
+    json!({
+        "state": state,
+        "io_pressure_some_pct": (some * 10.0).round() / 10.0,
+        "io_pressure_full_pct": (full * 10.0).round() / 10.0,
+        "probe_ms": probe_ms,
+        "ram_cache": { "entries": entries, "mb": bytes / 1_048_576, "cap_mb": cap / 1_048_576 },
+    })
 }
 
 // ---- auth -----------------------------------------------------------------------------------

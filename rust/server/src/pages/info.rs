@@ -22,7 +22,14 @@ pub async fn status(req: Req) -> R<Reply> {
                 div.check-tile { span { "Website & API" } b.ok { "Up" } }
                 div.check-tile { span { "Database" } @if st["database_reachable"].as_bool() == Some(true) { b.ok { "Reachable" } } @else { b.bad { "Unreachable" } } }
                 div.check-tile { span { "Open incidents" } b { (st.i("active_incident_count").unwrap_or(0)) } }
+                @let disk = &st["storage"];
+                @let state = disk.s("state").unwrap_or_default();
+                div.check-tile title=(format!("I/O pressure {}% · lookup {} ms", disk["io_pressure_full_pct"], disk["probe_ms"])) {
+                    span { "Media storage" }
+                    @match state.as_str() { "ok" => { b.ok { "Fast" } } "busy" => { b.warn { "Busy" } } _ => { b.bad { "Slow right now" } } }
+                }
             }
+            @if disk_note(&st) { p.dim.small { "The media drive is busy writing (usually an upload). Pages use cached thumbnails meanwhile; new videos may take longer to start." } }
             h2.sub { "Incident history" }
             @if incidents.is_empty() { div.empty.small { "No incidents reported." } }
             div.timeline {
@@ -38,6 +45,10 @@ pub async fn status(req: Req) -> R<Reply> {
         }
     };
     Ok(layout(&req, user.as_ref(), "", Head::t("Status"), body))
+}
+
+fn disk_note(st: &serde_json::Value) -> bool {
+    matches!(st["storage"]["state"].as_str(), Some("busy" | "stalled"))
 }
 
 const ENDPOINTS: &[(&str, &str, &str)] = &[
@@ -81,15 +92,9 @@ pub async fn api_docs(req: Req) -> R<Reply> {
 pub async fn other_projects(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
     // (id, name, blurb, website). Builds come from the hosthub mirror's newest successful CI run.
-    let apps = [
-        ("nyxframe", "Nyxframe", "This site as a native app, with the swipe feed and the big-screen player.", None),
-        ("lumisound", "Lumisound", "A music app for iPhone and Apple TV.", None),
-        ("lumimusic", "LumiMusic", "The Android edition of Lumisound: same account, same cloud library.", None),
-        ("pixelboost", "PixelBoost", "On-device photo upscaling and editing for iPhone.", None),
-        ("swarmpanel", "SwarmPanel", "Dashboard and control panel for a Discord bot swarm.", Some("https://swarmpanel.xenusanimations.studio")),
-    ];
+    let apps = crate::routes::projects::APPS;
     let mut cards = Vec::with_capacity(apps.len());
-    for (id, name, tag, link) in apps {
+    for &(id, name, tag, link) in apps {
         cards.push((id, name, tag, link, crate::routes::projects::builds(id).await));
     }
     let label = |p: &str| match p {
