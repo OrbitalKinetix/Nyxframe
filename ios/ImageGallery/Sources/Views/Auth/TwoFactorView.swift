@@ -20,19 +20,25 @@ struct TwoFactorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 30))
-                .foregroundStyle(Color.accentColor)
-            Text("Two-factor check")
-                .font(.system(.title2).weight(.bold))
+            HStack(spacing: 10) {
+                Text("02 — VERIFY").font(Nyx.eyebrow).tracking(2).foregroundStyle(Color.accentColor)
+                Spacer()
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(Nyx.neon())
+                    .nyxGlow(.accentColor, radius: 10)
+            }
+            (Text("Two-factor check").foregroundColor(Nyx.ink) + Text(".").foregroundColor(.accentColor))
+                .font(Nyx.display(30))
             Text("Enter the 6-digit code from your authenticator app.")
-                .font(.subheadline)
+                .font(.system(size: 15, design: .serif))
+                .italic()
                 .foregroundStyle(Nyx.mist)
 
             NyxField(systemImage: "number", placeholder: "Code", text: $code, contentType: .oneTimeCode, keyboard: .numberPad)
 
             Text(remainingSeconds > 0 ? "Expires in \(countdownText)" : "This sign-in attempt has expired — cancel and log in again.")
-                .font(.footnote.monospacedDigit())
+                .font(Nyx.mono(11))
                 .foregroundStyle(remainingSeconds > 0 ? Nyx.mist : Color.accentColor)
 
             if let errorMessage {
@@ -55,8 +61,8 @@ struct TwoFactorView: View {
                 .font(.footnote.weight(.semibold))
                 .frame(maxWidth: .infinity)
         }
-        .padding(22)
-        .nyxGlass(radius: Nyx.Radius.panel, elevated: true)
+        .padding(24)
+        .nyxGlass(radius: Nyx.Radius.hero, elevated: true)
         .task {
             while !Task.isCancelled && remainingSeconds > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)

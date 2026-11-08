@@ -24,25 +24,31 @@ struct UserListView: View {
 
     var body: some View {
         List {
-            if let errorMessage {
-                InlineErrorView(message: errorMessage) { await load() }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(users) { user in
-                NavigationLink(destination: ProfileView(username: user.username)) {
-                    HStack {
-                        AvatarView(urlString: user.avatarUrl, fallbackInitial: String((user.displayName ?? user.username).prefix(1)), size: 40)
-                        VStack(alignment: .leading) {
-                            Text(user.displayName ?? user.username).bold()
-                            Text("@\(user.username)").font(.caption).foregroundStyle(.secondary)
+            Group {
+                if let errorMessage {
+                    InlineErrorView(message: errorMessage) { await load() }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(users) { user in
+                    NavigationLink(destination: ProfileView(username: user.username)) {
+                        HStack(spacing: 12) {
+                            CinemaAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 42, ring: true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(user.displayName ?? user.username)
+                                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                                    .foregroundStyle(Nyx.ink)
+                                Text("@\(user.username)").font(Nyx.mono(11)).foregroundStyle(Nyx.mist)
+                            }
                         }
+                        .padding(.vertical, 4)
                     }
                 }
+                if users.isEmpty && !isLoading && errorMessage == nil {
+                    Text(kind == .followers ? "No followers yet" : "Not following anyone yet").foregroundStyle(Nyx.mist)
+                }
             }
-            if users.isEmpty && !isLoading && errorMessage == nil {
-                Text(kind == .followers ? "No followers yet" : "Not following anyone yet").foregroundStyle(.secondary)
-            }
+            .nyxRow()
         }
         .navigationTitle(kind.title)
         .nyxScreen()

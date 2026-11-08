@@ -17,38 +17,41 @@ struct NewCollectionView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Details") {
-                    TextField("Name", text: $name)
-                    TextField("Description (optional)", text: $description, axis: .vertical)
-                    Toggle("Public", isOn: $isPublic)
-                }
-
-                Section {
-                    Toggle("Smart collection", isOn: $isSmart)
-                } footer: {
-                    Text("A smart collection automatically includes any post matching the filter below, instead of posts you add manually.")
-                }
-
-                if isSmart {
-                    Section("Matches") {
-                        TextField("Search text", text: $query)
-                        Picker("Media kind", selection: $mediaKind) {
-                            Text("Any").tag("")
-                            Text("Images & GIFs").tag("image")
-                            Text("Videos").tag("video")
-                        }
-                        Picker("Sort", selection: $sort) {
-                            Text("Newest").tag("new")
-                            Text("Popular").tag("popular")
-                        }
-                    }
-                }
-
-                if let errorMessage {
+                Group {
                     Section {
-                        Text(errorMessage).foregroundStyle(.red)
+                        TextField("Name", text: $name)
+                        TextField("Description (optional)", text: $description, axis: .vertical)
+                        Toggle("Public", isOn: $isPublic)
+                    } header: { NyxFormHeader(title: "Details") }
+
+                    Section {
+                        Toggle("Smart collection", isOn: $isSmart)
+                    } footer: {
+                        Text("A smart collection automatically includes any post matching the filter below, instead of posts you add manually.")
+                    }
+
+                    if isSmart {
+                        Section {
+                            TextField("Search text", text: $query)
+                            Picker("Media kind", selection: $mediaKind) {
+                                Text("Any").tag("")
+                                Text("Images & GIFs").tag("image")
+                                Text("Videos").tag("video")
+                            }
+                            Picker("Sort", selection: $sort) {
+                                Text("Newest").tag("new")
+                                Text("Popular").tag("popular")
+                            }
+                        } header: { NyxFormHeader(title: "Matches") }
+                    }
+
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage).foregroundStyle(Nyx.ember)
+                        }
                     }
                 }
+                .nyxRow()
             }
             .navigationTitle("New Collection")
             .nyxScreen()

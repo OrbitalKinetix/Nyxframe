@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct ImageGalleryApp: App {
@@ -10,6 +11,33 @@ struct ImageGalleryApp: App {
     @StateObject private var uploadRecovery = UploadRecoveryService()
     @StateObject private var backgroundUploads = BackgroundUploadManager.shared
     @StateObject private var backgroundDownloads = BackgroundDownloadManager.shared
+
+    init() {
+        Self.applyNavigationBarTypography()
+    }
+
+    /// Nocturne Editorial: serif navigation titles (large and inline) in
+    /// paper-white, everywhere a screen uses `.navigationTitle`.
+    private static func applyNavigationBarTypography() {
+        func serif(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            guard let descriptor = base.fontDescriptor.withDesign(.serif) else { return base }
+            return UIFont(descriptor: descriptor, size: size)
+        }
+        let ink = UIColor(red: 0.965, green: 0.953, blue: 1, alpha: 1)
+        let bar = UINavigationBar.appearance()
+        bar.largeTitleTextAttributes = [.font: serif(34, .bold), .foregroundColor: ink]
+        bar.titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: ink]
+
+        // Segmented pickers (filter sheets, settings): violet selection,
+        // monospaced labels.
+        let mono = UIFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+        let segmented = UISegmentedControl.appearance()
+        segmented.selectedSegmentTintColor = UIColor(red: 0.545, green: 0.361, blue: 1, alpha: 1)
+        segmented.backgroundColor = UIColor(red: 0.086, green: 0.071, blue: 0.212, alpha: 1)
+        segmented.setTitleTextAttributes([.font: mono, .foregroundColor: UIColor.white], for: .selected)
+        segmented.setTitleTextAttributes([.font: mono, .foregroundColor: UIColor(red: 0.66, green: 0.635, blue: 0.8, alpha: 1)], for: .normal)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -53,9 +81,10 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.35), value: session.currentUser?.id)
         .preferredColorScheme(colorScheme)
-        .tint(Color(hex: session.currentUser?.userSettings?.accentColor))
+        .tint(accent)
+        .accentColor(accent)
         .modifier(GalleryFontDesign(galleryFont: session.currentUser?.userSettings?.galleryFont))
-        .background(NyxBackdrop(showsStars: false).ignoresSafeArea())
+        .background(NyxBackdrop().ignoresSafeArea())
         // gallery_bg_color -- mirrors web's --gallery-bg-override. Handed to
         // the Nocturne backdrop (see NyxBackdrop) as an environment value,
         // which every screen paints behind itself via `.nyxScreen()` --
@@ -150,7 +179,15 @@ struct RootView: View {
         }
     }
 
-    /// The cinema look is dark only, like the website.
+    /// The viewer's accent, or Nocturne's neon violet when they haven't
+    /// picked one (or picked the old default ember).
+    private var accent: Color {
+        guard let hex = session.currentUser?.userSettings?.accentColor?.trimmingCharacters(in: .whitespaces), !hex.isEmpty,
+              hex.lowercased() != Appearance.defaultAccentHex.lowercased() else { return Nyx.violet }
+        return Color(hex: hex)
+    }
+
+    /// The Nocturne look is dark only, like the website.
     private var colorScheme: ColorScheme? { .dark }
 
     private func updatePolling() {

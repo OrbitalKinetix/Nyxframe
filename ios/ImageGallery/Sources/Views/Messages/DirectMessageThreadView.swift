@@ -37,7 +37,7 @@ struct DirectMessageThreadView: View {
             }
 
             if let errorMessage = viewModel.errorMessage {
-                Text(errorMessage).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+                Text(errorMessage).font(.footnote).foregroundStyle(Nyx.ember).padding(.horizontal)
             }
 
             MessageComposer(text: $draft, isSending: viewModel.isSending) {

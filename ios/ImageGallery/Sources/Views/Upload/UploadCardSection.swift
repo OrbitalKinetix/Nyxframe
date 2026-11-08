@@ -16,10 +16,20 @@ struct UploadCardSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage).font(.headline)
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(title.uppercased())
+                    .font(Nyx.eyebrow)
+                    .tracking(1.8)
+                    .foregroundStyle(Nyx.mist)
+                Rectangle().fill(Nyx.hairline).frame(height: 1)
+            }
             content
+                .tint(.accentColor)
         }
         .padding(16)
-        .softCard(radius: Metrics.Radius.lg)
+        .nyxGlass(radius: Nyx.Radius.panel)
     }
 }

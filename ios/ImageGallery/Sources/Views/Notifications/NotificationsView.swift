@@ -67,6 +67,7 @@ struct NotificationsView: View {
             NavigationLink(destination: destination(for: item)) {
                 NotificationRow(item: item, text: viewModel.text(for: item))
             }
+            .listRowSeparatorTint(Nyx.hairline)
             .simultaneousGesture(TapGesture().onEnded {
                 Task {
                     await viewModel.markRead(item)
@@ -77,10 +78,13 @@ struct NotificationsView: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(Nyx.eyebrow)
-            .tracking(1.4)
-            .foregroundStyle(Color.accentColor)
+        HStack(spacing: 8) {
+            Text(title.uppercased())
+                .font(Nyx.eyebrow)
+                .tracking(2)
+                .foregroundStyle(title == "New" ? Color.accentColor : Nyx.mist)
+            Rectangle().fill(Nyx.hairline).frame(height: 1)
+        }
     }
 
     @ViewBuilder
@@ -117,7 +121,8 @@ private struct NotificationRow: View {
                     .foregroundStyle(.white)
                     .padding(5)
                     .background(kind.tint, in: Circle())
-                    .overlay(Circle().strokeBorder(.background, lineWidth: 2))
+                    .overlay(Circle().strokeBorder(Nyx.skyTop, lineWidth: 2))
+                    .shadow(color: kind.tint.opacity(0.7), radius: 5)
                     .offset(x: 4, y: 4)
             }
 
@@ -125,8 +130,9 @@ private struct NotificationRow: View {
                 Text(text)
                     .font(.subheadline)
                     .fontWeight(item.readAt == nil ? .semibold : .regular)
+                    .foregroundStyle(item.readAt == nil ? Nyx.ink : Nyx.mist)
                 if item.createdAt != nil {
-                    Text(DateFormatting.relative(item.createdAt)).font(.caption2).foregroundStyle(.secondary)
+                    Text(DateFormatting.relative(item.createdAt).uppercased()).font(Nyx.mono(10)).foregroundStyle(Nyx.dim)
                 }
             }
 
@@ -137,17 +143,23 @@ private struct NotificationRow: View {
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
                     } else {
-                        Color.secondary.opacity(0.12)
+                        Color.white.opacity(0.06)
                     }
                 }
-                .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: Metrics.Radius.sm, style: .continuous))
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Nyx.hairline))
             } else if item.readAt == nil {
-                Circle().fill(Color.accentColor).frame(width: 8, height: 8).padding(.top, 6)
+                Circle().fill(Color.accentColor).frame(width: 8, height: 8).nyxGlow(.accentColor, radius: 5).padding(.top, 6)
             }
         }
         .padding(.vertical, 2)
-        .listRowBackground(item.readAt == nil ? Color.accentColor.opacity(0.08) : Color.clear)
+        .listRowBackground(
+            item.readAt == nil
+                ? AnyView(LinearGradient(colors: [Color.accentColor.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing)
+                    .overlay(alignment: .leading) { Rectangle().fill(Color.accentColor).frame(width: 2) })
+                : AnyView(Color.clear)
+        )
     }
 
     private var kind: NotificationKindStyle { NotificationKindStyle(item.kind) }
@@ -159,16 +171,16 @@ private struct NotificationKindStyle {
 
     init(_ kind: String) {
         switch kind {
-        case "follow": icon = "person.fill.badge.plus"; tint = .blue
-        case "friend_request": icon = "person.badge.clock.fill"; tint = .orange
-        case "friend_accept": icon = "person.2.fill"; tint = .green
+        case "follow": icon = "person.fill.badge.plus"; tint = Nyx.cyan
+        case "friend_request": icon = "person.badge.clock.fill"; tint = Nyx.ember
+        case "friend_accept": icon = "person.2.fill"; tint = Nyx.cyan
         case "comment": icon = "bubble.left.fill"; tint = .accentColor
         case "reply": icon = "arrowshape.turn.up.left.fill"; tint = .accentColor
         case "mention": icon = "at"; tint = Nyx.ember
         case "reaction": icon = "face.smiling.fill"; tint = .accentColor
-        case "message": icon = "message.fill"; tint = .blue
-        case "saved_search": icon = "magnifyingglass"; tint = .teal
-        default: icon = "bell.fill"; tint = .secondary
+        case "message": icon = "message.fill"; tint = Nyx.cyan
+        case "saved_search": icon = "magnifyingglass"; tint = Nyx.violet
+        default: icon = "bell.fill"; tint = Nyx.dim
         }
     }
 }

@@ -11,46 +11,49 @@ struct FeedFilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Search") {
-                    TextField("Title, description, tags", text: $viewModel.query)
-                }
+                Group {
+                    Section {
+                        TextField("Title, description, tags", text: $viewModel.query)
+                    } header: { NyxFormHeader(title: "Search") }
 
-                Section("Media kind") {
-                    Picker("Kind", selection: Binding(
-                        get: { viewModel.mediaKind ?? "" },
-                        set: { viewModel.mediaKind = $0.isEmpty ? nil : $0 }
-                    )) {
-                        Text("All").tag("")
-                        Text("Images & GIFs").tag("image")
-                        Text("Videos").tag("video")
-                    }
-                    .pickerStyle(.segmented)
-                }
+                    Section {
+                        Picker("Kind", selection: Binding(
+                            get: { viewModel.mediaKind ?? "" },
+                            set: { viewModel.mediaKind = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text("All").tag("")
+                            Text("Images & GIFs").tag("image")
+                            Text("Videos").tag("video")
+                        }
+                        .pickerStyle(.segmented)
+                    } header: { NyxFormHeader(title: "Media kind") }
 
-                Section("Sort") {
-                    Picker("Sort", selection: $viewModel.sort) {
-                        Text("Newest").tag("new")
-                        Text("Popular").tag("popular")
-                        Text("Views").tag("views")
-                        Text("Downloads").tag("downloads")
-                        Text("Oldest").tag("old")
-                    }
-                }
+                    Section {
+                        Picker("Sort", selection: $viewModel.sort) {
+                            Text("Newest").tag("new")
+                            Text("Popular").tag("popular")
+                            Text("Views").tag("views")
+                            Text("Downloads").tag("downloads")
+                            Text("Oldest").tag("old")
+                        }
+                    } header: { NyxFormHeader(title: "Sort") }
 
-                Section {
-                    Button {
-                        alertName = viewModel.query.isEmpty ? "My saved search" : viewModel.query
-                        showingSaveAlert = true
-                    } label: {
-                        Label("Save as alert", systemImage: "bell.badge")
+                    Section {
+                        Button {
+                            alertName = viewModel.query.isEmpty ? "My saved search" : viewModel.query
+                            showingSaveAlert = true
+                        } label: {
+                            Label("Save as alert", systemImage: "bell.badge")
+                        }
+                        .disabled(hasNoFilters)
+                        if let saveError {
+                            Text(saveError).font(.footnote).foregroundStyle(Nyx.ember)
+                        }
+                    } footer: {
+                        Text("Get notified when a new upload matches this search.")
                     }
-                    .disabled(hasNoFilters)
-                    if let saveError {
-                        Text(saveError).font(.footnote).foregroundStyle(.red)
-                    }
-                } footer: {
-                    Text("Get notified when a new upload matches this search.")
                 }
+                .nyxRow()
             }
             .navigationTitle("Filters")
             .nyxScreen()

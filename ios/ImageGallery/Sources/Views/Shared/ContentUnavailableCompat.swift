@@ -17,18 +17,23 @@ struct ContentUnavailableCompat<Action: View>: View {
     @ViewBuilder var action: () -> Action
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(RadialGradient(colors: [Color.accentColor.opacity(0.28), .clear], center: .center, startRadius: 2, endRadius: 48))
-                    .frame(width: 96, height: 96)
+                    .fill(RadialGradient(colors: [Color.accentColor.opacity(0.3), Nyx.ember.opacity(0.08), .clear], center: .center, startRadius: 2, endRadius: 56))
+                    .frame(width: 112, height: 112)
+                Circle()
+                    .strokeBorder(Nyx.hairline)
+                    .frame(width: 74, height: 74)
                 Image(systemName: systemImage)
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(Color.accentColor.opacity(0.85))
+                    .font(.system(size: 30, weight: .light))
+                    .foregroundStyle(Nyx.neon())
+                    .nyxGlow(.accentColor, radius: 10)
             }
             .accessibilityHidden(true)
             Text(title)
-                .font(.system(.headline))
+                .font(Nyx.display(22))
+                .foregroundStyle(Nyx.ink)
                 .multilineTextAlignment(.center)
             if let hint {
                 Text(hint)

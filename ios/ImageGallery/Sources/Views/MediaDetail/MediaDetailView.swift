@@ -76,7 +76,7 @@ struct MediaDetailView: View {
         .hidesDock()
         .navigationTitle(viewModel.media?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarBackground(Color.black.opacity(0.92), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .task {
             await viewModel.load()
@@ -156,31 +156,48 @@ struct MediaDetailView: View {
 
     /// The theatre: black around the stage, the page's usual dark below.
     private var ambientBackdrop: some View {
-        VStack(spacing: 0) {
-            Color.black.frame(height: 340)
-            LinearGradient(colors: [.black, Nyx.skyTop], startPoint: .top, endPoint: .bottom).frame(height: 120)
-            Nyx.skyTop
+        ZStack(alignment: .top) {
+            NyxBackdrop()
+            VStack(spacing: 0) {
+                Color.black.frame(height: 320)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 160)
+                Spacer()
+            }
+            RadialGradient(colors: [Color.accentColor.opacity(0.22), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 10, endRadius: 320)
+                .frame(height: 700)
+                .allowsHitTesting(false)
         }
         .ignoresSafeArea()
     }
 
     private func infoPanel(_ media: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text((media.isVideo ? "FILM" : "PLATE") + (media.categoryName.map { " · \($0.uppercased())" } ?? ""))
+                        .font(Nyx.eyebrow)
+                        .tracking(2)
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                    Rectangle().fill(Nyx.hairline).frame(height: 1)
+                    Text("№ \(media.id)").font(Nyx.mono(10)).foregroundStyle(Nyx.dim)
+                }
                 Text(media.title?.nilIfEmpty ?? "Untitled")
-                    .font(Nyx.display(24))
+                    .font(Nyx.display(30))
+                    .foregroundStyle(Nyx.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(statsLine(media))
-                    .font(.footnote)
+                Text(statsLine(media).uppercased())
+                    .font(Nyx.mono(11))
                     .foregroundStyle(Nyx.mist)
             }
 
             UploaderRow(media: media)
 
             if let viewingNow = viewModel.viewingNow, viewingNow >= 2 {
-                Label("\(viewingNow) people watching now", systemImage: "eye")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Nyx.ember)
+                HStack(spacing: 8) {
+                    Circle().fill(Nyx.ember).frame(width: 7, height: 7).nyxGlow(Nyx.ember, radius: 6)
+                    Text("\(viewingNow) WATCHING NOW").font(Nyx.mono(10, weight: .bold)).tracking(1).foregroundStyle(Nyx.ember)
+                }
             }
 
             MediaActionBar(
@@ -196,8 +213,12 @@ struct MediaDetailView: View {
 
             // Description card, like the website's: stats line, text, tags.
             VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("NOTES").font(Nyx.eyebrow).tracking(2).foregroundStyle(Nyx.mist)
+                    Rectangle().fill(Nyx.hairline).frame(height: 1)
+                }
                 if let eyebrow = metaLine(media) {
-                    Text(eyebrow).font(.footnote.weight(.semibold)).foregroundStyle(Nyx.mist)
+                    Text(eyebrow.uppercased()).font(Nyx.mono(10, weight: .semibold)).foregroundStyle(Nyx.dim)
                 }
                 descriptionBody(media)
                 if media.isVideo, media.locked != true {
@@ -210,20 +231,15 @@ struct MediaDetailView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(tags, id: \.self) { tag in
-                                Text("#\(tag)")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Nyx.skyTop, in: Capsule())
-                                    .foregroundStyle(Nyx.mist)
+                                NyxTag(text: "#\(tag)")
                             }
                         }
                     }
                 }
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .nyxGlass(radius: 12)
+            .nyxGlass(radius: Nyx.Radius.panel)
 
             ReactionTray(reactions: viewModel.reactions) { emoji in
                 Task { await viewModel.react(emoji: emoji) }
@@ -238,7 +254,7 @@ struct MediaDetailView: View {
                     MediaEditHistoryView(viewModel: viewModel)
                         .padding(.top, 8)
                 }
-                .font(.subheadline.weight(.semibold))
+                .font(Nyx.mono(12, weight: .semibold))
                 .tint(Nyx.mist)
             }
         }
@@ -283,24 +299,26 @@ struct MediaDetailView: View {
 
     private func chaptersRow(_ chapters: [VideoChapter]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Chapters").font(.subheadline.weight(.bold))
+            Text("CHAPTERS").font(Nyx.eyebrow).tracking(2).foregroundStyle(Nyx.mist)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(Array(chapters.enumerated()), id: \.offset) { _, chapter in
                         Button { seekVideo(to: chapter.start) } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(playerFormatTime(seconds: chapter.start))
-                                    .font(.caption.monospacedDigit().weight(.bold))
+                                    .font(Nyx.mono(11, weight: .bold))
                                     .foregroundStyle(Color.accentColor)
                                 Text(chapter.title)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.primary)
+                                    .font(.system(size: 13, weight: .medium, design: .serif))
+                                    .foregroundStyle(Nyx.ink)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                             }
                             .frame(width: 132, alignment: .leading)
                             .padding(10)
-                            .background(Nyx.skyTop, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Nyx.skyTop.opacity(0.7)))
+                            .overlay(alignment: .leading) { Capsule().fill(Nyx.neon()).frame(width: 2).padding(.vertical, 8) }
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Nyx.hairline))
                         }
                         .buttonStyle(NyxPressStyle(scale: 0.96))
                     }
@@ -317,8 +335,8 @@ struct MediaDetailView: View {
     }
 
     private var commentsPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Rectangle().fill(Nyx.hairline).frame(height: 1)
+        VStack(alignment: .leading, spacing: 14) {
+            NyxRule(label: "Letters")
             CommentsSection(viewModel: viewModel)
         }
         .padding(.horizontal, 16)
@@ -328,29 +346,36 @@ struct MediaDetailView: View {
     @ViewBuilder
     private var similarSection: some View {
         if !viewModel.similar.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Up next").font(.title3.weight(.bold))
-                    Spacer()
+            VStack(alignment: .leading, spacing: 14) {
+                NyxIndexHeader(kicker: "Up next", title: "More like this") {
                     if viewModel.media?.isVideo == false {
-                        NavigationLink("Looks similar") { VisualSearchView(seedMediaId: viewModel.mediaId) }
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Nyx.mist)
+                        NavigationLink { VisualSearchView(seedMediaId: viewModel.mediaId) } label: {
+                            HStack(spacing: 4) {
+                                Text("LOOKS SIMILAR")
+                                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold))
+                            }
+                        }
                     }
                 }
-                ForEach(viewModel.similar.prefix(8)) { item in
+                .padding(.horizontal, -4)
+                ForEach(Array(viewModel.similar.prefix(8).enumerated()), id: \.element.id) { offset, item in
                     NavigationLink { MediaDetailView(mediaId: item.id) } label: {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .center, spacing: 12) {
+                            Text(Nyx.index(offset + 1))
+                                .font(.system(size: 26, weight: .black, design: .serif))
+                                .foregroundStyle(offset == 0 ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Nyx.dim))
+                                .frame(width: 34, alignment: .leading)
                             CinemaPosterImage(item: item)
-                                .frame(width: 150, height: 84)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            VStack(alignment: .leading, spacing: 4) {
+                                .frame(width: 132, height: 74)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Nyx.hairline))
+                            VStack(alignment: .leading, spacing: 5) {
                                 Text(item.title?.nilIfEmpty ?? "Untitled")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
+                                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                                    .foregroundStyle(Nyx.ink)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
-                                Text(CinemaFormat.byline(item)).font(.caption).foregroundStyle(Nyx.dim).lineLimit(1)
+                                Text(CinemaFormat.byline(item).uppercased()).font(Nyx.mono(9)).foregroundStyle(Nyx.dim).lineLimit(1)
                             }
                             Spacer(minLength: 0)
                         }
@@ -531,11 +556,13 @@ struct MediaDetailView: View {
     private func mediaViewer(_ media: MediaItem) -> some View {
         if media.locked == true {
             VStack(spacing: 14) {
-                Image(systemName: "eye.slash")
-                    .font(.system(size: 40))
-                    .foregroundStyle(Color.accentColor)
+                Text("18+")
+                    .font(Nyx.display(54))
+                    .foregroundStyle(Nyx.neon())
+                    .nyxGlow(.accentColor, radius: 18)
                 Text("This post is marked 18+. Verify your age to view it.")
-                    .font(.callout)
+                    .font(.system(size: 15, design: .serif))
+                    .italic()
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Nyx.mist)
                 Button("Verify Age") { showingAgeVerification = true }

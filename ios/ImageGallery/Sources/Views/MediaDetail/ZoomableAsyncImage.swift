@@ -24,7 +24,7 @@ struct ZoomableAsyncImage: View {
                     .gesture(magnifyGesture.simultaneously(with: dragGesture))
                     .onTapGesture(count: 2, perform: resetZoom)
             default:
-                Rectangle().fill(.secondary.opacity(0.15)).frame(height: 240)
+                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 240)
             }
         }
     }

@@ -5,21 +5,19 @@ struct CategoryBrowserView: View {
     @State private var isLoading = true
 
     var body: some View {
-        List {
-            ForEach(categories) { category in
-                Section(category.name) {
-                    NavigationLink(destination: CategoryMediaView(categoryId: category.id, title: category.name)) {
-                        Label("All \(category.name)", systemImage: "square.grid.2x2")
-                    }
-                    ForEach(category.subcategories ?? []) { subcategory in
-                        NavigationLink(destination: CategoryMediaView(categoryId: category.id, subcategoryId: subcategory.id, title: subcategory.name)) {
-                            Text(subcategory.name)
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                NyxMasthead(kicker: "Directory", title: "Departments", subtitle: "Every corner of the gallery.")
+                LazyVStack(spacing: 12) {
+                    ForEach(Array(categories.enumerated()), id: \.element.id) { index, category in
+                        department(category, number: index + 1)
                     }
                 }
+                .padding(.horizontal, 16)
             }
+            .padding(.vertical, 8)
         }
-        .navigationTitle("Categories")
+        .navigationBarTitleDisplayMode(.inline)
         .nyxScreen()
         .overlay {
             if isLoading { ProgressView() }
@@ -29,6 +27,45 @@ struct CategoryBrowserView: View {
             categories = (try? await GalleryAPIClient.shared.categories()) ?? []
             isLoading = false
         }
+    }
+
+    /// One department: number, serif name (opens everything in it) and
+    /// its subcategories as mono tags.
+    private func department(_ category: CategorySummary, number: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(destination: CategoryMediaView(categoryId: category.id, title: category.name)) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(Nyx.index(number))
+                        .font(Nyx.mono(11, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(category.name)
+                        .font(Nyx.display(24))
+                        .foregroundStyle(Nyx.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer()
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Nyx.mist)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(NyxPressStyle(scale: 0.98))
+            if let subs = category.subcategories, !subs.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(subs) { subcategory in
+                            NavigationLink(destination: CategoryMediaView(categoryId: category.id, subcategoryId: subcategory.id, title: subcategory.name)) {
+                                NyxTag(text: subcategory.name)
+                            }
+                            .buttonStyle(NyxPressStyle())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .nyxGlass(radius: Nyx.Radius.panel)
     }
 }
 
@@ -45,8 +82,10 @@ struct CategoryMediaView: View {
 
     var body: some View {
         ScrollView {
+            NyxMasthead(kicker: "Department", title: title)
+                .padding(.vertical, 12)
             if let errorMessage = viewModel.errorMessage {
-                Text(errorMessage).foregroundStyle(.red).padding()
+                InlineErrorView(message: errorMessage) { await viewModel.loadInitial() }
             }
             NyxMediaGrid(items: viewModel.items) { item in
                 await viewModel.loadMoreIfNeeded(currentItem: item)
@@ -57,7 +96,7 @@ struct CategoryMediaView: View {
                     .padding(.top, 60)
             }
         }
-        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
         .nyxScreen()
         .refreshable { await viewModel.loadInitial() }
         .task {

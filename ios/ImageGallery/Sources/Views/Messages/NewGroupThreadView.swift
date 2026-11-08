@@ -8,53 +8,56 @@ struct NewGroupThreadView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Group name (optional)") {
-                    TextField("Name", text: $viewModel.name)
-                }
-
-                if !viewModel.selectedMembers.isEmpty {
-                    Section("Selected") {
-                        ForEach(viewModel.selectedMembers) { user in
-                            HStack {
-                                Text(user.displayName ?? user.username)
-                                Spacer()
-                                Button {
-                                    viewModel.toggle(user)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                }
-                                .accessibilityLabel("Remove \(user.displayName ?? user.username)")
-                            }
-                        }
-                    }
-                }
-
-                Section("Add members") {
-                    TextField("Search users", text: $viewModel.query)
-                        .onChange(of: viewModel.query) { _ in
-                            Task { await viewModel.search() }
-                        }
-                    ForEach(viewModel.searchResults) { user in
-                        Button {
-                            viewModel.toggle(user)
-                        } label: {
-                            HStack {
-                                Text(user.displayName ?? user.username)
-                                Spacer()
-                                if viewModel.isSelected(user) {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                }
-
-                if let errorMessage = viewModel.errorMessage {
+                Group {
                     Section {
-                        Text(errorMessage).foregroundStyle(.red)
+                        TextField("Name", text: $viewModel.name)
+                    } header: { NyxFormHeader(title: "Group name (optional)") }
+
+                    if !viewModel.selectedMembers.isEmpty {
+                        Section {
+                            ForEach(viewModel.selectedMembers) { user in
+                                HStack {
+                                    Text(user.displayName ?? user.username)
+                                    Spacer()
+                                    Button {
+                                        viewModel.toggle(user)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                    }
+                                    .accessibilityLabel("Remove \(user.displayName ?? user.username)")
+                                }
+                            }
+                        } header: { NyxFormHeader(title: "Selected") }
+                    }
+
+                    Section {
+                        TextField("Search users", text: $viewModel.query)
+                            .onChange(of: viewModel.query) { _ in
+                                Task { await viewModel.search() }
+                            }
+                        ForEach(viewModel.searchResults) { user in
+                            Button {
+                                viewModel.toggle(user)
+                            } label: {
+                                HStack {
+                                    Text(user.displayName ?? user.username)
+                                    Spacer()
+                                    if viewModel.isSelected(user) {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    } header: { NyxFormHeader(title: "Add members") }
+
+                    if let errorMessage = viewModel.errorMessage {
+                        Section {
+                            Text(errorMessage).foregroundStyle(Nyx.ember)
+                        }
                     }
                 }
+                .nyxRow()
             }
             .navigationTitle("New Group")
             .nyxScreen()

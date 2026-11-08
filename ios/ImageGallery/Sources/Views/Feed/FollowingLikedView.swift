@@ -25,12 +25,11 @@ struct FollowingLikedView: View {
 
     var body: some View {
         ScrollView {
-            Picker("Feed", selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding()
-            .onChange(of: mode) { _ in Task { await load() } }
+          VStack(alignment: .leading, spacing: 18) {
+            NyxMasthead(kicker: mode == .following ? "Your circle" : "Your hearts", title: mode.rawValue, subtitle: mode == .following ? "New work from people you follow." : "Everything you've loved, in one place.")
+            NyxSegmented(selection: $mode, options: Mode.allCases.map { ($0, $0.rawValue) })
+                .padding(.horizontal, 20)
+                .onChange(of: mode) { _ in Task { await load() } }
 
             if let errorMessage {
                 InlineErrorView(message: errorMessage) { await load() }
@@ -50,7 +49,7 @@ struct FollowingLikedView: View {
                         // Search is a push: it's a screen this stack
                         // doesn't already contain.
                         NavigationLink("Find people to follow") { SearchView() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(CinemaPillStyle())
                     } else {
                         // Discover is a TAB, not a push. Pushing a second
                         // copy of it inside this stack would leave the
@@ -63,13 +62,15 @@ struct FollowingLikedView: View {
                         Button("Browse Discover") {
                             quickActionRouter.pendingDestination = .discover
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(CinemaPillStyle())
                     }
                 }
                 .padding(.top, 60)
             }
+          }
+          .padding(.vertical, 8)
         }
-        .navigationTitle(mode.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
         .nyxScreen()
         .refreshable { await load() }
         .task { await load() }

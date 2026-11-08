@@ -25,8 +25,8 @@ struct NyxPlayerView: View {
         Group {
             if let errorMessage = controller.errorMessage {
                 VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.title2)
-                    Text("Couldn't play this video").font(.subheadline.weight(.semibold))
+                    Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(Nyx.ember).nyxGlow(Nyx.ember, radius: 10)
+                    Text("Couldn't play this video").font(Nyx.display(19))
                     Text(errorMessage).font(.caption).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).padding(.horizontal, 12)
                     Button { controller.retry() } label: { Label("Try again", systemImage: "arrow.clockwise") }
                         .buttonStyle(CinemaPillStyle(prominent: true))
@@ -118,7 +118,7 @@ private struct PlayerStage: View {
             }
             if let flash {
                 Text(flash)
-                    .font(.headline)
+                    .font(Nyx.mono(13, weight: .bold))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(.black.opacity(0.65), in: Capsule())
@@ -206,8 +206,9 @@ private struct PlayerStage: View {
                         .font(.system(size: fullscreen ? 34 : 28, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: fullscreen ? 82 : 68, height: fullscreen ? 82 : 68)
-                        .background(Color.accentColor, in: Circle())
-                        .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
+                        .background(Circle().fill(Nyx.neon()))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+                        .nyxGlow(.accentColor, radius: 18)
                 }
                 .buttonStyle(NyxPressStyle(scale: 0.92))
                 .accessibilityLabel(clock.isPaused ? "Play" : "Pause")
@@ -238,7 +239,7 @@ private struct PlayerStage: View {
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(Color.accentColor.opacity(0.85), in: Capsule())
+                                .background(Capsule().fill(Nyx.neon()))
                         }
                         .accessibilityHint("Stops repeating")
                     }
@@ -250,7 +251,7 @@ private struct PlayerStage: View {
                 scrubber
                 HStack(spacing: 14) {
                     Text("\(playerFormatTime(seconds: scrubbing ?? clock.time)) / \(clock.duration > 0 ? playerFormatTime(seconds: clock.duration) : "--:--")")
-                        .font(.caption.monospacedDigit().weight(.medium))
+                        .font(Nyx.mono(11, weight: .semibold))
                         .layoutPriority(1)
                     if let chapter = currentChapter {
                         chapterMenu(current: chapter)
@@ -358,11 +359,12 @@ private struct PlayerStage: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.25)).frame(height: barHeight)
                 Capsule().fill(.white.opacity(0.4)).frame(width: width * min(1, buffered), height: barHeight)
-                Capsule().fill(Color.accentColor).frame(width: width * min(1, progress), height: barHeight)
+                Capsule().fill(Nyx.neon()).frame(width: width * min(1, progress), height: barHeight)
+                    .shadow(color: Color.accentColor.opacity(0.7), radius: 6)
                 // The A-B loop.
                 if clock.duration > 0, let a = loopA {
                     let b = loopB ?? clock.time
-                    Rectangle().fill(Color.yellow.opacity(0.55))
+                    Rectangle().fill(Nyx.cyan.opacity(0.55))
                         .frame(width: max(2, width * max(0, b - a) / clock.duration), height: barHeight)
                         .offset(x: width * a / clock.duration)
                 }
@@ -374,8 +376,10 @@ private struct PlayerStage: View {
                             .offset(x: width * chapter.start / clock.duration - 1)
                     }
                 }
-                Circle().fill(Color.accentColor)
-                    .frame(width: scrubbing == nil ? 13 : 18, height: scrubbing == nil ? 13 : 18)
+                Circle().fill(Color.white)
+                    .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 2.5))
+                    .shadow(color: Color.accentColor.opacity(0.9), radius: 8)
+                    .frame(width: scrubbing == nil ? 14 : 19, height: scrubbing == nil ? 14 : 19)
                     .offset(x: width * min(1, progress) - (scrubbing == nil ? 6.5 : 9))
                 if let t = scrubbing {
                     preview(at: t)
@@ -413,7 +417,8 @@ private struct PlayerStage: View {
                 SpriteThumb(rect: rect)
                     .frame(width: CGFloat(rect.width), height: CGFloat(rect.height))
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.9), lineWidth: 2))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Nyx.neon(), lineWidth: 2))
+                    .shadow(color: Color.accentColor.opacity(0.6), radius: 10)
             }
             if let chapter = currentChapter {
                 Text(chapter.title)
@@ -436,7 +441,8 @@ private struct PlayerStage: View {
             Image(systemName: icon)
                 .font(.system(size: size, weight: .semibold))
                 .frame(width: 48, height: 48)
-                .background(.black.opacity(0.35), in: Circle())
+                .background(Circle().fill(Nyx.skyTop.opacity(0.45)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.16)))
         }
         .buttonStyle(NyxPressStyle(scale: 0.9))
     }

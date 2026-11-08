@@ -14,18 +14,9 @@ struct UploadCategoryChipsRow: View {
                 HStack(spacing: 8) {
                     ForEach(categories) { category in
                         let isSelected = selectedName.caseInsensitiveCompare(category.name) == .orderedSame
-                        Button {
+                        NyxChip(title: category.name, isSelected: isSelected) {
                             selectedName = isSelected ? "" : category.name
-                        } label: {
-                            Text(category.name)
-                                .font(.footnote.weight(.medium))
-                                .lineLimit(1)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.12)), in: Capsule())
-                                .foregroundStyle(isSelected ? Color.white : Color.primary)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }

@@ -12,7 +12,7 @@ struct MessageBubble: View {
                 if isMine { Spacer(minLength: 40) }
                 VStack(alignment: .leading, spacing: 2) {
                     if let senderLabel, !isMine {
-                        Text(senderLabel).font(.caption2).foregroundStyle(.secondary)
+                        Text(senderLabel.uppercased()).font(Nyx.mono(9, weight: .bold)).foregroundStyle(Color.accentColor)
                     }
                     Text(body_)
                 }
@@ -20,22 +20,23 @@ struct MessageBubble: View {
                 .padding(.vertical, 10)
                 .background {
                     if isMine {
-                        LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Nyx.neon()
                     } else {
-                        Rectangle().fill(.ultraThinMaterial).overlay(Nyx.surface)
+                        Nyx.panel
                     }
                 }
-                .foregroundStyle(isMine ? .white : .primary)
+                .foregroundStyle(isMine ? Color.white : Nyx.ink)
                 // A "tail" corner on the sender's side, so a run of
                 // bubbles reads as one voice.
                 .clipShape(BubbleShape(isMine: isMine))
-                .overlay(BubbleShape(isMine: isMine).stroke(Nyx.hairline, lineWidth: isMine ? 0 : 1))
+                .overlay(BubbleShape(isMine: isMine).stroke(isMine ? Color.white.opacity(0.2) : Nyx.hairline, lineWidth: 1))
+                .shadow(color: isMine ? Color.accentColor.opacity(0.35) : .clear, radius: 10, x: 0, y: 4)
                 if !isMine { Spacer(minLength: 40) }
             }
             if let createdAt, !createdAt.isEmpty {
-                Text(DateFormatting.chatTimestamp(createdAt))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Text(DateFormatting.chatTimestamp(createdAt).uppercased())
+                    .font(Nyx.mono(9))
+                    .foregroundStyle(Nyx.dim)
                     .padding(.horizontal, isMine ? 0 : 4)
             }
         }
@@ -68,15 +69,17 @@ struct MessageComposer: View {
                 }
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(canSend ? Color.accentColor : Color.secondary.opacity(0.35)))
+                .background(Circle().fill(canSend ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Color.white.opacity(0.1))))
+                .nyxGlow(.accentColor, radius: 10, active: canSend)
             }
             .buttonStyle(NyxPressStyle(scale: 0.9))
             .disabled(!canSend)
             .accessibilityLabel("Send message")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .padding(.vertical, 10)
+        .background(Nyx.skyTop.opacity(0.85).background(.ultraThinMaterial))
+        .overlay(alignment: .top) { Rectangle().fill(Nyx.hairline).frame(height: 1) }
     }
 
     private var canSend: Bool {

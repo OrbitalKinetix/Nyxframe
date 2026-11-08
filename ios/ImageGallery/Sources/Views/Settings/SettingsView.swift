@@ -69,236 +69,248 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                ColorPicker("Accent color", selection: $accentColor, supportsOpacity: false)
-            } header: {
-                Text("Look")
-            } footer: {
-                Text("Used for buttons, badges and highlights here and on the website.")
+                NyxMasthead(kicker: "Preferences", title: "Settings", subtitle: "How Nyxframe looks, plays and keeps you safe.", size: 40)
+                    .padding(.horizontal, -20)
+                    .padding(.vertical, 4)
             }
-
-            // These sections share the same "Save appearance" action as the
-            // Appearance section above -- one PATCH sends the whole
-            // SettingsUpdateBody, so a button per section would just be the
-            // same save repeated with no independent effect. Grouped as
-            // separate Form sections purely for scannability; the single
-            // save button lives at the bottom of this group.
-            Section("Playback & Previews") {
-                Toggle("Autoplay grid previews", isOn: $autoplayPreviews)
-                Toggle("Mute previews", isOn: $mutedPreviews)
-                Toggle("Blur video thumbnails", isOn: $blurVideoPreviews)
-                Toggle("Reduce motion", isOn: $reduceMotion)
-                Toggle("Open originals in Safari", isOn: $openOriginalInNewTab)
-                if backgroundMusic.hasTracks {
-                    Toggle("Background music", isOn: Binding(
-                        get: { !backgroundMusic.isMuted },
-                        set: { _ in backgroundMusic.toggleMuted() }
-                    ))
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+            Group {
+                Section {
+                    ColorPicker("Accent color", selection: $accentColor, supportsOpacity: false)
+                } header: {
+                    NyxFormHeader(title: "Look")
+                } footer: {
+                    Text("Used for buttons, badges and highlights here and on the website.")
                 }
-            }
 
-            Section("Profile Visibility") {
-                Toggle("Show follow counts", isOn: $profileShowFollowCounts)
-                Toggle("Show joined date", isOn: $profileShowJoinedDate)
-            }
-
-            Section {
-                Button {
-                    Task { await saveAppearance() }
-                } label: {
-                    if isSavingAppearance {
-                        ProgressView()
-                    } else {
-                        Text("Save").frame(maxWidth: .infinity)
+                // These sections share the same "Save appearance" action as the
+                // Appearance section above -- one PATCH sends the whole
+                // SettingsUpdateBody, so a button per section would just be the
+                // same save repeated with no independent effect. Grouped as
+                // separate Form sections purely for scannability; the single
+                // save button lives at the bottom of this group.
+                Section {
+                    Toggle("Autoplay grid previews", isOn: $autoplayPreviews)
+                    Toggle("Mute previews", isOn: $mutedPreviews)
+                    Toggle("Blur video thumbnails", isOn: $blurVideoPreviews)
+                    Toggle("Reduce motion", isOn: $reduceMotion)
+                    Toggle("Open originals in Safari", isOn: $openOriginalInNewTab)
+                    if backgroundMusic.hasTracks {
+                        Toggle("Background music", isOn: Binding(
+                            get: { !backgroundMusic.isMuted },
+                            set: { _ in backgroundMusic.toggleMuted() }
+                        ))
                     }
-                }
-            }
+                } header: { NyxFormHeader(title: "Playback & Previews") }
 
-            Section("Account") {
-                HStack {
-                    AvatarView(urlString: session.currentUser?.avatarUrl, fallbackInitial: String(session.currentUser?.username.prefix(1) ?? "?"), shape: avatarShape, size: 44)
-                    PhotosPicker(selection: $avatarPickerItem, matching: .images) {
-                        if isUploadingAvatar {
+                Section {
+                    Toggle("Show follow counts", isOn: $profileShowFollowCounts)
+                    Toggle("Show joined date", isOn: $profileShowJoinedDate)
+                } header: { NyxFormHeader(title: "Profile Visibility") }
+
+                Section {
+                    Button {
+                        Task { await saveAppearance() }
+                    } label: {
+                        if isSavingAppearance {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Save").frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(NyxPrimaryButtonStyle())
+                }
+                .listRowBackground(Color.clear)
+
+                Section {
+                    HStack {
+                        AvatarView(urlString: session.currentUser?.avatarUrl, fallbackInitial: String(session.currentUser?.username.prefix(1) ?? "?"), shape: avatarShape, size: 44)
+                        PhotosPicker(selection: $avatarPickerItem, matching: .images) {
+                            if isUploadingAvatar {
+                                ProgressView()
+                            } else {
+                                Text("Change avatar")
+                            }
+                        }
+                        .onChange(of: avatarPickerItem) { _ in
+                            Task { await uploadAvatar() }
+                        }
+                    }
+                    if session.currentUser?.ageVerifiedAt == nil {
+                        Button("Verify Age (18+)") { showingAgeVerification = true }
+                    } else {
+                        Label("Age verified", systemImage: "checkmark.seal.fill")
+                    }
+                    NavigationLink("Backend") { BackendSettingsView() }
+                    Toggle("Require \(biometricLock.biometryLabel) to open", isOn: $biometricLockEnabled)
+                        .onChange(of: biometricLockEnabled) { newValue in
+                            biometricLock.isEnabled = newValue
+                        }
+                    Button("Log Out", role: .destructive) {
+                        showingLogoutConfirm = true
+                    }
+                } header: { NyxFormHeader(title: "Account") }
+
+                Section {
+                    if viewModel.totp?.enabled == true {
+                        Text("Enabled — \(viewModel.totp?.recoveryCodesRemaining ?? 0) recovery codes remaining")
+                    } else {
+                        Button("Enable 2FA") { showingTotpEnroll = true }
+                    }
+                } header: { NyxFormHeader(title: "Two-Factor Authentication") }
+
+                Section {
+                    SecureField("Current password", text: $oldPassword)
+                    SecureField("New password (8+ characters)", text: $newPassword)
+                    if let passwordMessage {
+                        Text(passwordMessage).font(.caption).foregroundStyle(Nyx.mist)
+                    }
+                    Button {
+                        Task { await changePassword() }
+                    } label: {
+                        if isChangingPassword {
                             ProgressView()
                         } else {
-                            Text("Change avatar")
+                            Text("Change Password")
                         }
                     }
-                    .onChange(of: avatarPickerItem) { _ in
-                        Task { await uploadAvatar() }
-                    }
-                }
-                if session.currentUser?.ageVerifiedAt == nil {
-                    Button("Verify Age (18+)") { showingAgeVerification = true }
-                } else {
-                    Label("Age verified", systemImage: "checkmark.seal.fill")
-                }
-                NavigationLink("Backend") { BackendSettingsView() }
-                Toggle("Require \(biometricLock.biometryLabel) to open", isOn: $biometricLockEnabled)
-                    .onChange(of: biometricLockEnabled) { newValue in
-                        biometricLock.isEnabled = newValue
-                    }
-                Button("Log Out", role: .destructive) {
-                    showingLogoutConfirm = true
-                }
-            }
+                    .disabled(isChangingPassword || oldPassword.isEmpty || newPassword.count < 8)
+                } header: { NyxFormHeader(title: "Change Password") }
 
-            Section("Two-Factor Authentication") {
-                if viewModel.totp?.enabled == true {
-                    Text("Enabled — \(viewModel.totp?.recoveryCodesRemaining ?? 0) recovery codes remaining")
-                } else {
-                    Button("Enable 2FA") { showingTotpEnroll = true }
-                }
-            }
-
-            Section("Change Password") {
-                SecureField("Current password", text: $oldPassword)
-                SecureField("New password (8+ characters)", text: $newPassword)
-                if let passwordMessage {
-                    Text(passwordMessage).font(.caption).foregroundStyle(.secondary)
-                }
-                Button {
-                    Task { await changePassword() }
-                } label: {
-                    if isChangingPassword {
-                        ProgressView()
-                    } else {
-                        Text("Change Password")
-                    }
-                }
-                .disabled(isChangingPassword || oldPassword.isEmpty || newPassword.count < 8)
-            }
-
-            // Backs both "Send Code to My Webhook" right below and the
-            // per-creator upload-notification digest (the server's upload
-            // webhook + the server) -- previously configurable only from the
-            // web Settings page, so that webhook button here always failed
-            // silently for anyone who'd never touched the web app.
-            Section("Discord Webhook") {
-                TextField("https://discord.com/api/webhooks/…", text: $discordWebhookUrl)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button {
-                    Task { await saveAppearance() }
-                } label: {
-                    if isSavingAppearance {
-                        ProgressView()
-                    } else {
-                        Text("Save webhook URL")
-                    }
-                }
-            }
-
-            Section("Discord Verification") {
-                if discordStatus?.verified == true {
-                    HStack {
-                        Label(
-                            discordStatus?.discordUsername.map { "Verified as @\($0)" } ?? "Verified",
-                            systemImage: "checkmark.seal.fill"
-                        )
-                        Spacer()
-                        Button("Unlink", role: .destructive) { Task { await unlinkDiscord() } }
-                    }
-                } else {
-                    TextField("Discord User ID (for a DM code)", text: $discordUserId)
-                        .keyboardType(.numberPad)
-                    Button("Send Code via DM") { Task { await startDiscordVerify(method: "dm") } }
-                        .disabled(isDiscordBusy || discordUserId.isEmpty || discordStatus?.dmAvailable == false)
-                    Button("Send Code to My Webhook") { Task { await startDiscordVerify(method: "webhook") } }
-                        .disabled(isDiscordBusy)
-                    if let pending = discordStatus?.pending {
-                        TextField("Enter code (\(pending.method == "dm" ? "sent via DM" : "posted to your webhook"))", text: $discordCode)
-                        Button("Confirm") { Task { await confirmDiscordVerify() } }
-                            .disabled(isDiscordBusy || discordCode.isEmpty)
-                    }
-                }
-                if let discordMessage {
-                    Text(discordMessage).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Saved Searches") {
-                if viewModel.savedSearches.isEmpty {
-                    Text("No saved searches yet").foregroundStyle(.secondary)
-                }
-                ForEach(viewModel.savedSearches) { search in
-                    HStack {
-                        Text(search.name)
-                        Spacer()
-                        Button(role: .destructive) {
-                            searchPendingDelete = search
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .accessibilityLabel("Delete saved search \(search.name)")
-                    }
-                }
-            }
-
-            Section("Blocked & Muted") {
-                if viewModel.blocks.isEmpty {
-                    Text("No blocked or muted accounts").foregroundStyle(.secondary)
-                }
-                ForEach(viewModel.blocks) { entry in
-                    HStack {
-                        Text(entry.user.displayName ?? entry.user.username)
-                        Text(entry.kind).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Undo") { Task { await viewModel.unblock(entry) } }
-                    }
-                }
-            }
-
-            APIKeysSection()
-
-            Section("Your Data") {
-                Button {
-                    Task {
-                        if let url = await viewModel.exportData() {
-                            exportURL = url
-                            showingShareSheet = true
+                // Backs both "Send Code to My Webhook" right below and the
+                // per-creator upload-notification digest (the server's upload
+                // webhook + the server) -- previously configurable only from the
+                // web Settings page, so that webhook button here always failed
+                // silently for anyone who'd never touched the web app.
+                Section {
+                    TextField("https://discord.com/api/webhooks/…", text: $discordWebhookUrl)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        Task { await saveAppearance() }
+                    } label: {
+                        if isSavingAppearance {
+                            ProgressView()
+                        } else {
+                            Text("Save webhook URL")
                         }
                     }
-                } label: {
-                    if viewModel.isExporting {
-                        ProgressView()
-                    } else {
-                        Text("Download my data")
-                    }
-                }
-            }
+                } header: { NyxFormHeader(title: "Discord Webhook") }
 
-            if let vision = viewModel.visionStatus {
-                Section("AI Training") {
-                    Text("Every time you correct an AI-suggested title, tags, or category on upload, that correction is saved as a training example — this is where those accumulate.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    LabeledContent("Provider", value: vision.activeModel.map { "\(vision.provider) — \($0)" } ?? vision.provider)
-                    LabeledContent("Status", value: visionStatusText(vision))
-                    LabeledContent("Training examples", value: "\(vision.trainingExamplesAvailable)")
+                Section {
+                    if discordStatus?.verified == true {
+                        HStack {
+                            Label(
+                                discordStatus?.discordUsername.map { "Verified as @\($0)" } ?? "Verified",
+                                systemImage: "checkmark.seal.fill"
+                            )
+                            Spacer()
+                            Button("Unlink", role: .destructive) { Task { await unlinkDiscord() } }
+                        }
+                    } else {
+                        TextField("Discord User ID (for a DM code)", text: $discordUserId)
+                            .keyboardType(.numberPad)
+                        Button("Send Code via DM") { Task { await startDiscordVerify(method: "dm") } }
+                            .disabled(isDiscordBusy || discordUserId.isEmpty || discordStatus?.dmAvailable == false)
+                        Button("Send Code to My Webhook") { Task { await startDiscordVerify(method: "webhook") } }
+                            .disabled(isDiscordBusy)
+                        if let pending = discordStatus?.pending {
+                            TextField("Enter code (\(pending.method == "dm" ? "sent via DM" : "posted to your webhook"))", text: $discordCode)
+                            Button("Confirm") { Task { await confirmDiscordVerify() } }
+                                .disabled(isDiscordBusy || discordCode.isEmpty)
+                        }
+                    }
+                    if let discordMessage {
+                        Text(discordMessage).font(.caption).foregroundStyle(Nyx.mist)
+                    }
+                } header: { NyxFormHeader(title: "Discord Verification") }
+
+                Section {
+                    if viewModel.savedSearches.isEmpty {
+                        Text("No saved searches yet").foregroundStyle(Nyx.mist)
+                    }
+                    ForEach(viewModel.savedSearches) { search in
+                        HStack {
+                            Text(search.name)
+                            Spacer()
+                            Button(role: .destructive) {
+                                searchPendingDelete = search
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .accessibilityLabel("Delete saved search \(search.name)")
+                        }
+                    }
+                } header: { NyxFormHeader(title: "Saved Searches") }
+
+                Section {
+                    if viewModel.blocks.isEmpty {
+                        Text("No blocked or muted accounts").foregroundStyle(Nyx.mist)
+                    }
+                    ForEach(viewModel.blocks) { entry in
+                        HStack {
+                            Text(entry.user.displayName ?? entry.user.username)
+                            Text(entry.kind).font(.caption).foregroundStyle(Nyx.mist)
+                            Spacer()
+                            Button("Undo") { Task { await viewModel.unblock(entry) } }
+                        }
+                    }
+                } header: { NyxFormHeader(title: "Blocked & Muted") }
+
+                APIKeysSection()
+
+                Section {
                     Button {
                         Task {
-                            if let url = await viewModel.exportTrainingData() {
+                            if let url = await viewModel.exportData() {
                                 exportURL = url
                                 showingShareSheet = true
                             }
                         }
                     } label: {
-                        if viewModel.isExportingTraining {
+                        if viewModel.isExporting {
                             ProgressView()
                         } else {
-                            Text("Export training data (JSONL)")
+                            Text("Download my data")
                         }
                     }
-                    .disabled(vision.trainingExamplesAvailable == 0)
-                }
-            }
+                } header: { NyxFormHeader(title: "Your Data") }
 
-            if let errorMessage = viewModel.errorMessage {
-                Section {
-                    Text(errorMessage).foregroundStyle(.red)
+                if let vision = viewModel.visionStatus {
+                    Section {
+                        Text("Every time you correct an AI-suggested title, tags, or category on upload, that correction is saved as a training example — this is where those accumulate.")
+                            .font(.caption)
+                            .foregroundStyle(Nyx.mist)
+                        LabeledContent("Provider", value: vision.activeModel.map { "\(vision.provider) — \($0)" } ?? vision.provider)
+                        LabeledContent("Status", value: visionStatusText(vision))
+                        LabeledContent("Training examples", value: "\(vision.trainingExamplesAvailable)")
+                        Button {
+                            Task {
+                                if let url = await viewModel.exportTrainingData() {
+                                    exportURL = url
+                                    showingShareSheet = true
+                                }
+                            }
+                        } label: {
+                            if viewModel.isExportingTraining {
+                                ProgressView()
+                            } else {
+                                Text("Export training data (JSONL)")
+                            }
+                        }
+                        .disabled(vision.trainingExamplesAvailable == 0)
+                    } header: { NyxFormHeader(title: "AI Training") }
+                }
+
+                if let errorMessage = viewModel.errorMessage {
+                    Section {
+                        Text(errorMessage).foregroundStyle(Nyx.ember)
+                    }
                 }
             }
+            .nyxRow()
         }
         .navigationTitle("Settings")
         .nyxScreen()

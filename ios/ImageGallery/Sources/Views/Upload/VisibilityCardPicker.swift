@@ -19,14 +19,16 @@ struct VisibilityCardPicker: View {
                 Button {
                     visibility = option.value
                 } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: option.icon).font(.system(size: 18))
-                        Text(option.label).font(.footnote.weight(.semibold))
+                    VStack(spacing: 8) {
+                        Image(systemName: option.icon).font(.system(size: 18, weight: .semibold))
+                        Text(option.label.uppercased()).font(Nyx.mono(10, weight: .bold)).tracking(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.12)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .padding(.vertical, 14)
+                    .background(isSelected ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Color.white.opacity(0.04)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(isSelected ? Color.white.opacity(0.25) : Nyx.hairline))
+                    .foregroundStyle(isSelected ? Color.white : Nyx.mist)
+                    .nyxGlow(.accentColor, radius: 10, active: isSelected)
                 }
                 .buttonStyle(.plain)
             }

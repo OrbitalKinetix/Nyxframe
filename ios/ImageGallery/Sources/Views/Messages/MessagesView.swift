@@ -13,8 +13,8 @@ struct MessagesView: View {
                 NyxChip(title: "Groups", systemImage: "person.3", isSelected: !showingDirect) { showingDirect = false }
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
 
             List {
                 jumpToNewThreadLink
@@ -25,6 +25,7 @@ struct MessagesView: View {
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
         .nyxScreen()
         .toolbar {
@@ -76,6 +77,8 @@ struct MessagesView: View {
                 NavigationLink(destination: DirectMessageThreadView(userId: thread.userId ?? thread.id, displayName: thread.displayName ?? thread.username ?? "User")) {
                     DirectThreadRow(thread: thread)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Nyx.hairline)
             }
             if viewModel.directThreads.isEmpty && !viewModel.isLoading {
                 EmptyMessagesState(text: "No conversations yet — start one from a profile.")
@@ -85,6 +88,8 @@ struct MessagesView: View {
                 NavigationLink(destination: GroupThreadView(threadId: thread.id, title: thread.displayName ?? thread.name ?? "Group")) {
                     GroupThreadRow(thread: thread)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Nyx.hairline)
             }
             if viewModel.groupThreads.isEmpty && !viewModel.isLoading {
                 EmptyMessagesState(text: "No group chats yet.")
@@ -97,35 +102,34 @@ private struct DirectThreadRow: View {
     let thread: MessageThread
 
     var body: some View {
-        HStack {
-            AvatarView(urlString: thread.avatarUrl, fallbackInitial: String((thread.username ?? "?").prefix(1)), size: 48)
-                .overlay {
-                    if let unread = thread.unreadCount, unread > 0 {
-                        Circle().strokeBorder(Color.accentColor, lineWidth: 2).padding(-3)
-                    }
-                }
-            VStack(alignment: .leading, spacing: 2) {
+        let unread = (thread.unreadCount ?? 0) > 0
+        HStack(spacing: 12) {
+            CinemaAvatar(url: thread.avatarUrl, name: thread.displayName ?? thread.username ?? "?", size: 48, ring: unread)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(thread.displayName ?? thread.username ?? "User")
-                    .font(.system(.body).weight(.bold))
+                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                    .foregroundStyle(Nyx.ink)
                 if let lastMessage = thread.lastMessage {
-                    Text(lastMessage).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(lastMessage).font(.footnote).foregroundStyle(unread ? Nyx.ink : Nyx.mist).lineLimit(1)
                 }
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 5) {
                 if thread.lastMessageAt != nil {
-                    Text(DateFormatting.relative(thread.lastMessageAt)).font(.caption2).foregroundStyle(.secondary)
+                    Text(DateFormatting.relative(thread.lastMessageAt).uppercased()).font(Nyx.mono(9)).foregroundStyle(Nyx.dim)
                 }
-                if let unread = thread.unreadCount, unread > 0 {
-                    Text("\(unread)")
-                        .font(.system(size: 11, weight: .heavy))
+                if let count = thread.unreadCount, count > 0 {
+                    Text("\(count)")
+                        .font(Nyx.mono(10, weight: .bold))
                         .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor, in: Capsule())
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Nyx.neon()))
                         .foregroundStyle(.white)
+                        .nyxGlow(.accentColor, radius: 6)
                 }
             }
         }
+        .padding(.vertical, 4)
     }
 }
 
@@ -133,25 +137,24 @@ private struct GroupThreadRow: View {
     let thread: GroupThread
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
             Image(systemName: "person.3.fill")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 48, height: 48)
-                .background(
-                    LinearGradient(colors: [Color.accentColor, Nyx.ember], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: Circle()
-                )
-            VStack(alignment: .leading, spacing: 2) {
+                .background(Circle().fill(Nyx.neon()))
+                .nyxGlow(.accentColor, radius: 8)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(thread.displayName ?? thread.name ?? "Group")
-                    .font(.system(.body).weight(.bold))
+                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                    .foregroundStyle(Nyx.ink)
                 if let lastMessage = thread.lastMessage {
-                    Text(lastMessage).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(lastMessage).font(.footnote).foregroundStyle(Nyx.mist).lineLimit(1)
                 }
             }
             Spacer()
             if thread.lastMessageAt != nil {
-                Text(DateFormatting.relative(thread.lastMessageAt)).font(.caption2).foregroundStyle(.secondary)
+                Text(DateFormatting.relative(thread.lastMessageAt).uppercased()).font(Nyx.mono(9)).foregroundStyle(Nyx.dim)
             }
         }
     }

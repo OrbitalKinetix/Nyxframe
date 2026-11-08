@@ -10,14 +10,22 @@ struct ExternalCommentsSection: View {
     var body: some View {
         if !viewModel.externalComments.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline) {
-                    Label("From YouTube", systemImage: "play.rectangle.fill")
-                        .font(.headline)
-                        .labelStyle(.titleAndIcon)
-                    Text("\(viewModel.externalCount)").font(.caption.weight(.semibold)).foregroundStyle(Nyx.mist)
-                    Spacer()
-                    if let s = viewModel.externalVideoURL, let url = URL(string: s) {
-                        Link("Original", destination: url).font(.footnote.weight(.semibold))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("SYNDICATED · YOUTUBE").font(Nyx.eyebrow).tracking(2).foregroundStyle(Nyx.mist)
+                    HStack(alignment: .lastTextBaseline) {
+                        Text("From YouTube").font(Nyx.display(24)).foregroundStyle(Nyx.ink)
+                        Text(Nyx.index(viewModel.externalCount)).font(Nyx.mono(12, weight: .bold)).foregroundStyle(Color.accentColor)
+                        Spacer()
+                        if let s = viewModel.externalVideoURL, let url = URL(string: s) {
+                            Link(destination: url) {
+                                HStack(spacing: 4) {
+                                    Text("ORIGINAL")
+                                    Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
+                                }
+                                .font(Nyx.mono(11, weight: .semibold))
+                                .foregroundStyle(Nyx.mist)
+                            }
+                        }
                     }
                 }
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -47,7 +55,7 @@ private struct ExternalCommentRow: View {
                 HStack(spacing: 6) {
                     Text(comment.author ?? "YouTube user").font(.subheadline.weight(.semibold))
                     if comment.uploader == true {
-                        Text("Creator").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Color.red.opacity(0.18), in: Capsule()).foregroundStyle(.red)
+                        Text("Creator").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Nyx.ember.opacity(0.18), in: Capsule()).foregroundStyle(Nyx.ember)
                     }
                     if comment.pinned == true {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Nyx.mist)

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Placeholder tiles shown while a grid's first page is loading, in the
-/// same staggered rhythm as `MasonryGrid` so the layout doesn't jump when
+/// Placeholder shown while a grid's first page loads, shaped like the
+/// mosaic's opening blocks (feature, pair, trio) so nothing jumps when
 /// real tiles arrive.
 struct SkeletonGridView: View {
     var lanes: Int = 2
@@ -9,20 +9,17 @@ struct SkeletonGridView: View {
 
     @State private var pulse = false
 
-    private static let heights: [CGFloat] = [1.25, 1, 1.33, 1.5, 1, 0.8]
-
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(0..<max(1, lanes), id: \.self) { lane in
-                VStack(spacing: 12) {
-                    ForEach(0..<(count / max(1, lanes)), id: \.self) { row in
-                        RoundedRectangle(cornerRadius: Nyx.Radius.card, style: .continuous)
-                            .fill(Nyx.glow.opacity(pulse ? 0.45 : 0.2))
-                            .aspectRatio(1 / Self.heights[(lane * 3 + row) % Self.heights.count], contentMode: .fit)
-                    }
-                }
-                .frame(maxWidth: .infinity)
+        VStack(spacing: 10) {
+            block.aspectRatio(4 / 3, contentMode: .fit)
+            HStack(spacing: 10) { block; block }
+                .aspectRatio(6 / 4, contentMode: .fit)
+            HStack(spacing: 10) {
+                block.frame(maxWidth: .infinity)
+                VStack(spacing: 10) { block; block }
+                    .frame(maxWidth: .infinity)
             }
+            .aspectRatio(1, contentMode: .fit)
         }
         .padding(.horizontal, 16)
         .accessibilityLabel("Loading")
@@ -31,5 +28,11 @@ struct SkeletonGridView: View {
                 pulse = true
             }
         }
+    }
+
+    private var block: some View {
+        RoundedRectangle(cornerRadius: Nyx.Radius.card, style: .continuous)
+            .fill(LinearGradient(colors: [Nyx.panel, Nyx.glow.opacity(pulse ? 0.45 : 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(RoundedRectangle(cornerRadius: Nyx.Radius.card, style: .continuous).strokeBorder(Nyx.hairline))
     }
 }

@@ -16,10 +16,10 @@ struct APIKeysSection: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        Section("API Keys") {
+        Section {
             Text("Scoped, read-only keys for your own scripts/bots. Never grants write access or your login session.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Nyx.mist)
 
             if let newKey {
                 VStack(alignment: .leading, spacing: 6) {
@@ -28,7 +28,7 @@ struct APIKeysSection: View {
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .padding(8)
-                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                     HStack {
                         Button("Copy") {
                             UIPasteboard.general.string = newKey
@@ -43,11 +43,11 @@ struct APIKeysSection: View {
                     VStack(alignment: .leading) {
                         Text(key.label)
                         if key.revokedAt != nil {
-                            Text("Revoked").font(.caption).foregroundStyle(.secondary)
+                            Text("Revoked").font(.caption).foregroundStyle(Nyx.mist)
                         } else if let lastUsedAt = key.lastUsedAt {
-                            Text("Last used \(lastUsedAt.prefix(10))").font(.caption).foregroundStyle(.secondary)
+                            Text("Last used \(lastUsedAt.prefix(10))").font(.caption).foregroundStyle(Nyx.mist)
                         } else {
-                            Text("Never used").font(.caption).foregroundStyle(.secondary)
+                            Text("Never used").font(.caption).foregroundStyle(Nyx.mist)
                         }
                     }
                     Spacer()
@@ -72,9 +72,9 @@ struct APIKeysSection: View {
             }
 
             if let errorMessage {
-                Text(errorMessage).font(.caption).foregroundStyle(.red)
+                Text(errorMessage).font(.caption).foregroundStyle(Nyx.ember)
             }
-        }
+        } header: { NyxFormHeader(title: "API Keys") }
         .task { await load() }
     }
 

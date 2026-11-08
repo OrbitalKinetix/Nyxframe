@@ -21,7 +21,7 @@ struct MediaActionBar: View {
                 Button(action: onLike) {
                     Label("\(media.likeCount ?? 0)", systemImage: media.likedByMe == true ? "heart.fill" : "heart")
                 }
-                .buttonStyle(CinemaPillStyle(active: media.likedByMe == true))
+                .buttonStyle(CinemaPillStyle(prominent: media.likedByMe == true))
                 .scaleEffect(likeBounce ? 1.1 : 1.0)
                 .disabled(isTogglingLike)
                 .accessibilityLabel(media.likedByMe == true ? "Unlike" : "Like")
@@ -89,23 +89,27 @@ struct CollectSheet: View {
                             .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
-                Section("Your collections") {
+                .nyxRow()
+                Section {
                     if loaded && collections.isEmpty {
                         Text("No collections yet.").foregroundStyle(Nyx.mist)
                     }
                     ForEach(collections) { c in
                         Button { Task { await toggle(c) } } label: {
                             HStack {
-                                Text(c.name).foregroundStyle(.primary)
+                                Text(c.name).font(.system(size: 16, weight: .medium, design: .serif)).foregroundStyle(Nyx.ink)
                                 Spacer()
                                 Image(systemName: contains.contains(c.id) ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(contains.contains(c.id) ? Color.accentColor : Nyx.dim)
                             }
                         }
                     }
+                } header: {
+                    Text("YOUR COLLECTIONS").font(Nyx.eyebrow).tracking(1.8).foregroundStyle(Nyx.mist)
                 }
+                .nyxRow()
                 if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.red).font(.footnote)
+                    Text(errorMessage).foregroundStyle(Nyx.ember).font(.footnote).listRowBackground(Color.clear)
                 }
             }
             .nyxScreen()

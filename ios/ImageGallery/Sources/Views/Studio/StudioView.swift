@@ -40,11 +40,8 @@ struct StudioView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("STUDIO").font(Nyx.eyebrow).tracking(1.8).foregroundStyle(Nyx.ember)
-                    Text("Your channel").font(Nyx.display(30))
-                    Text("How your posts are doing, and everything you've uploaded.").font(.subheadline).foregroundStyle(Nyx.mist)
-                }
+                NyxMasthead(kicker: "Studio · \(Nyx.dateline())", title: "The studio", subtitle: "How your posts are doing, and everything you've uploaded.", size: 40)
+                    .padding(.horizontal, -16)
                 HStack(spacing: 8) {
                     if let me = session.currentUser {
                         NavigationLink { ProfileView(username: me.username) } label: { Label("View channel", systemImage: "eye") }
@@ -56,21 +53,22 @@ struct StudioView: View {
 
                 StudioAnalyticsSection(postCount: viewModel.items.filter { $0.deletedAt == nil }.count)
 
-                CinemaHeading(title: "Content", count: filteredItems.count).padding(.top, 6)
+                NyxIndexHeader(index: 2, kicker: "\(filteredItems.count) works", title: "Content")
+                    .padding(.horizontal, -16)
+                    .padding(.top, 10)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Nyx.dim)
                     TextField("Filter by title or tag", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Nyx.panel, in: Capsule())
-                .overlay(Capsule().strokeBorder(Nyx.hairline))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .nyxGlass(radius: 24)
                 StudioFilterChipsRow(selected: $filter)
 
                 if let errorMessage = viewModel.errorMessage {
-                    Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                    Text(errorMessage).font(.footnote).foregroundStyle(Nyx.ember)
                 }
 
                 LazyVStack(spacing: 0) {
@@ -133,7 +131,7 @@ struct StudioView: View {
 
     private var bulkActionBar: some View {
         HStack(spacing: 14) {
-            Text("\(viewModel.selectedIds.count) selected").font(.footnote.weight(.semibold))
+            Text("\(viewModel.selectedIds.count) SELECTED").font(Nyx.mono(11, weight: .bold)).foregroundStyle(Nyx.ink)
             Spacer()
             Menu {
                 Button("Public") { Task { await viewModel.bulkSetVisibility("public") } }
@@ -163,8 +161,9 @@ struct StudioView: View {
         .font(.system(size: 17, weight: .semibold))
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Color(red: 0.165, green: 0.09, blue: 0.125), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.5)))
+        .background(Capsule().fill(Nyx.skyTop.opacity(0.85)).background(.ultraThinMaterial, in: Capsule()))
+        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.6)))
+        .nyxGlow(.accentColor, radius: 14)
         .padding(.horizontal)
         .padding(.bottom, 8)
         .disabled(viewModel.isBulkWorking)
@@ -204,23 +203,24 @@ private struct StudioRow: View {
                     .foregroundStyle(selected ? Color.accentColor : Nyx.dim)
             }
             CinemaPosterImage(item: item)
-                .frame(width: 96, height: 54)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 104, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Nyx.hairline))
                 .opacity(deleted ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.title?.nilIfEmpty ?? "Untitled").font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                Text(item.title?.nilIfEmpty ?? "Untitled").font(.system(size: 15, weight: .semibold, design: .serif)).foregroundStyle(Nyx.ink).lineLimit(1)
                 HStack(spacing: 4) {
                     if deleted {
-                        pill("Deleted", .red)
+                        pill("Deleted", Nyx.ember)
                     } else {
                         pill((item.visibility ?? "public").capitalized, color(for: item.visibility))
-                        if scheduled { pill("Scheduled", .orange) }
+                        if scheduled { pill("Scheduled", Color(red: 1, green: 0.72, blue: 0.3)) }
                         if item.pinnedAt != nil { pill("Pinned", Nyx.mist) }
-                        if item.isAdult == true { pill("18+", .red) }
+                        if item.isAdult == true { pill("18+", Nyx.ember) }
                     }
                 }
-                Text("\(CinemaFormat.compact(item.views ?? 0)) views · \(item.likeCount ?? 0) likes · \(DateFormatting.relative(item.createdAt))")
-                    .font(.caption)
+                Text("\(CinemaFormat.compact(item.views ?? 0)) VIEWS · \(item.likeCount ?? 0) LIKES · \(DateFormatting.relative(item.createdAt).uppercased())")
+                    .font(Nyx.mono(9))
                     .foregroundStyle(Nyx.dim)
                     .lineLimit(1)
             }
@@ -254,8 +254,8 @@ private struct StudioRow: View {
     }
 
     private func pill(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .bold))
+        Text(text.uppercased())
+            .font(Nyx.mono(9, weight: .bold))
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .overlay(Capsule().strokeBorder(color.opacity(0.5)))
@@ -264,9 +264,9 @@ private struct StudioRow: View {
 
     private func color(for visibility: String?) -> Color {
         switch visibility {
-        case "unlisted": return .orange
-        case "private": return Color(red: 0.72, green: 0.76, blue: 1)
-        default: return .green
+        case "unlisted": return Color(red: 1, green: 0.72, blue: 0.3)
+        case "private": return Nyx.violet
+        default: return Nyx.cyan
         }
     }
 }

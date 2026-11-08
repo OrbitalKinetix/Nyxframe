@@ -39,21 +39,17 @@ struct SearchView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
+                NyxMasthead(kicker: "Index", title: query.trimmingCharacters(in: .whitespaces).isEmpty ? "Search" : "“\(query.trimmingCharacters(in: .whitespaces))”", size: 38)
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Picker("Results", selection: $scope) {
-                        ForEach(Scope.allCases) { value in
-                            Text("\(value.label) \(count(for: value))").tag(value)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
+                    NyxSegmented(selection: $scope, options: Scope.allCases.map { ($0, "\($0.label) \(count(for: $0))") })
+                        .padding(.horizontal, 20)
                 }
 
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Nyx.ember)
                         .padding(.horizontal)
                 }
 
@@ -66,7 +62,6 @@ struct SearchView: View {
         }
         .overlay { if isLoading && media.isEmpty && people.isEmpty { ProgressView() } }
         .searchable(text: $query, prompt: "Posts, tags, or people")
-        .navigationTitle("Search")
         .nyxScreen()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -112,27 +107,25 @@ struct SearchView: View {
             LazyVStack(spacing: 8) {
                 ForEach(people) { user in
                     NavigationLink(destination: ProfileView(username: user.username)) {
-                        HStack(spacing: 11) {
-                            AvatarView(
-                                urlString: user.avatarUrl,
-                                fallbackInitial: String((user.displayName ?? user.username).prefix(1)),
-                                size: 40
-                            )
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(user.displayName ?? user.username).font(.subheadline.weight(.semibold))
-                                Text("@\(user.username)").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            CinemaAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 44, ring: true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(user.displayName ?? user.username)
+                                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                                    .foregroundStyle(Nyx.ink)
+                                Text("@\(user.username)").font(Nyx.mono(11)).foregroundStyle(Nyx.mist)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Nyx.mist)
                         }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 10)
-                        .softCard()
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .nyxGlass(radius: Nyx.Radius.card)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NyxPressStyle(scale: 0.98))
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, 16)
         }
     }
 

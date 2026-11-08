@@ -30,11 +30,11 @@ struct PostPickerSheet: View {
                     .pickerStyle(.segmented)
 
                     if let errorMessage {
-                        Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                        Text(errorMessage).font(.footnote).foregroundStyle(Nyx.ember)
                     } else if !isLoading && items.isEmpty {
                         Text(query.isEmpty ? "None of your posts have tags yet." : "No posts with tags match that search.")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Nyx.mist)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                     }
@@ -88,7 +88,7 @@ struct PostPickerSheet: View {
                     case .success(let image):
                         image.resizable().scaledToFill()
                     default:
-                        Rectangle().fill(Color.secondary.opacity(0.15))
+                        Rectangle().fill(Color.white.opacity(0.06))
                     }
                 }
                 .frame(height: 96)
@@ -110,7 +110,7 @@ struct PostPickerSheet: View {
                 .foregroundStyle(.primary)
             Text((item.tags ?? []).prefix(4).map { "#\($0)" }.joined(separator: " "))
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Nyx.mist)
                 .lineLimit(2)
             Text("\(item.tags?.count ?? 0) tag\(item.tags?.count == 1 ? "" : "s")")
                 .font(.caption2.weight(.medium))

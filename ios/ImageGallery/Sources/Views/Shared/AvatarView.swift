@@ -13,6 +13,7 @@ struct AvatarView: View {
         content
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * shape.cornerRadiusFraction))
+            .overlay(RoundedRectangle(cornerRadius: size * shape.cornerRadiusFraction).strokeBorder(Nyx.hairline))
     }
 
     @ViewBuilder
@@ -32,7 +33,7 @@ struct AvatarView: View {
 
     private var placeholder: some View {
         Rectangle()
-            .fill(.secondary.opacity(0.2))
-            .overlay(Text(fallbackInitial.uppercased()).font(.system(size: size * 0.4)))
+            .fill(LinearGradient(colors: [Nyx.glow, Nyx.glowAlt], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(Text(fallbackInitial.uppercased()).font(.system(size: size * 0.42, weight: .bold, design: .serif)).foregroundStyle(Nyx.ink))
     }
 }

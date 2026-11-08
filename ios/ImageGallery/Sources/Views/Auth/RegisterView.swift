@@ -24,12 +24,14 @@ struct RegisterView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Join the night shift")
-                .font(.system(.title2).weight(.bold))
+            Text("01 — NEW MEMBER").font(Nyx.eyebrow).tracking(2).foregroundStyle(Color.accentColor)
+            (Text("Join the night shift").foregroundColor(Nyx.ink) + Text(".").foregroundColor(.accentColor))
+                .font(Nyx.display(32))
             Text("One account for the web gallery and this app.")
-                .font(.subheadline)
+                .font(.system(size: 15, design: .serif))
+                .italic()
                 .foregroundStyle(Nyx.mist)
-                .padding(.bottom, 4)
+                .padding(.bottom, 6)
 
             NyxField(systemImage: "at", placeholder: "Username", text: $username, contentType: .username)
             if !trimmedUsername.isEmpty && !isUsernameValid {
@@ -63,13 +65,13 @@ struct RegisterView: View {
                 showingRegister = false
             } label: {
                 (Text("Already have an account? ").foregroundColor(Nyx.mist) + Text("Log in").foregroundColor(.accentColor).bold())
-                    .font(.footnote)
+                    .font(.system(size: 14, design: .serif))
                     .frame(maxWidth: .infinity)
             }
             .padding(.top, 2)
         }
-        .padding(22)
-        .nyxGlass(radius: Nyx.Radius.panel, elevated: true)
+        .padding(24)
+        .nyxGlass(radius: Nyx.Radius.hero, elevated: true)
     }
 
     private func hint(_ text: String) -> some View {

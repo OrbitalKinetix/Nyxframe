@@ -32,43 +32,46 @@ struct EditProfileView: View {
 
     var body: some View {
         Form {
-            Section("About") {
-                TextField("Display name", text: $displayName)
-                TextField("Headline", text: $profileHeadline)
-                TextField("Quote", text: $profileQuote)
-                TextField("Bio", text: $bio, axis: .vertical)
-                    .lineLimit(3...6)
-            }
-
-            Section("Links") {
-                TextField("Website (https://…)", text: $websiteUrl)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("Location", text: $locationLabel)
-            }
-
-            Section("Featured Tags") {
-                TagChipsField(tags: $featuredTagsText)
-            }
-
-            Section("Profile Color") {
-                ColorPicker("Accent color", selection: $profileColor, supportsOpacity: false)
-            }
-
-            Section("Visibility") {
-                Toggle("Public profile", isOn: $publicProfile)
-                Toggle("Show liked count", isOn: $showLikedCount)
-                Toggle("Show collections", isOn: $showCollections)
-                Toggle("Show recent uploads", isOn: $showRecentUploads)
-                Toggle("Show friends", isOn: $showFriends)
-            }
-
-            if let errorMessage {
+            Group {
                 Section {
-                    Text(errorMessage).foregroundStyle(.red)
+                    TextField("Display name", text: $displayName)
+                    TextField("Headline", text: $profileHeadline)
+                    TextField("Quote", text: $profileQuote)
+                    TextField("Bio", text: $bio, axis: .vertical)
+                        .lineLimit(3...6)
+                } header: { NyxFormHeader(title: "About") }
+
+                Section {
+                    TextField("Website (https://…)", text: $websiteUrl)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Location", text: $locationLabel)
+                } header: { NyxFormHeader(title: "Links") }
+
+                Section {
+                    TagChipsField(tags: $featuredTagsText)
+                } header: { NyxFormHeader(title: "Featured Tags") }
+
+                Section {
+                    ColorPicker("Accent color", selection: $profileColor, supportsOpacity: false)
+                } header: { NyxFormHeader(title: "Profile Color") }
+
+                Section {
+                    Toggle("Public profile", isOn: $publicProfile)
+                    Toggle("Show liked count", isOn: $showLikedCount)
+                    Toggle("Show collections", isOn: $showCollections)
+                    Toggle("Show recent uploads", isOn: $showRecentUploads)
+                    Toggle("Show friends", isOn: $showFriends)
+                } header: { NyxFormHeader(title: "Visibility") }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage).foregroundStyle(Nyx.ember)
+                    }
                 }
             }
+            .nyxRow()
         }
         .navigationTitle("Edit Profile")
         .nyxScreen()

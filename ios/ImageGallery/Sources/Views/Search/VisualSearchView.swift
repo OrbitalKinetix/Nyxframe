@@ -16,12 +16,14 @@ struct VisualSearchView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                NyxMasthead(kicker: "Index · By eye", title: "Looks like", subtitle: viewModel.seedMediaId == nil ? "Pick an image and find work that resembles it." : "Work that resembles this post.", size: 38)
                 if viewModel.seedMediaId == nil {
                     picker
+                        .padding(.horizontal, 16)
                 }
 
                 if let errorMessage = viewModel.errorMessage {
-                    Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                    Text(errorMessage).font(.footnote).foregroundStyle(Nyx.ember)
                 }
 
                 if viewModel.isLoading {
@@ -41,7 +43,6 @@ struct VisualSearchView: View {
             .padding(.vertical, 16)
         }
         .nyxScreen()
-        .navigationTitle("Visual search")
         .navigationBarTitleDisplayMode(.inline)
         .task { await viewModel.loadSeedIfNeeded() }
         .onChange(of: viewModel.pickerItem) { _ in
@@ -61,15 +62,15 @@ struct VisualSearchView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     } else {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                            .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .strokeBorder(Color.accentColor.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                            .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                             .frame(maxWidth: .infinity, minHeight: 220)
                             .overlay {
                                 VStack(spacing: 10) {
                                     Image(systemName: "camera.viewfinder").font(.system(size: 34))
                                     Text("Choose a reference image").font(.subheadline.weight(.semibold))
                                 }
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Nyx.mist)
                             }
                     }
                 }

@@ -81,10 +81,9 @@ enum GridRhythm {
     }
 }
 
-/// The standard Nocturne post grid: a `MasonryGrid` of `MediaCard`s that
-/// each open `MediaDetailView`, shaped by the viewer's grid settings.
-/// Screens that list posts use this rather than assembling the grid
-/// themselves, so every grid in the app shares one look.
+/// The standard post grid. On phones it's the editorial mosaic (feature,
+/// pairs and trios); on iPad a uniform poster grid. Screens that list
+/// posts use this rather than assembling a grid themselves.
 struct NyxMediaGrid: View {
     let items: [MediaItem]
     var horizontalPadding: CGFloat = 16
@@ -92,15 +91,17 @@ struct NyxMediaGrid: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// The website's grid: uniform 16:9 posters with the title and
-    /// "creator · views" underneath.
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 240 : 160), spacing: 12)], alignment: .leading, spacing: 18) {
-            ForEach(items) { item in
-                CinemaGridCard(item: item)
-                    .task { await onItemAppear?(item) }
+        if horizontalSizeClass == .regular {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], alignment: .leading, spacing: 20) {
+                ForEach(items) { item in
+                    CinemaGridCard(item: item)
+                        .task { await onItemAppear?(item) }
+                }
             }
+            .padding(.horizontal, horizontalPadding)
+        } else {
+            NyxMosaic(items: items, horizontalPadding: horizontalPadding, onItemAppear: onItemAppear)
         }
-        .padding(.horizontal, horizontalPadding)
     }
 }

@@ -11,10 +11,10 @@ struct MediaEditHistoryView: View {
     var body: some View {
         Group {
             if let error = viewModel.editHistoryError {
-                Text(error).font(.footnote).foregroundStyle(.secondary)
+                Text(error).font(.footnote).foregroundStyle(Nyx.mist)
             } else if let entries = viewModel.editHistory {
                 if entries.isEmpty {
-                    Text("No edits yet.").font(.footnote).foregroundStyle(.secondary)
+                    Text("No edits yet.").font(.footnote).foregroundStyle(Nyx.mist)
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(entries) { entry in
@@ -40,7 +40,7 @@ struct MediaEditHistoryView: View {
                 Spacer()
                 Text(DateFormatting.relative(entry.createdAt))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Nyx.mist)
             }
             ForEach(Array(entry.changes.keys).sorted(), id: \.self) { field in
                 if let change = entry.changes[field] {
@@ -51,7 +51,7 @@ struct MediaEditHistoryView: View {
             }
         }
         .padding(10)
-        .softCard(radius: Metrics.Radius.sm)
+        .nyxGlass(radius: 12)
     }
 
     /// Keys here are camelCase -- `.convertFromSnakeCase` rewrites the

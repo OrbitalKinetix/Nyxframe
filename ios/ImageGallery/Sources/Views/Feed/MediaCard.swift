@@ -198,13 +198,13 @@ struct MediaCard: View {
                 case .success(let image):
                     image.resizable().scaledToFill()
                 case .failure:
-                    Rectangle().fill(Nyx.glow.opacity(0.35)).overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                    Rectangle().fill(Nyx.glow.opacity(0.35)).overlay(Image(systemName: "photo").foregroundStyle(Nyx.mist))
                 default:
                     Rectangle().fill(Nyx.glow.opacity(0.25))
                 }
             }
         } else {
-            Rectangle().fill(.secondary.opacity(0.2)).overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+            Rectangle().fill(Color.white.opacity(0.06)).overlay(Image(systemName: "photo").foregroundStyle(Nyx.mist))
         }
     }
 }

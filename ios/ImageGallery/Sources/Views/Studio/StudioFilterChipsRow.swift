@@ -33,18 +33,10 @@ struct StudioFilterChipsRow: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(StudioFilter.allCases) { filter in
-                    let isSelected = selected == filter
-                    Button {
+                    NyxChip(title: filter.label, isSelected: selected == filter) {
+                        Haptics.light()
                         selected = filter
-                    } label: {
-                        Text(filter.label)
-                            .font(.footnote.weight(.medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.12)), in: Capsule())
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }

@@ -13,7 +13,7 @@ struct YouView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 32) {
                 if let user {
                     identity(user)
                     snapshot
@@ -21,7 +21,6 @@ struct YouView: View {
                     menu(user)
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 30)
         }
@@ -45,96 +44,144 @@ struct YouView: View {
         }
     }
 
+    /// The cover: a big ringed avatar on a glow, the name as a serif
+    /// headline, handle in mono, share pill.
     private func identity(_ user: GalleryUser) -> some View {
-        HStack(spacing: 14) {
-            CinemaAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 64)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(user.displayName?.nilIfEmpty ?? user.username).font(Nyx.display(24)).lineLimit(1).minimumScaleFactor(0.7)
-                Text("@\(user.username)").font(.subheadline).foregroundStyle(Nyx.mist)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Text("MEMBER · \(Nyx.dateline())").font(Nyx.eyebrow).tracking(2).foregroundStyle(Nyx.mist)
+                Rectangle().fill(Nyx.hairline).frame(height: 1)
             }
-            Spacer()
-            ShareLink(item: ProfileLinks.shareURL(username: user.username)) { Image(systemName: "square.and.arrow.up") }
+            HStack(alignment: .bottom, spacing: 16) {
+                CinemaAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 92, ring: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    (Text(user.displayName?.nilIfEmpty ?? user.username).foregroundColor(Nyx.ink) + Text(".").foregroundColor(.accentColor))
+                        .font(Nyx.display(32))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                    Text("@\(user.username)").font(Nyx.mono(13, weight: .semibold)).foregroundStyle(Nyx.mist)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 10) {
+                NavigationLink { ProfileView(username: user.username) } label: {
+                    Label("View channel", systemImage: "person.crop.square")
+                }
+                .buttonStyle(CinemaPillStyle(prominent: true))
+                ShareLink(item: ProfileLinks.shareURL(username: user.username)) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
                 .buttonStyle(CinemaPillStyle())
                 .accessibilityLabel("Share channel")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(alignment: .topLeading) {
+            Circle()
+                .fill(RadialGradient(colors: [Color.accentColor.opacity(0.35), .clear], center: .center, startRadius: 4, endRadius: 140))
+                .frame(width: 280, height: 280)
+                .offset(x: -60, y: -40)
+                .allowsHitTesting(false)
         }
     }
 
+    /// Studio numbers as a newspaper stat strip: three big serif figures
+    /// split by hairlines.
     private var snapshot: some View {
         let active = studio.items.filter { $0.deletedAt == nil }
         let views = active.reduce(0) { $0 + ($1.views ?? 0) }
         let likes = active.reduce(0) { $0 + ($1.likeCount ?? 0) }
-        return NavigationLink { StudioView() } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("STUDIO").font(Nyx.eyebrow).tracking(1.6).foregroundStyle(Nyx.ember)
-                    Spacer()
-                    Text("Open").font(.footnote.weight(.semibold)).foregroundStyle(Nyx.mist)
-                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Nyx.mist)
+        return VStack(alignment: .leading, spacing: 14) {
+            NyxIndexHeader(kicker: "Studio", title: "Your numbers") { CinemaSeeAll { StudioView() } }
+            NavigationLink { StudioView() } label: {
+                HStack(spacing: 0) {
+                    figure("Views", CinemaFormat.compact(views))
+                    Rectangle().fill(Nyx.hairline).frame(width: 1, height: 52)
+                    figure("Likes", CinemaFormat.compact(likes))
+                    Rectangle().fill(Nyx.hairline).frame(width: 1, height: 52)
+                    figure("Posts", "\(active.count)")
                 }
-                HStack(spacing: 10) {
-                    CinemaStat(label: "Views", value: CinemaFormat.compact(views))
-                    CinemaStat(label: "Likes", value: CinemaFormat.compact(likes))
-                    CinemaStat(label: "Posts", value: "\(active.count)")
-                }
+                .padding(.vertical, 16)
+                .nyxGlass(radius: Nyx.Radius.panel)
+                .padding(.horizontal, 16)
             }
-            .foregroundStyle(.primary)
+            .buttonStyle(NyxPressStyle(scale: 0.98))
         }
-        .buttonStyle(NyxPressStyle(scale: 0.98))
     }
 
+    private func figure(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(Nyx.display(30))
+                .foregroundStyle(Nyx.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+            Text(label.uppercased()).font(Nyx.eyebrow).tracking(1.6).foregroundStyle(Nyx.mist)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The table of contents: numbered entries, a serif title each.
     private func menu(_ user: GalleryUser) -> some View {
-        VStack(spacing: 0) {
-            row("Your channel", "person.crop.square") { ProfileView(username: user.username) }
-            row("Studio", "film") { StudioView() }
-            row("Collections", "square.stack") { CollectionsListView() }
-            row("Friends", "person.2", badge: friendRequests.incoming.count) { FriendRequestsView() }
-            row("Liked", "heart") { FollowingLikedView(mode: .liked) }
-            row("Year in review", "sparkles") { YearRecapView() }
-            row("Apps", "square.grid.2x2") { SiteAppsView() }
-            row("Status", "waveform.path.ecg") { SiteStatusView() }
-            row("Settings", "gearshape") { SettingsView() }
-            if user.siteOwner == true {
-                row("Admin", "shield.lefthalf.filled") { AdminUsersView() }
-            }
-            Button(role: .destructive) {
-                Task { await session.logout() }
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right").frame(width: 22)
-                    Text("Sign out")
-                    Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            NyxIndexHeader(kicker: "Contents", title: "Everything else")
+            VStack(spacing: 0) {
+                row(1, "Your channel", "person.crop.square") { ProfileView(username: user.username) }
+                row(2, "Studio", "film") { StudioView() }
+                row(3, "Collections", "square.stack") { CollectionsListView() }
+                row(4, "Friends", "person.2", badge: friendRequests.incoming.count) { FriendRequestsView() }
+                row(5, "Liked", "heart") { FollowingLikedView(mode: .liked) }
+                row(6, "Year in review", "sparkles") { YearRecapView() }
+                row(7, "Apps", "square.grid.2x2") { SiteAppsView() }
+                row(8, "Status", "waveform.path.ecg") { SiteStatusView() }
+                row(9, "Settings", "gearshape") { SettingsView() }
+                if user.siteOwner == true {
+                    row(10, "Admin", "shield.lefthalf.filled") { AdminUsersView() }
                 }
-                .padding(.vertical, 14)
-                .padding(.horizontal, 14)
-                .foregroundStyle(Color.red.opacity(0.9))
+                Button(role: .destructive) {
+                    Task { await session.logout() }
+                } label: {
+                    HStack(spacing: 14) {
+                        Text("—").font(Nyx.mono(11, weight: .bold)).frame(width: 22, alignment: .leading)
+                        Text("Sign out").font(.system(size: 17, weight: .semibold, design: .serif))
+                        Spacer()
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                    }
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 16)
+                    .foregroundStyle(Nyx.ember)
+                }
             }
+            .nyxGlass(radius: Nyx.Radius.panel)
+            .padding(.horizontal, 16)
         }
-        .nyxGlass(radius: Nyx.Radius.panel)
     }
 
-    private func row<D: View>(_ title: String, _ icon: String, badge: Int = 0, @ViewBuilder destination: @escaping () -> D) -> some View {
+    private func row<D: View>(_ n: Int, _ title: String, _ icon: String, badge: Int = 0, @ViewBuilder destination: @escaping () -> D) -> some View {
         VStack(spacing: 0) {
             NavigationLink(destination: destination) {
                 HStack(spacing: 14) {
-                    Image(systemName: icon).font(.system(size: 16)).foregroundStyle(Nyx.mist).frame(width: 22)
-                    Text(title).foregroundStyle(.primary)
+                    Text(Nyx.index(n)).font(Nyx.mono(11, weight: .bold)).foregroundStyle(Color.accentColor).frame(width: 22, alignment: .leading)
+                    Text(title).font(.system(size: 17, weight: .semibold, design: .serif)).foregroundStyle(Nyx.ink)
                     Spacer()
                     if badge > 0 {
                         Text("\(badge)")
-                            .font(.caption.weight(.bold))
+                            .font(Nyx.mono(10, weight: .bold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color.accentColor, in: Capsule())
+                            .background(Capsule().fill(Nyx.ember))
                             .foregroundStyle(.white)
+                            .nyxGlow(Nyx.ember, radius: 6)
                     }
-                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Nyx.dim)
+                    Image(systemName: icon).font(.system(size: 14)).foregroundStyle(Nyx.mist).frame(width: 22)
                 }
-                .padding(.vertical, 14)
-                .padding(.horizontal, 14)
+                .padding(.vertical, 15)
+                .padding(.horizontal, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Rectangle().fill(Nyx.hairline).frame(height: 1).padding(.leading, 50)
+            Rectangle().fill(Nyx.hairline).frame(height: 1).padding(.leading, 52)
         }
     }
 }
@@ -148,10 +195,13 @@ struct YearRecapView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Text("YOUR YEAR ON NYXFRAME").font(Nyx.eyebrow).tracking(1.8).foregroundStyle(Nyx.ember)
+                Text("YOUR YEAR ON NYXFRAME").font(Nyx.eyebrow).tracking(2.4).foregroundStyle(Nyx.mist)
                 Text(String(year))
-                    .font(.system(size: 96, weight: .heavy))
-                    .foregroundStyle(LinearGradient(colors: [Color.accentColor, Nyx.ember], startPoint: .leading, endPoint: .trailing))
+                    .font(.system(size: 110, weight: .black, design: .serif))
+                    .foregroundStyle(Nyx.neon())
+                    .nyxGlow(.accentColor, radius: 26)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
                 HStack(spacing: 8) {
                     ForEach((year - 2)...Calendar.current.component(.year, from: Date()), id: \.self) { y in
                         Button(String(y)) { year = y }
@@ -170,9 +220,9 @@ struct YearRecapView: View {
                     if let top = r.topPost {
                         NavigationLink { MediaDetailView(mediaId: top.id) } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("YOUR BIGGEST POST").font(Nyx.eyebrow).tracking(1.4).foregroundStyle(Nyx.ember)
-                                Text(top.title?.nilIfEmpty ?? "Untitled").font(.title3.weight(.bold)).foregroundStyle(.primary)
-                                Text("\(CinemaFormat.compact(top.views ?? 0)) views · \(top.likeCount ?? 0) likes").font(.footnote).foregroundStyle(Nyx.mist)
+                                Text("YOUR BIGGEST POST").font(Nyx.eyebrow).tracking(1.8).foregroundStyle(Nyx.ember)
+                                Text(top.title?.nilIfEmpty ?? "Untitled").font(Nyx.display(24)).foregroundStyle(Nyx.ink)
+                                Text("\(CinemaFormat.compact(top.views ?? 0)) VIEWS · \(top.likeCount ?? 0) LIKES").font(Nyx.mono(11)).foregroundStyle(Nyx.mist)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
@@ -189,7 +239,6 @@ struct YearRecapView: View {
             .padding(16)
         }
         .nyxScreen()
-        .navigationTitle("Year in review")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: year) {
             recap = nil

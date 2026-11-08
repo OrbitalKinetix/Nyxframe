@@ -14,13 +14,20 @@ struct SiteAnnouncementBanner: View {
             if let notice, notice.text != dismissed {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: icon(notice.level))
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(tint(notice.level))
-                        .padding(.top, 1)
-                    Text(notice.text)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .nyxGlow(tint(notice.level), radius: 8)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(notice.level == "warning" ? "NOTICE" : "BULLETIN")
+                            .font(Nyx.eyebrow)
+                            .tracking(2)
+                            .foregroundStyle(tint(notice.level))
+                        Text(notice.text)
+                            .font(.system(size: 15, design: .serif))
+                            .foregroundStyle(Nyx.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Spacer(minLength: 0)
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) { dismissed = notice.text }
@@ -29,9 +36,12 @@ struct SiteAnnouncementBanner: View {
                     }
                     .accessibilityLabel("Dismiss")
                 }
-                .padding(14)
-                .background(tint(notice.level).opacity(0.12), in: RoundedRectangle(cornerRadius: Nyx.Radius.panel, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Nyx.Radius.panel, style: .continuous).strokeBorder(tint(notice.level).opacity(0.35)))
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: Nyx.Radius.panel, style: .continuous)
+                        .fill(LinearGradient(colors: [tint(notice.level).opacity(0.16), Nyx.panel.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                )
+                .overlay(RoundedRectangle(cornerRadius: Nyx.Radius.panel, style: .continuous).strokeBorder(tint(notice.level).opacity(0.45)))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -58,9 +68,9 @@ struct SiteAnnouncementBanner: View {
 
     private func tint(_ level: String) -> Color {
         switch level {
-        case "warning": return .orange
-        case "error", "critical": return .red
-        case "success": return .green
+        case "warning": return Color(red: 1, green: 0.72, blue: 0.3)
+        case "error", "critical": return Nyx.ember
+        case "success": return Nyx.cyan
         default: return Color.accentColor
         }
     }
@@ -76,12 +86,13 @@ struct SuggestedPeopleRow: View {
     var body: some View {
         Group {
             if !people.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("PEOPLE TO FOLLOW").font(Nyx.eyebrow).tracking(1.6).foregroundStyle(Nyx.ember)
+                VStack(alignment: .leading, spacing: 14) {
+                    NyxIndexHeader(kicker: "Discover", title: "People to follow")
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(people) { person in card(person) }
                         }
+                        .padding(.horizontal, 20)
                     }
                 }
             }
@@ -99,13 +110,13 @@ struct SuggestedPeopleRow: View {
         return VStack(spacing: 8) {
             NavigationLink { ProfileView(username: person.username) } label: {
                 VStack(spacing: 6) {
-                    CinemaAvatar(url: person.avatarUrl, name: person.displayName ?? person.username, size: 58)
+                    CinemaAvatar(url: person.avatarUrl, name: person.displayName ?? person.username, size: 62, ring: true)
                     Text(person.displayName?.nilIfEmpty ?? person.username)
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold, design: .serif))
                         .lineLimit(1)
-                        .foregroundStyle(.primary)
-                    Text("\(CinemaFormat.compact(person.mediaCount ?? 0)) posts")
-                        .font(.caption2)
+                        .foregroundStyle(Nyx.ink)
+                    Text("\(CinemaFormat.compact(person.mediaCount ?? 0)) POSTS")
+                        .font(Nyx.mono(9))
                         .foregroundStyle(Nyx.mist)
                 }
             }
@@ -116,8 +127,8 @@ struct SuggestedPeopleRow: View {
             .buttonStyle(CinemaPillStyle(prominent: !isFollowing, active: isFollowing))
             .disabled(busy.contains(person.id))
         }
-        .frame(width: 112)
-        .padding(.vertical, 12)
+        .frame(width: 120)
+        .padding(.vertical, 14)
         .nyxGlass(radius: Nyx.Radius.panel)
     }
 
@@ -145,10 +156,9 @@ struct SiteAppsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Always the latest build. iPhone and Apple TV apps install with AltStore or a signing tool; the Android app installs directly.")
-                    .font(.subheadline)
-                    .foregroundStyle(Nyx.mist)
+            VStack(alignment: .leading, spacing: 16) {
+                NyxMasthead(kicker: "Workshop", title: "Apps", subtitle: "Always the latest build. iPhone and Apple TV apps install with AltStore or a signing tool; the Android app installs directly.", size: 40)
+                    .padding(.horizontal, -16)
                 if let errorMessage, apps.isEmpty {
                     InlineErrorView(message: errorMessage) { await load() }
                 }
@@ -158,7 +168,6 @@ struct SiteAppsView: View {
             .padding(16)
         }
         .nyxScreen()
-        .navigationTitle("Apps")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { if apps.isEmpty { await load() } }
@@ -192,12 +201,14 @@ struct SiteAppsView: View {
                         Nyx.panel
                     }
                 }
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Nyx.hairline))
+                .shadow(color: Color.accentColor.opacity(0.3), radius: 10)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(app.name).font(.headline)
+                    Text(app.name).font(Nyx.display(22)).foregroundStyle(Nyx.ink)
                     if let b = app.builds.first, let v = b.versionLabel {
-                        Text(v).font(.caption).foregroundStyle(Nyx.mist)
+                        Text(v.uppercased()).font(Nyx.mono(10)).foregroundStyle(Nyx.mist)
                     }
                 }
                 Spacer()
@@ -239,12 +250,14 @@ struct SiteStatusView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                NyxMasthead(kicker: "Live · \(Nyx.dateline())", title: "Status", size: 40)
+                    .padding(.horizontal, -16)
                 if let s = status {
                     hero(s)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        tile("Website & API", "Up", .green)
-                        tile("Database", s.databaseReachable == true ? "Reachable" : "Unreachable", s.databaseReachable == true ? .green : .red)
-                        tile("Open incidents", "\(s.activeIncidentCount ?? 0)", (s.activeIncidentCount ?? 0) > 0 ? .orange : .primary)
+                        tile("Website & API", "Up", Nyx.cyan)
+                        tile("Database", s.databaseReachable == true ? "Reachable" : "Unreachable", s.databaseReachable == true ? Nyx.cyan : Nyx.ember)
+                        tile("Open incidents", "\(s.activeIncidentCount ?? 0)", (s.activeIncidentCount ?? 0) > 0 ? Nyx.ember : Nyx.ink)
                         storageTile(s.storage)
                     }
                     if let state = s.storage?.state, state != "ok" {
@@ -267,7 +280,6 @@ struct SiteStatusView: View {
             .padding(16)
         }
         .nyxScreen()
-        .navigationTitle("Status")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
@@ -286,13 +298,13 @@ struct SiteStatusView: View {
         let ok = s.ok == true
         return HStack(spacing: 14) {
             Circle()
-                .fill(ok ? Color.green : Color.orange)
-                .frame(width: 16, height: 16)
-                .shadow(color: (ok ? Color.green : Color.orange).opacity(0.5), radius: 8)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ok ? "All systems normal" : "Some things need attention").font(.title3.weight(.bold))
+                .fill(ok ? Nyx.cyan : Nyx.ember)
+                .frame(width: 14, height: 14)
+                .nyxGlow(ok ? Nyx.cyan : Nyx.ember, radius: 12)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ok ? "All systems normal" : "Some things need attention").font(Nyx.display(21)).foregroundStyle(Nyx.ink)
                 if let up = s.uptimeSeconds {
-                    Text("Server up \(Self.duration(up))").font(.footnote).foregroundStyle(Nyx.mist)
+                    Text("SERVER UP \(Self.duration(up).uppercased())").font(Nyx.mono(10)).foregroundStyle(Nyx.mist)
                 }
             }
             Spacer()
@@ -303,8 +315,8 @@ struct SiteStatusView: View {
 
     private func tile(_ label: String, _ value: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(Nyx.mist)
-            Text(value).font(.headline).foregroundStyle(color)
+            Text(label.uppercased()).font(Nyx.eyebrow).tracking(1.2).foregroundStyle(Nyx.mist).lineLimit(1)
+            Text(value).font(Nyx.display(19)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -313,18 +325,18 @@ struct SiteStatusView: View {
 
     private func storageTile(_ storage: SiteStatus.Storage?) -> some View {
         switch storage?.state {
-        case "ok": return tile("Media storage", "Fast", .green)
-        case "busy": return tile("Media storage", "Busy", .orange)
-        case .some: return tile("Media storage", "Slow right now", .red)
-        case .none: return tile("Media storage", "—", .primary)
+        case "ok": return tile("Media storage", "Fast", Nyx.cyan)
+        case "busy": return tile("Media storage", "Busy", Nyx.ember)
+        case .some: return tile("Media storage", "Slow right now", Nyx.ember)
+        case .none: return tile("Media storage", "—", Nyx.ink)
         }
     }
 
     private func row(_ i: SiteStatus.Incident) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text((i.severity ?? "info").uppercased()).font(.caption2.weight(.bold)).foregroundStyle(i.resolved == true ? Nyx.mist : .orange)
-                Text(i.title ?? "Incident").font(.subheadline.weight(.semibold))
+                Text((i.severity ?? "info").uppercased()).font(Nyx.mono(10, weight: .bold)).foregroundStyle(i.resolved == true ? Nyx.mist : Nyx.ember)
+                Text(i.title ?? "Incident").font(.system(size: 15, weight: .semibold, design: .serif)).foregroundStyle(Nyx.ink)
             }
             if let d = i.description?.nilIfEmpty { Text(d).font(.footnote).foregroundStyle(Nyx.mist) }
             Text(i.resolved == true ? "Resolved" : "Ongoing").font(.caption).foregroundStyle(Nyx.dim)

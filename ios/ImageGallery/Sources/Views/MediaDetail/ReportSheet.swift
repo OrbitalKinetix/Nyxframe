@@ -11,18 +11,21 @@ struct ReportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Reason") {
-                    TextField("Reason", text: $reason)
-                }
-                Section("Details") {
-                    TextField("Details (optional)", text: $details, axis: .vertical)
-                        .lineLimit(3...6)
-                }
-                if let errorMessage = viewModel.errorMessage {
+                Group {
                     Section {
-                        Text(errorMessage).foregroundStyle(.red)
+                        TextField("Reason", text: $reason)
+                    } header: { NyxFormHeader(title: "Reason") }
+                    Section {
+                        TextField("Details (optional)", text: $details, axis: .vertical)
+                            .lineLimit(3...6)
+                    } header: { NyxFormHeader(title: "Details") }
+                    if let errorMessage = viewModel.errorMessage {
+                        Section {
+                            Text(errorMessage).foregroundStyle(Nyx.ember)
+                        }
                     }
                 }
+                .nyxRow()
             }
             .navigationTitle("Report")
             .nyxScreen()

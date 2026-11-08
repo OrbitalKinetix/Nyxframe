@@ -10,29 +10,29 @@ struct ProfileActionsView: View {
                 Button {
                     Task { await viewModel.setFollowing(!(user.followedByMe ?? false)) }
                 } label: {
-                    Text(user.followedByMe == true ? "Unfollow" : "Follow")
+                    Label(user.followedByMe == true ? "Following" : "Follow", systemImage: user.followedByMe == true ? "checkmark" : "plus")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(CinemaPillStyle(prominent: user.followedByMe != true, active: user.followedByMe == true))
 
                 Button {
                     Task { await viewModel.sendFriendRequest() }
                 } label: {
                     Text(friendLabel(user.friendStatus))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(CinemaPillStyle())
                 .disabled(["friends", "pending_out"].contains(user.friendStatus ?? ""))
 
                 NavigationLink(destination: DirectMessageThreadView(userId: user.id, displayName: user.displayName ?? user.username)) {
                     Image(systemName: "message")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(CinemaPillStyle())
                 .accessibilityLabel("Message \(user.displayName ?? user.username)")
 
                 Menu {
                     Button("Mute") { Task { await viewModel.setBlock(kind: "mute", active: true) } }
                     Button("Block", role: .destructive) { showingBlockConfirm = true }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    NyxOrb(systemImage: "ellipsis", size: 38)
                 }
                 .accessibilityLabel("More options")
                 .confirmationDialog(

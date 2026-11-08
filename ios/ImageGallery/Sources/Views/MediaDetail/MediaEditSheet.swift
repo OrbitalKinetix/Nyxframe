@@ -44,82 +44,85 @@ struct MediaEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Details") {
-                    TextField("Title", text: $title)
-                    TextField("Description", text: $description, axis: .vertical)
-                        .lineLimit(3...8)
-                    TextField("Tags (comma separated)", text: $tags)
-                        .textInputAutocapitalization(.never)
-                    Button {
-                        showingPostPicker = true
-                    } label: {
-                        Label("Reuse tags from one of your posts", systemImage: "tag.circle")
-                    }
-                }
-                if let media = viewModel.media, media.isVideo {
-                    thumbnailSection(media)
-                }
-                Section("Category") {
-                    Picker("Category", selection: $categoryId) {
-                        Text("Select a category").tag(0)
-                        ForEach(categories) { category in
-                            Text(category.name).tag(category.id)
+                Group {
+                    Section {
+                        TextField("Title", text: $title)
+                        TextField("Description", text: $description, axis: .vertical)
+                            .lineLimit(3...8)
+                        TextField("Tags (comma separated)", text: $tags)
+                            .textInputAutocapitalization(.never)
+                        Button {
+                            showingPostPicker = true
+                        } label: {
+                            Label("Reuse tags from one of your posts", systemImage: "tag.circle")
                         }
+                    } header: { NyxFormHeader(title: "Details") }
+                    if let media = viewModel.media, media.isVideo {
+                        thumbnailSection(media)
                     }
-                    if let subs = selectedCategory?.subcategories, !subs.isEmpty {
-                        ForEach(subs) { sub in
-                            Button {
-                                if let index = subcategoryIds.firstIndex(of: sub.id) {
-                                    subcategoryIds.remove(at: index)
-                                } else if subcategoryIds.count < 3 {
-                                    subcategoryIds.append(sub.id)
-                                }
-                            } label: {
-                                HStack {
-                                    Text(sub.name)
-                                    Spacer()
-                                    if subcategoryIds.contains(sub.id) {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    TextField("Or add a new subcategory", text: $newSubcategory)
-                }
-                Section {
-                    ForEach(0..<2, id: \.self) { slot in
-                        Picker(slot == 0 ? "Also in" : "And in", selection: $extraIds[slot]) {
-                            Text("None").tag(0)
-                            ForEach(categories.filter { $0.id != categoryId }) { category in
+                    Section {
+                        Picker("Category", selection: $categoryId) {
+                            Text("Select a category").tag(0)
+                            ForEach(categories) { category in
                                 Text(category.name).tag(category.id)
                             }
                         }
+                        if let subs = selectedCategory?.subcategories, !subs.isEmpty {
+                            ForEach(subs) { sub in
+                                Button {
+                                    if let index = subcategoryIds.firstIndex(of: sub.id) {
+                                        subcategoryIds.remove(at: index)
+                                    } else if subcategoryIds.count < 3 {
+                                        subcategoryIds.append(sub.id)
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(sub.name)
+                                        Spacer()
+                                        if subcategoryIds.contains(sub.id) {
+                                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        TextField("Or add a new subcategory", text: $newSubcategory)
+                    } header: { NyxFormHeader(title: "Category") }
+                    Section {
+                        ForEach(0..<2, id: \.self) { slot in
+                            Picker(slot == 0 ? "Also in" : "And in", selection: $extraIds[slot]) {
+                                Text("None").tag(0)
+                                ForEach(categories.filter { $0.id != categoryId }) { category in
+                                    Text(category.name).tag(category.id)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("More categories")
+                    } footer: {
+                        Text("A post can be listed in up to \(formMaxCategories()) categories.")
                     }
-                } header: {
-                    Text("More categories")
-                } footer: {
-                    Text("A post can be listed in up to \(formMaxCategories()) categories.")
+                    Section {
+                        TextField("https://…", text: $sourceURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } header: {
+                        Text("Source link")
+                    } footer: {
+                        Text("Where this came from. A YouTube link also brings in that video's comments, description and chapters.")
+                    }
+                    if let formError {
+                        Section { Label(formError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Nyx.ember) }
+                    }
+                    Section {
+                        Toggle("Mark as 18+", isOn: $isAdult)
+                    } footer: {
+                        Text("18+ posts stay hidden from anyone who has not verified their age.")
+                    }
                 }
-                Section {
-                    TextField("https://…", text: $sourceURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Source link")
-                } footer: {
-                    Text("Where this came from. A YouTube link also brings in that video's comments, description and chapters.")
-                }
-                if let formError {
-                    Section { Label(formError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
-                }
-                Section {
-                    Toggle("Mark as 18+", isOn: $isAdult)
-                } footer: {
-                    Text("18+ posts stay hidden from anyone who has not verified their age.")
-                }
+                .nyxRow()
             }
             .navigationTitle("Edit Post")
             .nyxScreen()
@@ -157,7 +160,7 @@ struct MediaEditSheet: View {
                     case .success(let image):
                         image.resizable().scaledToFill()
                     default:
-                        Rectangle().fill(Color.secondary.opacity(0.15))
+                        Rectangle().fill(Color.white.opacity(0.06))
                     }
                 }
                 .frame(width: 112, height: 63)
@@ -182,7 +185,7 @@ struct MediaEditSheet: View {
                 .disabled(thumbnailBusy)
             }
             if let thumbnailError {
-                Text(thumbnailError).font(.footnote).foregroundStyle(.red)
+                Text(thumbnailError).font(.footnote).foregroundStyle(Nyx.ember)
             }
         } header: {
             Text("Thumbnail")

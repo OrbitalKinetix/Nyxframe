@@ -22,12 +22,14 @@ struct LoginView: View {
 
     private var loginForm: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Welcome back")
-                .font(.system(.title2).weight(.bold))
+            Text("01 — SIGN IN").font(Nyx.eyebrow).tracking(2).foregroundStyle(Color.accentColor)
+            (Text("Welcome back").foregroundColor(Nyx.ink) + Text(".").foregroundColor(.accentColor))
+                .font(Nyx.display(32))
             Text("Sign in to pick up where you left off.")
-                .font(.subheadline)
+                .font(.system(size: 15, design: .serif))
+                .italic()
                 .foregroundStyle(Nyx.mist)
-                .padding(.bottom, 4)
+                .padding(.bottom, 6)
 
             NyxField(systemImage: "person", placeholder: "Username", text: $username, contentType: .username)
             NyxField(systemImage: "key", placeholder: "Password", text: $password, isSecure: true, contentType: .password)
@@ -53,14 +55,14 @@ struct LoginView: View {
             Button {
                 showingRegister = true
             } label: {
-                (Text("New here? ").foregroundColor(Nyx.mist) + Text("Create an account").foregroundColor(.accentColor).bold())
-                    .font(.footnote)
+                (Text("New here? ").foregroundColor(Nyx.mist) + Text("Create an account →").foregroundColor(.accentColor).bold())
+                    .font(.system(size: 14, design: .serif))
                     .frame(maxWidth: .infinity)
             }
             .padding(.top, 2)
         }
-        .padding(22)
-        .nyxGlass(radius: Nyx.Radius.panel, elevated: true)
+        .padding(24)
+        .nyxGlass(radius: Nyx.Radius.hero, elevated: true)
     }
 
     private func login() async {

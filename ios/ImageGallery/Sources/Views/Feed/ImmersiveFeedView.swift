@@ -33,26 +33,32 @@ struct ExploreRoot: View {
     }
 
     private var switcher: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 20) {
             ForEach(Mode.allCases) { m in
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) { modeRaw = m.rawValue }
+                    Haptics.light()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { modeRaw = m.rawValue }
                 } label: {
-                    Text(m.rawValue)
-                        .font(.system(.subheadline).weight(mode == m ? .bold : .semibold))
-                        .foregroundStyle(mode == m ? .white : .white.opacity(0.6))
-                        .padding(.vertical, 6)
-                        .overlay(alignment: .bottom) {
-                            if mode == m { Capsule().fill(.white).frame(width: 18, height: 3).offset(y: 4) }
-                        }
+                    VStack(spacing: 5) {
+                        Text(m.rawValue.uppercased())
+                            .font(Nyx.mono(12, weight: mode == m ? .bold : .medium))
+                            .tracking(1.4)
+                            .foregroundStyle(mode == m ? Nyx.ink : Nyx.ink.opacity(0.55))
+                        Capsule()
+                            .fill(mode == m ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Color.clear))
+                            .frame(width: 22, height: 2)
+                            .nyxGlow(.accentColor, radius: 6, active: mode == m)
+                    }
+                    .padding(.vertical, 4)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 6)
-        .background(mode == .grid ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: Capsule())
-        .shadow(color: .black.opacity(0.4), radius: 8)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(Nyx.skyTop.opacity(mode == .grid ? 0.7 : 0.35)).background(.ultraThinMaterial, in: Capsule()))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12)))
+        .shadow(color: .black.opacity(0.4), radius: 10)
         .padding(.top, 6)
     }
 }
@@ -165,18 +171,20 @@ struct ImmersiveFeedView: View {
         .scrollPosition(id: $current)
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
-        .background(Color.black)
+        .background(NyxBackdrop().ignoresSafeArea())
         .overlay {
             if model.items.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: 16) {
                     if model.isLoading {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Nyx.ink)
                     } else {
-                        Text(model.error ?? (model.kind == .following ? "Follow creators to fill this feed." : "Nothing to watch yet."))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .multilineTextAlignment(.center)
+                        NyxEmptyState(
+                            title: model.error == nil ? (model.kind == .following ? "Your circle is quiet" : "Nothing to watch yet") : "Couldn't load",
+                            systemImage: model.kind == .following ? "person.2" : "play.rectangle",
+                            hint: model.error ?? (model.kind == .following ? "Follow creators to fill this feed." : nil)
+                        )
                         Button("Try again") { Task { await model.load(reset: true) } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(CinemaPillStyle(prominent: true))
                     }
                 }
                 .padding(32)
@@ -215,20 +223,24 @@ private struct FeedPage: View {
                 LoopingVideo(url: url, muted: muted, itemId: item.id)
             }
             if item.locked {
-                VStack(spacing: 8) {
-                    Image(systemName: "eye.slash.fill").font(.largeTitle)
-                    Text("18+ — verify your age in Settings to view").font(.footnote.weight(.semibold))
+                VStack(spacing: 10) {
+                    Text("18+").font(Nyx.display(48)).foregroundStyle(Nyx.ink).nyxGlow(Nyx.ember, radius: 16)
+                    Text("VERIFY YOUR AGE IN SETTINGS TO VIEW").font(Nyx.mono(10, weight: .semibold)).tracking(1.2).foregroundStyle(Nyx.mist)
                 }
-                .foregroundStyle(.white)
             }
-            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.45), location: 0),
+                .init(color: .clear, location: 0.18),
+                .init(color: .clear, location: 0.55),
+                .init(color: Nyx.skyTop.opacity(0.9), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
             overlay
             if heartBurst {
                 Image(systemName: "heart.fill")
                     .font(.system(size: 110))
-                    .foregroundStyle(Color.accentColor)
-                    .shadow(radius: 12)
+                    .foregroundStyle(Nyx.neon())
+                    .nyxGlow(.accentColor, radius: 24)
                     .transition(.scale.combined(with: .opacity))
             }
         }
@@ -245,7 +257,7 @@ private struct FeedPage: View {
         CachedAsyncImage(url: item.posterURL) { phase in
             if case .success(let image) = phase {
                 ZStack {
-                    image.resizable().scaledToFill().blur(radius: 30).opacity(0.5)
+                    image.resizable().scaledToFill().blur(radius: 40).opacity(0.45).overlay(Nyx.skyTop.opacity(0.35))
                     image.resizable().scaledToFit()
                 }
                 .blur(radius: item.locked ? 40 : 0)
@@ -258,46 +270,68 @@ private struct FeedPage: View {
 
     private var overlay: some View {
         HStack(alignment: .bottom, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("@\(item.creator)").font(.headline).foregroundStyle(.white)
-                Text(item.displayTitle).font(.subheadline).foregroundStyle(.white.opacity(0.92)).lineLimit(3)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    CinemaAvatar(url: item.userAvatarUrl, name: item.creator, size: 30, ring: true)
+                    Text("@\(item.creator)")
+                        .font(Nyx.mono(13, weight: .bold))
+                        .foregroundStyle(Nyx.ink)
+                    if let category = item.categoryName, !category.isEmpty {
+                        Text("· \(category.uppercased())")
+                            .font(Nyx.mono(10))
+                            .foregroundStyle(Nyx.mist)
+                            .lineLimit(1)
+                    }
+                }
+                Text(item.displayTitle)
+                    .font(Nyx.display(24))
+                    .foregroundStyle(.white)
+                    .lineLimit(3)
+                    .shadow(color: .black.opacity(0.5), radius: 6)
                 if !item.tags.isEmpty {
-                    Text(item.tags.prefix(4).map { "#\($0)" }.joined(separator: " "))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        ForEach(Array(item.tags.prefix(3)), id: \.self) { tag in
+                            NyxTag(text: "#\(tag)")
+                        }
+                    }
+                    .lineLimit(1)
                 }
                 if item.isVideo {
-                    Label(muted ? "Tap for sound" : "Sound on", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.8))
+                    Label(muted ? "TAP FOR SOUND" : "SOUND ON", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(Nyx.mono(10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(muted ? Nyx.mist : Color.accentColor)
                 }
             }
             Spacer(minLength: 0)
-            VStack(spacing: 22) {
-                rail(item.likedByMe ? "heart.fill" : "heart", count: item.likeCount, tint: item.likedByMe ? Color.accentColor : .white, action: onLike)
-                rail("bubble.right.fill", count: item.commentCount, tint: .white, action: onComments)
-                rail(item.bookmarkedByMe ? "bookmark.fill" : "bookmark", count: nil, tint: item.bookmarkedByMe ? .yellow : .white, action: onBookmark)
+            VStack(spacing: 18) {
+                rail(item.likedByMe ? "heart.fill" : "heart", count: item.likeCount, active: item.likedByMe, action: onLike)
+                rail("bubble.right.fill", count: item.commentCount, active: false, action: onComments)
+                rail(item.bookmarkedByMe ? "bookmark.fill" : "bookmark", count: nil, active: item.bookmarkedByMe, action: onBookmark)
                 if let share = URL(string: "\(LiveConfigService.shared.currentOrigin)/media/\(item.id)") {
                     ShareLink(item: share) {
-                        Image(systemName: "arrowshape.turn.up.right.fill").font(.title2).foregroundStyle(.white).shadow(radius: 4)
+                        NyxOrb(systemImage: "arrowshape.turn.up.right.fill", size: 46)
                     }
+                    .accessibilityLabel("Share")
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 110)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 116)
         .frame(maxHeight: .infinity, alignment: .bottom)
     }
 
-    private func rail(_ symbol: String, count: Int64?, tint: Color, action: @escaping () -> Void) -> some View {
+    private func rail(_ symbol: String, count: Int64?, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.title2).foregroundStyle(tint).shadow(radius: 4)
-                if let count { Text(compact(count)).font(.caption2.weight(.bold)).foregroundStyle(.white) }
+            VStack(spacing: 5) {
+                NyxOrb(systemImage: symbol, size: 46, active: active)
+                    .nyxGlow(.accentColor, radius: 12, active: active)
+                if let count {
+                    Text(compact(count)).font(Nyx.mono(10, weight: .bold)).foregroundStyle(Nyx.ink)
+                }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NyxPressStyle(scale: 0.88))
     }
 
     private func compact(_ n: Int64) -> String {
@@ -387,29 +421,54 @@ private struct CommentsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if loading { ProgressView() }
-                if let error { Text(error).foregroundStyle(.red) }
-                if !loading && comments.isEmpty { Text("No comments yet.").foregroundStyle(.secondary) }
-                ForEach(comments) { c in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(c.displayName ?? c.username ?? "").font(.subheadline.weight(.semibold))
-                        Text(c.body)
+                Group {
+                    if loading { ProgressView().frame(maxWidth: .infinity) }
+                    if let error { Text(error).font(.footnote).foregroundStyle(Nyx.ember) }
+                    if !loading && comments.isEmpty {
+                        NyxEmptyState(title: "No comments yet", systemImage: "bubble.left", hint: "Start the conversation.")
+                    }
+                    ForEach(comments) { c in
+                        HStack(alignment: .top, spacing: 10) {
+                            CinemaAvatar(url: nil, name: c.displayName ?? c.username ?? "?", size: 30)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text((c.displayName ?? c.username ?? "").uppercased())
+                                    .font(Nyx.mono(10, weight: .bold))
+                                    .foregroundStyle(Nyx.mist)
+                                Text(c.body).font(.subheadline).foregroundStyle(Nyx.ink)
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Nyx.hairline)
             }
+            .listStyle(.plain)
+            .nyxScreen(stars: false)
             .navigationTitle("\(comments.count) comments")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                HStack {
+                HStack(spacing: 10) {
                     TextField("Add a comment…", text: $draft, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Post") { Task { await post() } }
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white.opacity(0.06)))
+                        .overlay(Capsule().strokeBorder(Nyx.hairline))
+                    Button { Task { await post() } } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Nyx.neon()))
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Post")
                 }
-                .padding()
-                .background(.bar)
+                .padding(12)
+                .background(Nyx.skyTop.opacity(0.95))
             }
         }
+        .preferredColorScheme(.dark)
         .task { await load() }
     }
 

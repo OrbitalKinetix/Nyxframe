@@ -10,14 +10,14 @@ struct SkeletonRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Circle()
-                .fill(.secondary.opacity(pulse ? 0.2 : 0.1))
+                .fill(Nyx.glow.opacity(pulse ? 0.45 : 0.2))
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 6) {
                 RoundedRectangle(cornerRadius: Metrics.Radius.sm, style: .continuous)
-                    .fill(.secondary.opacity(pulse ? 0.2 : 0.1))
+                    .fill(Nyx.glow.opacity(pulse ? 0.45 : 0.2))
                     .frame(width: 140, height: 12)
                 RoundedRectangle(cornerRadius: Metrics.Radius.sm, style: .continuous)
-                    .fill(.secondary.opacity(pulse ? 0.16 : 0.08))
+                    .fill(Nyx.glow.opacity(pulse ? 0.35 : 0.15))
                     .frame(width: 200, height: 10)
             }
             Spacer()
@@ -38,6 +38,7 @@ struct SkeletonRowList: View {
         ForEach(0..<count, id: \.self) { _ in
             SkeletonRow()
                 .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
         }
     }
 }

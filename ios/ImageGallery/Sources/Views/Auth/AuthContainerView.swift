@@ -25,7 +25,7 @@ struct AuthContainerView: View {
                             Button {
                                 session.lastError = nil
                             } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Nyx.mist)
                             }
                             .accessibilityLabel("Dismiss")
                         }
@@ -47,8 +47,9 @@ struct AuthContainerView: View {
                     NavigationLink {
                         BackendSettingsView()
                     } label: {
-                        Label("Server settings", systemImage: "server.rack")
-                            .font(.footnote.weight(.medium))
+                        Label("SERVER SETTINGS", systemImage: "server.rack")
+                            .font(Nyx.mono(10, weight: .semibold))
+                            .tracking(1)
                             .foregroundStyle(Nyx.mist)
                     }
                     .padding(.bottom, 32)
@@ -60,8 +61,9 @@ struct AuthContainerView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(
                 ZStack {
-                    Nyx.skyTop
-                    RadialGradient(colors: [Color.accentColor.opacity(0.22), .clear], center: UnitPoint(x: 0.7, y: 0.05), startRadius: 10, endRadius: 520)
+                    NyxBackdrop(showsStars: false)
+                    StarfieldView(density: 90)
+                    RadialGradient(colors: [Color.accentColor.opacity(0.3), .clear], center: UnitPoint(x: 0.85, y: 0.02), startRadius: 10, endRadius: 520)
                 }
                 .ignoresSafeArea()
             )
@@ -70,14 +72,22 @@ struct AuthContainerView: View {
     }
 
     private var brandMark: some View {
-        VStack(spacing: 10) {
-            (Text("NYX").foregroundColor(.white) + Text("FRAME").foregroundColor(Color.accentColor))
-                .font(.system(size: 40, weight: .bold))
-                .tracking(1)
-            Text("Watch and share videos and art.")
-                .font(.subheadline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("VOL. \(Calendar.current.component(.year, from: Date())) · \(Nyx.dateline())")
+                    .font(Nyx.eyebrow)
+                    .tracking(2)
+                    .foregroundStyle(Nyx.mist)
+                Rectangle().fill(Nyx.hairline).frame(height: 1)
+            }
+            NyxWordmark(size: 54)
+                .nyxGlow(.accentColor, radius: 18)
+            Text("A gallery of moving pictures and still ones — watch, collect and share.")
+                .font(.system(size: 17, design: .serif))
+                .italic()
                 .foregroundStyle(Nyx.mist)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -115,12 +125,13 @@ struct NyxField: View {
         .padding(.vertical, 15)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
+                .fill(Nyx.skyTop.opacity(0.6))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(focused ? Color.accentColor.opacity(0.7) : Nyx.hairline, lineWidth: focused ? 1.5 : 1)
+                .strokeBorder(focused ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Nyx.hairline), lineWidth: focused ? 1.5 : 1)
         )
+        .nyxGlow(.accentColor, radius: 10, active: focused)
         .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
@@ -132,7 +143,7 @@ struct NyxFormError: View {
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
             .font(.footnote)
-            .foregroundStyle(.pink)
+            .foregroundStyle(Nyx.ember)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

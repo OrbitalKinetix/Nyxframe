@@ -25,7 +25,7 @@ struct ThumbnailPickerCard: View {
                         .font(.subheadline.weight(.semibold))
                     Text(thumbnail == nil ? "A frame from the video, picked for you." : "Shown on the video's card and player.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Nyx.mist)
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -34,7 +34,7 @@ struct ThumbnailPickerCard: View {
             }
             .disabled(disabled)
             if let errorMessage {
-                Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                Text(errorMessage).font(.footnote).foregroundStyle(Nyx.ember)
             }
         }
         .onChange(of: photoItem) { item in
@@ -65,14 +65,14 @@ struct ThumbnailPickerCard: View {
         PhotosPicker(selection: $photoItem, matching: .images) {
             Label("Photos", systemImage: "photo")
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(CinemaPillStyle())
         if videoURL != nil {
             Button {
                 showingFramePicker = true
             } label: {
                 Label("Pick a frame", systemImage: "film")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(CinemaPillStyle())
         }
         if thumbnail != nil {
             Button(role: .destructive) {
@@ -80,7 +80,7 @@ struct ThumbnailPickerCard: View {
             } label: {
                 Label("Automatic", systemImage: "arrow.uturn.backward")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(CinemaPillStyle())
         }
     }
 
@@ -90,8 +90,8 @@ struct ThumbnailPickerCard: View {
             Image(uiImage: image).resizable().scaledToFill()
         } else {
             ZStack {
-                Rectangle().fill(Color.secondary.opacity(0.15))
-                Image(systemName: "film").foregroundStyle(.secondary)
+                Rectangle().fill(Color.white.opacity(0.06))
+                Image(systemName: "film").foregroundStyle(Nyx.mist)
             }
         }
     }
@@ -126,7 +126,7 @@ struct VideoFramePickerSheet: View {
                     Slider(value: $time, in: 0...duration)
                     Text(Self.timestamp(time) + " / " + Self.timestamp(duration))
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Nyx.mist)
                 }
                 Spacer()
             }

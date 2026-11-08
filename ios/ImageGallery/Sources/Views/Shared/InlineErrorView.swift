@@ -3,7 +3,7 @@ import SwiftUI
 /// An inline failure with a way out of it.
 ///
 /// Every browsing screen rendered its error as `Text(errorMessage)
-/// .foregroundStyle(.red)` and nothing else -- the same dead end the web
+/// .foregroundStyle(Nyx.ember)` and nothing else -- the same dead end the web
 /// app had before `Notice` grew an `onRetry`. That matters more here than
 /// it looks: this backend is reached through a tunnel whose origin
 /// rotates, and `LiveConfigService` re-points the app at the new one in
@@ -20,9 +20,11 @@ struct InlineErrorView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Nyx.ember)
+                .nyxGlow(Nyx.ember, radius: 6)
             Text(message)
                 .font(.footnote)
+                .foregroundStyle(Nyx.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 guard !isRetrying else { return }
@@ -35,15 +37,18 @@ struct InlineErrorView: View {
                 if isRetrying {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("Retry").font(.footnote.weight(.semibold))
+                    Text("RETRY").font(Nyx.mono(11, weight: .bold))
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(CinemaPillStyle(active: true))
             .disabled(isRetrying)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
-        .softCard()
+        .nyxGlass(radius: Nyx.Radius.card)
+        .overlay(alignment: .leading) {
+            Capsule().fill(Nyx.ember).frame(width: 3).padding(.vertical, 10)
+        }
         .padding(.horizontal)
     }
 }

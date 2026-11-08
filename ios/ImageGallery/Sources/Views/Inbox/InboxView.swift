@@ -28,53 +28,61 @@ struct InboxView: View {
         // An inset (not a VStack sibling) so the list stays the screen's
         // primary scroll view and the large title still collapses.
         .safeAreaInset(edge: .top, spacing: 0) { segmentBar }
-        .navigationTitle("Inbox")
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// Compact masthead + two mono tabs with a neon underline.
     private var segmentBar: some View {
-        HStack(spacing: 4) {
-            ForEach(Segment.allCases) { value in
-                let isSelected = segment == value
-                let count = value == .activity ? unreadCounts.notifications : unreadCounts.messages
-                Button {
-                    Haptics.light()
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { segment = value }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: isSelected ? value.icon + ".fill" : value.icon)
-                        Text(value.title)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: 11, weight: .bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor, in: Capsule())
-                                .foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 12) {
+            NyxMasthead(kicker: "Correspondence", title: "Inbox", size: 34)
+            HStack(spacing: 22) {
+                ForEach(Segment.allCases) { value in
+                    let isSelected = segment == value
+                    let count = value == .activity ? unreadCounts.notifications : unreadCounts.messages
+                    Button {
+                        Haptics.light()
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { segment = value }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text(value.title.uppercased())
+                                    .font(Nyx.mono(12, weight: isSelected ? .bold : .medium))
+                                    .tracking(1.2)
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(Nyx.mono(9, weight: .bold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(Nyx.ember))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .foregroundStyle(isSelected ? Nyx.ink : Nyx.dim)
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(Color.clear).frame(height: 2)
+                                if isSelected {
+                                    Capsule()
+                                        .fill(Nyx.neon())
+                                        .frame(height: 2)
+                                        .nyxGlow(.accentColor, radius: 6)
+                                        .matchedGeometryEffect(id: "segment", in: selectionNamespace)
+                                }
+                            }
                         }
+                        .fixedSize()
+                        .contentShape(Rectangle())
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color.primary : Nyx.mist)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 40)
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(Nyx.panel)
-                                .overlay(Capsule().strokeBorder(Nyx.hairline, lineWidth: 1))
-                                .matchedGeometryEffect(id: "segment", in: selectionNamespace)
-                        }
-                    }
-                    .contentShape(Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                Spacer()
             }
+            .padding(.horizontal, 20)
         }
-        .padding(4)
-        .background(Nyx.skyBottom, in: Capsule())
-        .overlay(Capsule().strokeBorder(Nyx.hairline))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Nyx.skyTop.opacity(0.96))
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+        .background(Nyx.skyTop.opacity(0.92).background(.ultraThinMaterial).ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) { Rectangle().fill(Nyx.hairline).frame(height: 1) }
     }
 }

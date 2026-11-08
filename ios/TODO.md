@@ -1,6 +1,6 @@
 # Nyxframe iOS / tvOS — to do
 
-Updated 2026-11-08 (v1.49.0).
+Updated 2026-11-08 (v1.50.0 — Nocturne Editorial redesign).
 
 ## Done in v1.48.0
 - [x] Player: chapters, Auto quality + server's real rendition list, 0.25x-3x speeds, hold for 2x, growing double-tap skip, frame steps, A-B repeat, caption sizes
@@ -29,3 +29,26 @@ Updated 2026-11-08 (v1.49.0).
 - [x] tvOS: post description falls back to the YouTube source's + extra categories
 - [x] Player: retries come back at the same position; up to 3 network retries (1, 2, 4 s) + one reload for other errors
 - [x] Core: GET retries on 408/502/504/52x, stale-on-error cache, in-flight GET sharing
+
+## v1.50.0 (2026-11-08) — Nocturne Editorial redesign
+Every screen redone in one visual language: an art-gallery magazine printed on the night sky. Tokens and components live in `ImageGallery/Sources/Views/Nyx/` (see `ios/DESIGN.md`).
+- [x] Theme: indigo night backdrop with static starfield and violet/magenta glows; neon violet default accent (viewer's own accent still wins); serif display headlines, monospaced kickers, neon gradient buttons and glows
+- [x] Shared components: masthead (dateline + huge serif title + neon full stop), numbered section headers ("01 — TRENDING"), rules, tags, segmented control, empty state, field style, form headers, wordmark
+- [x] Mosaic grid (feature / pair / trio / pair / mirrored trio) replaces the uniform poster grid on phones — Browse, categories, collections, search, trending, liked/following, profile gallery
+- [x] Floating neon dock (glass capsule, glowing selected item, gradient upload orb)
+- [x] Home: masthead greeting with dateline + moon phase, cover-story card, top-10 chart with giant serif rank numerals, numbered rails, mosaic "New arrivals", "End of issue" rule
+- [x] Watch: mono For You / Following / Explore switcher, swipe-feed overlays (avatar, serif title, tag pills, glass orb rail), restyled comments sheet
+- [x] Library: 3×2 numbered index cards, numbered rails, fanned collection stacks
+- [x] Inbox: masthead + mono tabs, neon unread rows, chat bubbles with neon gradient
+- [x] You: editorial cover (ringed avatar, serif name), stat strip, "table of contents" menu
+- [x] Post page: kicker + № id, serif title, uploader byline, notes panel, chapter cards, numbered "More like this", restyled comments and YouTube comments
+- [x] Player: neon play orb, glowing gradient scrubber, mono timecode
+- [x] Channel, Studio (dashboard + content list), Upload (picker, chips, visibility cards, primary publish bar), Settings and every Form screen (indigo rows, mono section headers, serif nav titles), sign-in / register / 2FA / age gate / lock screen / launch
+- [x] Categories → "Departments" cards; Collections → gallery grid with smart-collection shelf; Trending + leaderboard; Status and Apps pages
+
+### Follow-ups from the redesign
+- [ ] Check on device: mosaic tile sizes on small phones (SE) and iPad split view
+- [ ] Check contrast of `Nyx.dim` text on panels in bright environments; bump if hard to read
+- [ ] Optional: live video previews inside mosaic tiles (MediaCard's preview logic isn't used by the mosaic yet)
+- [ ] `MediaCard` / `MasonryGrid` are no longer used by any screen — delete once the mosaic is proven
+- [ ] tvOS keeps its own look; decide whether to bring the editorial type/palette there too

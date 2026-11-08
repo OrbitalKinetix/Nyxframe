@@ -77,11 +77,7 @@ struct FeedView: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Browse").font(Nyx.display(32))
-            Text("Everything, newest first.").font(.subheadline).foregroundStyle(Nyx.mist)
-        }
-        .padding(.horizontal, 16)
+        NyxMasthead(kicker: "The archive · \(Nyx.dateline())", title: "Browse", subtitle: "Everything on the wall, \(currentSort.label.lowercased()) first.")
     }
 
     // MARK: Search
@@ -100,12 +96,14 @@ struct FeedView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
+                        .nyxGlow(.accentColor, radius: 6)
                     Text("Search posts, tags, people")
+                        .font(.system(size: 15, design: .serif))
+                        .italic()
                         .foregroundStyle(Nyx.mist)
                     Spacer()
                 }
-                .font(.system(.subheadline))
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
                 .frame(height: 50)
                 .nyxGlass(radius: 25)
             }
@@ -114,13 +112,10 @@ struct FeedView: View {
             Button {
                 showingFilters = true
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 50, height: 50)
-                    .nyxGlass(radius: 25)
+                NyxOrb(systemImage: "slider.horizontal.3", size: 50, active: isFiltering)
                     .overlay(alignment: .topTrailing) {
                         if isFiltering {
-                            Circle().fill(Color.accentColor).frame(width: 10, height: 10).offset(x: -6, y: 6)
+                            Circle().fill(Nyx.ember).frame(width: 9, height: 9).nyxGlow(Nyx.ember, radius: 5).offset(x: -4, y: 4)
                         }
                     }
             }
@@ -132,14 +127,11 @@ struct FeedView: View {
             } label: {
                 Group {
                     if isPickingRandom {
-                        ProgressView()
+                        ProgressView().frame(width: 50, height: 50).nyxGlass(radius: 25)
                     } else {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 17, weight: .semibold))
+                        NyxOrb(systemImage: "sparkles", size: 50)
                     }
                 }
-                .frame(width: 50, height: 50)
-                .nyxGlass(radius: 25)
             }
             .buttonStyle(NyxPressStyle())
             .disabled(isPickingRandom)
@@ -200,13 +192,14 @@ struct FeedView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: currentSort.icon).imageScale(.small)
-                        Text(currentSort.label)
+                        Text(currentSort.label.uppercased())
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                     }
-                    .font(.system(.footnote).weight(.semibold))
+                    .font(Nyx.mono(11, weight: .bold))
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.6)))
                     .foregroundStyle(Color.accentColor)
                 }
                 .accessibilityLabel("Sort: \(currentSort.label)")
@@ -232,7 +225,7 @@ struct FeedView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
         }
-        .background(.ultraThinMaterial)
+        .background(Nyx.skyTop.opacity(0.75).background(.ultraThinMaterial))
         .overlay(alignment: .bottom) {
             Rectangle().fill(Nyx.hairline).frame(height: 1)
         }
@@ -243,8 +236,9 @@ struct FeedView: View {
     @ViewBuilder
     private var resultsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            NyxSectionHeader(
-                eyebrow: isFiltering ? "Filtered" : "The feed",
+            NyxIndexHeader(
+                index: 1,
+                kicker: isFiltering ? "Filtered" : "The wall",
                 title: isFiltering ? "Results" : "Fresh tonight"
             )
             .padding(.top, 12)
@@ -270,6 +264,8 @@ struct FeedView: View {
 
                 if viewModel.isLoadingMore {
                     ProgressView().frame(maxWidth: .infinity).padding()
+                } else if !viewModel.items.isEmpty {
+                    NyxRule(label: "\(viewModel.items.count) works").padding(.horizontal, 20).padding(.top, 8)
                 }
             }
         }

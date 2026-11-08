@@ -13,7 +13,7 @@ struct PersonalTagsSection: View {
                 .font(.subheadline.weight(.semibold))
             Text("Only visible to you — for your own organizing, never shown to anyone else.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Nyx.mist)
 
             if !viewModel.personalTags.isEmpty {
                 FlowChips(tags: viewModel.personalTags) { tag in
@@ -23,7 +23,7 @@ struct PersonalTagsSection: View {
 
             HStack {
                 TextField("Add a private tag", text: $newTag)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(NyxFieldStyle())
                 Button("Add") {
                     Task {
                         await viewModel.addPersonalTag(newTag)
@@ -34,7 +34,7 @@ struct PersonalTagsSection: View {
             }
         }
         .padding(12)
-        .softCard()
+        .nyxGlass(radius: Nyx.Radius.card)
     }
 }
 
@@ -60,7 +60,7 @@ private struct FlowChips: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.secondary.opacity(0.15), in: Capsule())
+                .background(Color.white.opacity(0.06), in: Capsule())
             }
         }
     }

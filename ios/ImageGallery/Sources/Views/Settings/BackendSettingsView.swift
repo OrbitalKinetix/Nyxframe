@@ -10,38 +10,41 @@ struct BackendSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Text("Currently using: \(resolvedOrigin.isEmpty ? "Not configured" : resolvedOrigin)")
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Manual override") {
-                TextField("http://127.0.0.1:8788", text: $override)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                Text("Leave blank to auto-discover the live backend URL. Set this to point at a local development server.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                Button {
-                    save()
-                } label: {
-                    Text("Save").frame(maxWidth: .infinity)
+            Group {
+                Section {
+                    Text("Currently using: \(resolvedOrigin.isEmpty ? "Not configured" : resolvedOrigin)")
+                        .foregroundStyle(Nyx.mist)
                 }
 
-                Button {
-                    Task { await refresh() }
-                } label: {
-                    if isRefreshing {
-                        ProgressView()
-                    } else {
-                        Text("Refresh auto-discovered URL").frame(maxWidth: .infinity)
+                Section {
+                    TextField("http://127.0.0.1:8788", text: $override)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Text("Leave blank to auto-discover the live backend URL. Set this to point at a local development server.")
+                        .font(.footnote)
+                        .foregroundStyle(Nyx.mist)
+                } header: { NyxFormHeader(title: "Manual override") }
+
+                Section {
+                    Button {
+                        save()
+                    } label: {
+                        Text("Save").frame(maxWidth: .infinity)
+                    }
+
+                    Button {
+                        Task { await refresh() }
+                    } label: {
+                        if isRefreshing {
+                            ProgressView()
+                        } else {
+                            Text("Refresh auto-discovered URL").frame(maxWidth: .infinity)
+                        }
                     }
                 }
             }
+            .nyxRow()
         }
         .navigationTitle("Backend")
         .nyxScreen()

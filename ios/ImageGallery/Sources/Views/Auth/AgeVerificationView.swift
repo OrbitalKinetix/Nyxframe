@@ -21,35 +21,52 @@ struct AgeVerificationView: View {
         NavigationStack {
             Form {
                 Section {
-                    DatePicker(
-                        "Birthdate",
-                        selection: $birthdate,
-                        in: ...Self.latestEligibleBirthdate,
-                        displayedComponents: .date
-                    )
-                    Toggle("I am 18 years of age or older", isOn: $confirmOver18)
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage).foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("18+").font(Nyx.display(56)).foregroundStyle(Nyx.neon()).nyxGlow(.accentColor, radius: 16)
+                        Text("Some posts are for adults only. Confirm your birthdate once to see them.")
+                            .font(.system(size: 15, design: .serif))
+                            .italic()
+                            .foregroundStyle(Nyx.mist)
                     }
+                    .padding(.vertical, 6)
                 }
+                .listRowBackground(Color.clear)
+                Group {
+                    Section {
+                        DatePicker(
+                            "Birthdate",
+                            selection: $birthdate,
+                            in: ...Self.latestEligibleBirthdate,
+                            displayedComponents: .date
+                        )
+                        Toggle("I am 18 years of age or older", isOn: $confirmOver18)
+                    }
 
-                Section {
-                    Button {
-                        Task { await verify() }
-                    } label: {
-                        if isLoading {
-                            ProgressView()
-                        } else {
-                            Text("Verify Age").frame(maxWidth: .infinity)
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage).foregroundStyle(Nyx.ember)
                         }
                     }
-                    .disabled(!confirmOver18 || isLoading || birthdate > Self.latestEligibleBirthdate)
+
+                    Section {
+                        Button {
+                            Task { await verify() }
+                        } label: {
+                            if isLoading {
+                                ProgressView()
+                            } else {
+                                Text("Verify Age").frame(maxWidth: .infinity)
+                            }
+                        }
+                        .buttonStyle(NyxPrimaryButtonStyle())
+                        .disabled(!confirmOver18 || isLoading || birthdate > Self.latestEligibleBirthdate)
+                    }
+                    .listRowBackground(Color.clear)
                 }
+                .nyxRow()
             }
-            .navigationTitle("Age Verification")
+            .navigationTitle("Age verification")
+            .navigationBarTitleDisplayMode(.inline)
             .nyxScreen()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

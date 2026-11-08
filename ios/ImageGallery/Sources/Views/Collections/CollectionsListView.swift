@@ -10,54 +10,29 @@ struct CollectionsListView: View {
     @State private var creatingSuggestionTag: String?
 
     var body: some View {
-        List {
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
-            }
-            if showMineOnly && !suggestions.isEmpty {
-                Section("Suggested collections") {
-                    ForEach(suggestions) { suggestion in
-                        Button {
-                            Task { await createSuggestedCollection(suggestion) }
-                        } label: {
-                            HStack {
-                                if let urlString = suggestion.thumbUrl, let url = URL(string: urlString) {
-                                    CachedAsyncImage(url: url) { phase in
-                                        if case .success(let image) = phase {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            Color.secondary.opacity(0.2)
-                                        }
-                                    }
-                                    .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                }
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(suggestion.tag.capitalized)
-                                    Text("\(suggestion.count) posts").font(.caption2).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if creatingSuggestionTag == suggestion.tag {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: "plus.circle")
-                                }
-                            }
-                        }
-                        .disabled(creatingSuggestionTag != nil)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                NyxMasthead(kicker: "Curated", title: "Collections", subtitle: "Sets of work, hand-picked or kept up to date by a search.")
+                NyxSegmented(selection: $showMineOnly, options: [(false, "Everyone"), (true, "Mine")])
+                    .padding(.horizontal, 20)
+                if let errorMessage {
+                    InlineErrorView(message: errorMessage) { await load() }
+                }
+                if showMineOnly && !suggestions.isEmpty {
+                    suggestionShelf
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], alignment: .leading, spacing: 22) {
+                    ForEach(collections) { collection in
+                        CollectionRow(collection: collection)
                     }
                 }
+                .padding(.horizontal, 16)
             }
-            ForEach(collections) { collection in
-                CollectionRow(collection: collection)
-            }
+            .padding(.vertical, 8)
         }
-        .navigationTitle("Collections")
+        .navigationBarTitleDisplayMode(.inline)
         .nyxScreen()
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Toggle("Mine", isOn: $showMineOnly).toggleStyle(.button)
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showingNewCollection = true
@@ -84,6 +59,53 @@ struct CollectionsListView: View {
         }
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    /// Tag-based suggestions (your own collections only): tap to create a
+    /// smart collection that keeps itself filled.
+    private var suggestionShelf: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NyxIndexHeader(kicker: "Suggested", title: "Start a smart collection")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(suggestions) { suggestion in
+                        Button {
+                            Task { await createSuggestedCollection(suggestion) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                if let urlString = suggestion.thumbUrl, let url = URL(string: urlString) {
+                                    CachedAsyncImage(url: url) { phase in
+                                        if case .success(let image) = phase {
+                                            image.resizable().scaledToFill()
+                                        } else {
+                                            Nyx.panel
+                                        }
+                                    }
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(suggestion.tag.capitalized)
+                                        .font(.system(size: 15, weight: .semibold, design: .serif))
+                                        .foregroundStyle(Nyx.ink)
+                                    Text("\(suggestion.count) POSTS").font(Nyx.mono(9)).foregroundStyle(Nyx.mist)
+                                }
+                                if creatingSuggestionTag == suggestion.tag {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(10)
+                            .nyxGlass(radius: Nyx.Radius.card)
+                        }
+                        .buttonStyle(NyxPressStyle())
+                        .disabled(creatingSuggestionTag != nil)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
     }
 
     private func load() async {
@@ -127,20 +149,18 @@ private struct CollectionRow: View {
 
     var body: some View {
         NavigationLink(destination: CollectionDetailView(collectionId: collection.id)) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(collection.name).bold()
+            VStack(alignment: .leading, spacing: 4) {
+                CollectionTile(collection: collection, width: nil)
                 if let description = collection.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if collection.isSmart == true {
-                    Text("Smart collection")
-                        .font(.caption2)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Nyx.mist)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
             }
         }
+        .buttonStyle(NyxPressStyle())
     }
 }
 
@@ -158,12 +178,20 @@ struct CollectionDetailView: View {
 
     var body: some View {
         ScrollView {
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red).padding()
+            VStack(alignment: .leading, spacing: 18) {
+                NyxMasthead(
+                    kicker: collection?.isSmart == true ? "Smart collection · \(media.count) works" : "Collection · \(media.count) works",
+                    title: collection?.name ?? "Collection",
+                    subtitle: collection?.description?.nilIfEmpty
+                )
+                if let errorMessage {
+                    InlineErrorView(message: errorMessage) { await load() }
+                }
+                NyxMediaGrid(items: media)
             }
-            NyxMediaGrid(items: media)
+            .padding(.vertical, 8)
         }
-        .navigationTitle(collection?.name ?? "Collection")
+        .navigationBarTitleDisplayMode(.inline)
         .nyxScreen()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

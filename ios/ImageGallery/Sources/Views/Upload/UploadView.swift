@@ -35,6 +35,8 @@ struct UploadView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                NyxMasthead(kicker: "Submission · \(Nyx.dateline())", title: viewModel.isBulk ? "\(viewModel.files.count) new works" : "New work", subtitle: "Hang something on the wall.", size: 40)
+                    .padding(.horizontal, -16)
                 MediaPickerHeroCard(viewModel: viewModel)
                     .onChange(of: viewModel.pickerItems) { items in
                         guard !items.isEmpty else { return }
@@ -44,10 +46,10 @@ struct UploadView: View {
                 if let errorMessage = viewModel.errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Nyx.ember)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Nyx.ember.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 if let file = viewModel.currentFile {
@@ -66,14 +68,14 @@ struct UploadView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(CinemaPillStyle(prominent: true))
                         .disabled(viewModel.isAnalyzing)
                         if viewModel.isBulk && viewModel.current > 0 {
                             Button { viewModel.reusePlacement() } label: {
                                 Label("Same as previous", systemImage: "square.on.square")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(CinemaPillStyle())
                         }
                     }
 
@@ -82,7 +84,7 @@ struct UploadView: View {
                             .onChange(of: viewModel.details.title) { newValue in
                                 if newValue.count > 160 { viewModel.details.title = String(newValue.prefix(160)) }
                             }
-                        Divider()
+                        Rectangle().fill(Nyx.hairline).frame(height: 1)
                         TextField("Description", text: $viewModel.details.description, axis: .vertical)
                             .lineLimit(3...8)
                             .onChange(of: viewModel.details.description) { newValue in
@@ -90,7 +92,7 @@ struct UploadView: View {
                             }
                         Text("Lines starting with times (0:00 Intro, 1:24 Next part…) become chapters.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Nyx.mist)
                     }
 
                     UploadCardSection("Category", "square.grid.2x2") {
@@ -99,16 +101,14 @@ struct UploadView: View {
                             .onChange(of: viewModel.details.categoryName) { newValue in
                                 if newValue.count > 80 { viewModel.details.categoryName = String(newValue.prefix(80)) }
                             }
-                        Divider()
+                        Rectangle().fill(Nyx.hairline).frame(height: 1)
                         TextField("Subcategories (comma separated, up to 3)", text: $viewModel.details.subcategories)
                         if let subs = subcategorySuggestions, !subs.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(subs, id: \.self) { name in
                                         Button { addSubcategory(name) } label: {
-                                            Text(name).font(.caption.weight(.medium))
-                                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                            NyxTag(text: name)
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -124,10 +124,10 @@ struct UploadView: View {
                                 if !extraName(slot).isEmpty {
                                     Button { extraBinding(slot).wrappedValue = "" } label: { Image(systemName: "xmark.circle.fill") }
                                         .buttonStyle(.plain)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Nyx.mist)
                                 }
                             }
-                            if slot == 0 { Divider() }
+                            if slot == 0 { Rectangle().fill(Nyx.hairline).frame(height: 1) }
                         }
                         let suggestions = activeExtraSlot.map { extraSuggestions(extraName($0)) } ?? []
                         if !suggestions.isEmpty {
@@ -135,9 +135,7 @@ struct UploadView: View {
                                 HStack(spacing: 6) {
                                     ForEach(suggestions, id: \.self) { name in
                                         Button { pickExtra(name) } label: {
-                                            Text(name).font(.caption.weight(.medium))
-                                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                            NyxTag(text: name)
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -145,22 +143,23 @@ struct UploadView: View {
                             }
                         }
                         if let problem = viewModel.placementError {
-                            Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
+                            Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Nyx.ember)
                         } else {
-                            Text("Up to \(formMaxCategories()) categories in all, each name once.").font(.caption).foregroundStyle(.secondary)
+                            Text("Up to \(formMaxCategories()) categories in all, each name once.").font(.caption).foregroundStyle(Nyx.mist)
                         }
                     }
 
                     UploadCardSection("Tags", "tag") {
                         TagChipsField(tags: $viewModel.details.tags)
                         if let tagsWarning {
-                            Text(tagsWarning).font(.footnote).foregroundStyle(.secondary)
+                            Text(tagsWarning).font(.footnote).foregroundStyle(Nyx.mist)
                         }
                         Button {
                             showingPostPicker = true
                         } label: {
                             Label("Reuse tags from one of your posts", systemImage: "tag.circle")
-                                .font(.subheadline.weight(.semibold))
+                                .font(Nyx.mono(11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
                         }
                         .buttonStyle(.borderless)
                     }
@@ -172,7 +171,7 @@ struct UploadView: View {
                             .autocorrectionDisabled()
                         Text("A YouTube link also brings in that video's comments, description and chapters.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Nyx.mist)
                     }
 
                     if file.isVideo {
@@ -193,7 +192,7 @@ struct UploadView: View {
                             Label(viewModel.filledCount + (viewModel.isFilled(viewModel.current) ? 0 : 1) >= viewModel.files.count ? "Done with this file" : "Done — next file", systemImage: "checkmark.circle")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(CinemaPillStyle())
                         .disabled(!viewModel.currentIsComplete)
                     }
 
@@ -234,7 +233,7 @@ struct UploadView: View {
         .safeAreaInset(edge: .bottom) {
             publishBar
         }
-        .navigationTitle("Upload")
+        .navigationBarTitleDisplayMode(.inline)
         .nyxScreen()
         .sheet(isPresented: $showingPostPicker) {
             PostPickerSheet { tags, replace, _ in
@@ -328,19 +327,16 @@ struct UploadView: View {
                 } else if viewModel.isUploading {
                     ProgressView().tint(.white)
                 } else {
-                    Text(viewModel.isBulk ? "Publish \(viewModel.files.count) files" : "Publish").font(.headline)
+                    Label(viewModel.isBulk ? "Publish \(viewModel.files.count) files" : "Publish", systemImage: "arrow.up.circle.fill").font(.headline)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(canSubmit ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.3)), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .foregroundStyle(.white)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NyxPrimaryButtonStyle())
         .disabled(!canSubmit)
         .padding(.horizontal)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .background(Nyx.skyTop.opacity(0.85).background(.ultraThinMaterial).ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(Nyx.hairline).frame(height: 1) }
     }
 
     @ViewBuilder
@@ -352,11 +348,12 @@ struct UploadView: View {
                     case .success(let image):
                         image.resizable().scaledToFill()
                     default:
-                        Rectangle().fill(.secondary.opacity(0.15))
+                        Rectangle().fill(Color.white.opacity(0.06))
                     }
                 }
                 .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Nyx.hairline))
             }
             Text(match.title?.nilIfEmpty ?? "Untitled")
                 .font(.caption2)

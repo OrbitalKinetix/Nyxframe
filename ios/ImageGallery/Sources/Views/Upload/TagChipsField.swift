@@ -18,18 +18,19 @@ struct TagChipsField: View {
             HStack(spacing: 8) {
                 ForEach(tagList, id: \.self) { tag in
                     HStack(spacing: 4) {
-                        Text(tag).font(.footnote.weight(.medium))
+                        Text("#\(tag)").font(Nyx.mono(11, weight: .semibold)).foregroundStyle(Color.accentColor)
                         Button {
                             removeTag(tag)
                         } label: {
                             Image(systemName: "xmark.circle.fill").font(.caption)
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Nyx.mist)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.5)))
                 }
 
                 TextField("Add tag", text: $newTag)
@@ -38,7 +39,8 @@ struct TagChipsField: View {
                     .frame(minWidth: 90)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color.secondary.opacity(0.1), in: Capsule())
+                    .background(Capsule().fill(Color.white.opacity(0.05)))
+                    .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(Nyx.mist.opacity(0.5)))
             }
         }
     }
