@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod admin;
 mod forms;
 mod player;
 mod transport;

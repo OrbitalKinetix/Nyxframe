@@ -14,8 +14,11 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
 
-/// Largest non-streaming request body (upload chunks, avatars, JSON).
-pub const MAX_BODY: usize = 96 * 1024 * 1024;
+/// Largest non-streaming request body (upload chunks, avatars, JSON). The
+/// whole body is held in RAM, so this is the per-request memory ceiling. The
+/// biggest legitimate one is an admin background track (30 MB) plus multipart
+/// overhead; upload chunks are at most 16 MB and big files stream to disk.
+pub const MAX_BODY: usize = 32 * 1024 * 1024;
 
 pub struct FilePart {
     pub name: String,

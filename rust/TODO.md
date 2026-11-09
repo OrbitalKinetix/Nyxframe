@@ -42,11 +42,11 @@ Core (apps)
 ## 2026-11-08 memory pass
 - [x] Upload analyzer read the whole uploaded file (up to 2 GB) into RAM to sniff 512 bytes; now reads only the first 512 (`upload.rs` `read_prefix`)
 - [x] Checked: mimalloc already in use; media is streamed (256 KB chunks); every in-memory cache is capped (RAM cache 128 MB, parsed comments 96, rate-limit 2000 keys, user/seen maps pruned). Idle RSS ~22 MB
-- [ ] Optional: `MAX_BODY` (96 MB) buffers whole non-streamed bodies; uploads use <=16 MB, so it could drop to ~24 MB if nothing else needs more
+- [x] `MAX_BODY` 96 MB -> 32 MB (largest real body: a 30 MB admin background track; chunks <=16 MB, big files stream)
 
 ## Next
-- [ ] Core: move the apps' upload form building (`uploadForm`) into Rust so iOS only passes values
-- [ ] Core: admin API calls for the iOS admin screens (see ios/TODO.md)
-- [ ] Core: a frame-rate estimate from AVPlayer's access log (feeds `player_frame_seconds`)
-- [ ] Server: move `_hls_cache` writes off the USB drive if a faster disk is ever added (uploads + HLS writes are what stall it)
-- [ ] Server: Firefox/Safari prefetch fallback (they ignore speculation rules)
+- [x] Core: upload form fields built in Rust (`upload_form_fields` / `UploadFormValues`, core/src/forms.rs); iOS only passes values
+- [x] Core: admin calls (core/src/admin.rs): reports, flagged media, audit log, storage + purge, site settings, incidents, background music
+- [x] Frame steps use the real frame rate: AVPlayerItemTrack.currentVideoFrameRate, snapped by `player_estimate_fps` (the access log has no frame counts)
+- [ ] Server: move `_hls_cache` writes off the USB drive — on hold, user wants the cache to stay on that drive for now (2026-11-08)
+- [x] Firefox/Safari prefetch: site.js fetches a link on hover/touch with `Purpose: prefetch`; prefetch replies are `private, max-age=10` (anon page cache too), so the click is a cache hit (verified in Firefox: 0-byte navigation)

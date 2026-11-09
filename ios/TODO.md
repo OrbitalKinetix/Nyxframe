@@ -12,10 +12,13 @@ Updated 2026-11-08 (v1.50.0 — Nocturne Editorial redesign).
 
 ## Still behind the website
 - [ ] "Save this frame" (web player snapshot) — needs AVPlayerItemVideoOutput + Photos add permission (already in Info.plist)
-- [ ] Owner admin screens: reports, flagged media, incidents, storage, audit log, site settings, background music (web `/admin`; iOS has users only)
+- [x] Owner admin screens (You → Admin, `Views/Admin/AdminHomeView.swift`): users, reports, flagged media, audit log, announcement/maintenance, incidents, storage + purge, background music (list, delete, playlist import; file upload stays on the web). Calls in Rust (core/src/admin.rs). Not yet checked on a device
 - [ ] Studio: open a post's editor from the post page like web `/studio?edit=<id>` (iOS has the Edit sheet instead — fine), Studio bulk edit of categories
 - [ ] tvOS: A-B repeat
 - [ ] Make Auto the default quality once it's proven on devices (default stays Original for now)
+
+## Unreleased (2026-11-08)
+- [x] Admin screens (above); upload form fields built in Rust; frame steps use the video's real frame rate
 
 ## Ideas
 

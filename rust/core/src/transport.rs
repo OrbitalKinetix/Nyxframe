@@ -64,7 +64,7 @@ impl Cache {
         }
         m.insert(key, (Instant::now(), body));
     }
-    fn clear(&self, prefix: &str) {
+    pub(crate) fn clear(&self, prefix: &str) {
         self.entries.lock().unwrap().retain(|k, _| !k.starts_with(prefix));
     }
 }

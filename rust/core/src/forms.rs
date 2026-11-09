@@ -3,6 +3,7 @@
 //! `nyxframe-forms`).
 
 use nyxframe_forms as forms;
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// A clean title prefill from a file name.
@@ -123,5 +124,112 @@ mod tests {
         assert_eq!(b.advance("{}".into()), Some(1));
         assert_eq!(b.advance("{}".into()), None);
         assert!(b.all_filled());
+    }
+}
+
+/// What the app's upload screen collected. `upload_form_fields` turns it into
+/// the form fields the server's upload endpoints take (direct upload and the
+/// chunked upload's finish request use the same ones).
+#[derive(uniffi::Record, Clone, Debug, Default)]
+pub struct UploadFormValues {
+    pub title: String,
+    pub description: String,
+    pub category_id: Option<i64>,
+    pub category_name: String,
+    pub tags: String,
+    pub is_adult: bool,
+    pub visibility: String,
+    pub comments_enabled: bool,
+    pub downloads_enabled: bool,
+    pub auto_ai: bool,
+    pub publish_at: Option<String>,
+    pub check_site_duplicates: bool,
+    /// From the staged-thumbnail call: a custom thumbnail for a video.
+    pub thumbnail_token: Option<String>,
+    /// Subcategories of the main category, by name (new ones are made).
+    pub subcategory_names: Vec<String>,
+    /// More categories the post is also listed in, by name.
+    pub extra_category_names: Vec<String>,
+    /// Where the media came from; a YouTube link also imports its comments,
+    /// description and chapters.
+    pub source_url: String,
+}
+
+/// The upload form fields for `values`.
+#[uniffi::export]
+pub fn upload_form_fields(values: UploadFormValues) -> HashMap<String, String> {
+    let b = |v: bool| if v { "true" } else { "false" }.to_string();
+    let mut form: HashMap<String, String> = [
+        ("title", values.title),
+        ("description", values.description),
+        ("category_name", values.category_name),
+        ("tags", values.tags),
+        ("is_adult", b(values.is_adult)),
+        ("visibility", values.visibility),
+        ("comments_enabled", b(values.comments_enabled)),
+        ("downloads_enabled", b(values.downloads_enabled)),
+        ("auto_ai", b(values.auto_ai)),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    if let Some(id) = values.category_id {
+        form.insert("category_id".into(), id.to_string());
+    }
+    if let Some(at) = values.publish_at.filter(|s| !s.is_empty()) {
+        form.insert("publish_at".into(), at);
+    }
+    if values.check_site_duplicates {
+        form.insert("check_site_duplicates".into(), "true".into());
+    }
+    if let Some(t) = values.thumbnail_token.filter(|s| !s.is_empty()) {
+        form.insert("thumbnail_token".into(), t);
+    }
+    let list = |names: Vec<String>| -> Option<String> {
+        let names: Vec<String> = names.iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        (!names.is_empty()).then(|| serde_json::to_string(&names).unwrap_or_default())
+    };
+    if let Some(j) = list(values.subcategory_names) {
+        form.insert("subcategory_names_json".into(), j);
+    }
+    if let Some(j) = list(values.extra_category_names) {
+        form.insert("extra_category_names_json".into(), j);
+    }
+    let source = values.source_url.trim();
+    if !source.is_empty() {
+        form.insert("source_url".into(), source.to_string());
+    }
+    form
+}
+
+#[cfg(test)]
+mod upload_form_tests {
+    use super::*;
+
+    #[test]
+    fn upload_form_matches_the_old_swift_mapping() {
+        let f = upload_form_fields(UploadFormValues {
+            title: "T".into(),
+            category_id: Some(7),
+            visibility: "public".into(),
+            comments_enabled: true,
+            check_site_duplicates: true,
+            publish_at: Some(String::new()),
+            thumbnail_token: Some("ab12".into()),
+            subcategory_names: vec![" Fan art ".into(), "  ".into()],
+            source_url: " https://youtu.be/x \n".into(),
+            ..Default::default()
+        });
+        assert_eq!(f["title"], "T");
+        assert_eq!(f["category_id"], "7");
+        assert_eq!(f["is_adult"], "false");
+        assert_eq!(f["comments_enabled"], "true");
+        assert_eq!(f["check_site_duplicates"], "true");
+        assert_eq!(f["thumbnail_token"], "ab12");
+        assert_eq!(f["subcategory_names_json"], r#"["Fan art"]"#);
+        assert_eq!(f["source_url"], "https://youtu.be/x");
+        assert!(!f.contains_key("publish_at"));
+        assert!(!f.contains_key("extra_category_names_json"));
+        assert_eq!(f.len(), 14);
     }
 }

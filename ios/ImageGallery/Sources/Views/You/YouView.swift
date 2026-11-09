@@ -137,7 +137,7 @@ struct YouView: View {
                 row(8, "Status", "waveform.path.ecg") { SiteStatusView() }
                 row(9, "Settings", "gearshape") { SettingsView() }
                 if user.siteOwner == true {
-                    row(10, "Admin", "shield.lefthalf.filled") { AdminUsersView() }
+                    row(10, "Admin", "shield.lefthalf.filled") { AdminHomeView() }
                 }
                 Button(role: .destructive) {
                     Task { await session.logout() }

@@ -65,7 +65,7 @@ where
     let key = format!("{}?{}", req.path, q.join("&"));
     let ttl = std::time::Duration::from_secs(ttl_secs);
     if let Some((_, html)) = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(at, _)| at.elapsed() < ttl) {
-        return Ok(Reply::html(html.clone()).header("Cache-Control", "private, no-cache"));
+        return Ok(Reply::html(html.clone()).header("Cache-Control", page_cache_control(&req)));
     }
     let r = f(req).await?;
     if r.status == 200 {
@@ -288,7 +288,14 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
             }
         }
     };
-    Reply::html(page.into_string()).header("Cache-Control", "private, no-cache")
+    // A prefetched page may be reused for 10 s: Chromium keeps speculation
+    // prefetches in its own cache, but Firefox/Safari (site.js hover
+    // prefetch) only get the click from the HTTP cache.
+    Reply::html(page.into_string()).header("Cache-Control", page_cache_control(req))
+}
+
+fn page_cache_control(req: &Req) -> &'static str {
+    if is_prefetch(req) { "private, max-age=10" } else { "private, no-cache" }
 }
 
 /// A speculative load: Chromium's speculation rules and `<link

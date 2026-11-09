@@ -379,6 +379,37 @@
     });
   }
 
+  // ---- instant navigation where speculation rules aren't supported ----
+  // Firefox and Safari: fetch a page when the pointer rests on its link (or a
+  // finger touches it) so the click is served from the HTTP cache. The
+  // server marks these replies `max-age=10` and skips counting the view.
+  // Same exclusions as SPECULATION_RULES in pages/mod.rs.
+  if (!(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports("speculationrules"))) {
+    const SKIP = /^\/(api|logout|login|upload|settings|admin|studio|messages|notifications|feed|site)(\/|$|\?)/;
+    const warmed = new Set();
+    let hoverTimer = 0;
+    const target = (e) => {
+      const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a || a.origin !== location.origin || a.hasAttribute("download") || a.target === "_blank" || a.closest("[data-no-prefetch]")) return null;
+      if (SKIP.test(a.pathname)) return null;
+      const url = a.href.split("#")[0];
+      return url === location.href.split("#")[0] ? null : url;
+    };
+    const warm = (url) => {
+      if (!url || warmed.has(url) || warmed.size >= 40) return;
+      warmed.add(url);
+      fetch(url, { credentials: "same-origin", headers: { Purpose: "prefetch" }, priority: "low" }).catch(() => warmed.delete(url));
+    };
+    document.addEventListener("pointerover", (e) => {
+      if (e.pointerType === "touch") return;
+      const url = target(e);
+      clearTimeout(hoverTimer);
+      if (url) hoverTimer = setTimeout(() => warm(url), 100);
+    }, { passive: true });
+    document.addEventListener("pointerout", () => clearTimeout(hoverTimer), { passive: true });
+    document.addEventListener("touchstart", (e) => warm(target(e)), { passive: true });
+  }
+
   // A prefetched watch page skipped counting its view; count it now that
   // it's really open.
   const cv = $("#count-view");

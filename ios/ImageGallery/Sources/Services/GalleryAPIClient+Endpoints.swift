@@ -360,38 +360,28 @@ extension GalleryAPIClient {
         var sourceURL: String = ""
     }
 
-    /// Internal, not private -- `BackgroundUploadManager` (which does the
-    /// actual byte transfer now, see its header comment) builds the exact
-    /// same field mapping for both the direct and chunked-finish requests,
-    /// and reuses this rather than a second copy of the field-name mapping.
+    /// Internal, not private -- `BackgroundUploadManager` builds the same
+    /// fields for both the direct and chunked-finish requests. The mapping
+    /// itself lives in Rust (`upload_form_fields` in rust/core/src/forms.rs).
     func uploadForm(_ fields: UploadFields) -> [String: String] {
-        var form: [String: String] = [
-            "title": fields.title,
-            "description": fields.description,
-            "category_name": fields.categoryName,
-            "tags": fields.tags,
-            "is_adult": String(fields.isAdult),
-            "visibility": fields.visibility,
-            "comments_enabled": String(fields.commentsEnabled),
-            "downloads_enabled": String(fields.downloadsEnabled),
-            "auto_ai": String(fields.autoAI),
-        ]
-        if let categoryId = fields.categoryId { form["category_id"] = String(categoryId) }
-        if let publishAt = fields.publishAt, !publishAt.isEmpty { form["publish_at"] = publishAt }
-        if fields.checkSiteDuplicates { form["check_site_duplicates"] = "true" }
-        if let token = fields.thumbnailToken, !token.isEmpty { form["thumbnail_token"] = token }
-        let subs = fields.subcategoryNames.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        if !subs.isEmpty, let json = Self.jsonList(subs) { form["subcategory_names_json"] = json }
-        let extras = fields.extraCategoryNames.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        if !extras.isEmpty, let json = Self.jsonList(extras) { form["extra_category_names_json"] = json }
-        let source = fields.sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !source.isEmpty { form["source_url"] = source }
-        return form
-    }
-
-    /// A JSON array of strings, as the upload form's *_json fields take.
-    static func jsonList(_ items: [String]) -> String? {
-        (try? JSONEncoder().encode(items)).flatMap { String(data: $0, encoding: .utf8) }
+        uploadFormFields(values: UploadFormValues(
+            title: fields.title,
+            description: fields.description,
+            categoryId: fields.categoryId.map { Int64($0) },
+            categoryName: fields.categoryName,
+            tags: fields.tags,
+            isAdult: fields.isAdult,
+            visibility: fields.visibility,
+            commentsEnabled: fields.commentsEnabled,
+            downloadsEnabled: fields.downloadsEnabled,
+            autoAi: fields.autoAI,
+            publishAt: fields.publishAt,
+            checkSiteDuplicates: fields.checkSiteDuplicates,
+            thumbnailToken: fields.thumbnailToken,
+            subcategoryNames: fields.subcategoryNames,
+            extraCategoryNames: fields.extraCategoryNames,
+            sourceUrl: fields.sourceURL
+        ))
     }
 
     /// Pre-submit AI autofill preview -- mirrors web's dedicated "Analyze"

@@ -516,12 +516,20 @@ private struct PlayerStage: View {
         if !clock.isPaused { player.rate = rate > 0 ? rate : speed }
     }
 
+    /// The playing video's frame rate, 0 when unknown. AVPlayer reports it
+    /// per track (HLS included); Rust snaps it to the usual rates.
+    private var videoFrameRate: Double {
+        let track = player.currentItem?.tracks.first { $0.assetTrack?.mediaType == .video }
+        let rate = Double(track?.currentVideoFrameRate ?? 0)
+        return rate > 0 ? playerEstimateFps(frames: rate * 10, seconds: 10) : 0
+    }
+
     /// One frame back or forward while paused.
     private func stepFrame(_ direction: Int) {
         if let item = player.currentItem, direction > 0 ? item.canStepForward : item.canStepBackward {
             item.step(byCount: direction)
         } else {
-            let frame = playerFrameSeconds(fps: 0)
+            let frame = playerFrameSeconds(fps: videoFrameRate)
             let target = max(0, clock.time + Double(direction) * frame)
             player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
