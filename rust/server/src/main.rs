@@ -84,6 +84,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}/viewing", post(ma::viewing_heartbeat))
         .route("/api/media/{media_id}/view", post(ma::record_view))
         .route("/api/projects", get(projects::list))
+        .route("/altstore.json", get(projects::altstore))
         .route("/api/media/{media_id}/bookmark", post(ma::bookmark_media))
         .route("/api/media/{media_id}/comments", post(ma::add_comment))
         .route("/api/media/{media_id}/react", post(ma::react_to_media))

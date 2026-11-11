@@ -96,3 +96,65 @@ pub async fn download(req: Req) -> R<Reply> {
     let headers = [("Content-Disposition", format!("attachment; filename=\"{name}\"")), ("Cache-Control", "private, max-age=0, no-cache".to_string())];
     file_reply(&req, &path, ctype, &headers, true).await
 }
+
+/// AltStore / sideloading-store details per mirrored app (`<app>-<platform>`):
+/// (name, developer subtitle, description, tint, minimum OS).
+const STORE: &[(&str, &str, &str, &str, &str, Option<&str>)] = &[
+    ("lumisound-ios", "Lumisound", "Music player with the Rust audio engine, cloud library and Lumisound Radio.",
+     "Lumisound is a full-featured music player: its own Rust audio engine (gapless, Smart Crossfade with beat-matching, pitch and speed, 10-band EQ, spatial audio), a personal cloud library, Lumisound Radio, Aria lyrics and Music Haptics.",
+     "EC4079", Some("26.0")),
+    ("lumisound-tvos", "Lumisound TV", "Lumisound for Apple TV.", "Your Lumisound library and cloud music on the big screen.", "EC4079", None),
+    ("nyxframe-ios", "Nyxframe", "The Nyxframe gallery as a native app.", "Browse, watch and upload to Nyxframe with the swipe feed and the cinema player.", "7C5CFF", None),
+    ("nyxframe-tvos", "Nyxframe TV", "Nyxframe for Apple TV.", "The Nyxframe gallery and player on Apple TV.", "7C5CFF", None),
+    ("pixelboost-ios", "PixelBoost", "On-device photo upscaling and editing.", "Upscale and edit photos on your iPhone with PixelBoost's own neural engine.", "22C55E", None),
+    ("swarmpanel-ios", "SwarmPanel", "Dashboard for a Discord music bot swarm.", "Watch and control a swarm of Discord music bots: live status, queues and controls.", "38BDF8", None),
+    ("swarmpanel-tvos", "SwarmPanel TV", "SwarmPanel for Apple TV.", "The SwarmPanel live wall on Apple TV.", "38BDF8", None),
+];
+
+/// GET /altstore.json: one AltStore-format source for every app in the build
+/// mirror (Signulous, AltStore, SideStore, Feather...). The GitHub repos are
+/// private, so the old per-repo source (raw.githubusercontent + release
+/// assets) can't be read by those stores any more; this one is public and
+/// follows the mirror, i.e. every successful build within a minute.
+pub async fn altstore(req: Req) -> R<Reply> {
+    let origin = req.origin();
+    let m = manifest().await;
+    let apps = m["apps"].as_object().cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    for (id, name, subtitle, description, tint, min_os) in STORE {
+        let Some(e) = apps.get(*id) else { continue };
+        let Some(bundle) = e["bundle_id"].as_str() else { continue };
+        let (app, platform) = id.split_once('-').unwrap_or((id, "ios"));
+        let version = e["version"].as_str().unwrap_or("1.0").to_string();
+        let build = e["build"].as_str().map(str::to_string);
+        let date = e["built_at"].as_str().unwrap_or_default().to_string();
+        let size = e["size"].as_u64().unwrap_or(0);
+        // The file name carries the build so stores see each new build as an update.
+        let download = format!("{origin}/api/projects/{app}/download?platform={platform}&v={}", e["sha256"].as_str().map(|s| &s[..12.min(s.len())]).unwrap_or(""));
+        let mut v = serde_json::json!({
+            "version": version, "date": date, "downloadURL": download, "size": size,
+            "localizedDescription": match &build { Some(b) => format!("Build {b}"), None => format!("Version {version}") },
+        });
+        if let Some(b) = &build {
+            v["buildVersion"] = Value::String(b.clone());
+        }
+        if let Some(os) = min_os {
+            v["minOSVersion"] = Value::String(os.to_string());
+        }
+        out.push(serde_json::json!({
+            "name": name, "bundleIdentifier": bundle, "developerName": "HollowHeavenXR", "subtitle": subtitle,
+            "localizedDescription": description, "iconURL": format!("{origin}/site/img/{app}.png"), "tintColor": tint,
+            "category": if app == "lumisound" { "entertainment" } else if app == "pixelboost" { "photo-video" } else { "utilities" },
+            "screenshotURLs": [],
+            // Legacy (AltStore 1.x / Signulous) fields alongside `versions`.
+            "version": v["version"], "versionDate": v["date"], "versionDescription": v["localizedDescription"], "downloadURL": v["downloadURL"], "size": size,
+            "versions": [v],
+        }));
+    }
+    let src = serde_json::json!({
+        "name": "Xenus Apps", "identifier": "studio.xenusanimations.apps", "subtitle": "Lumisound, Nyxframe, PixelBoost and SwarmPanel",
+        "sourceURL": format!("{origin}/altstore.json"), "website": format!("{origin}/other-projects"),
+        "iconURL": format!("{origin}/site/img/nyxframe.png"), "tintColor": "7C5CFF", "apps": out, "news": [],
+    });
+    Ok(Reply::ok(src).header("Cache-Control", "public, max-age=60"))
+}
