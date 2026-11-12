@@ -16,9 +16,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 
 FROM alpine:3.20
-RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip ca-certificates tzdata python3 \
- && wget -q -O /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
- && chmod +x /usr/local/bin/yt-dlp
+# yt-dlp from pip (so plugins load) with the bgutil PO-token plugin, and
+# Bun as its JavaScript runtime: YouTube's signed-in / age-restricted
+# videos need both (n-challenge + GVS PO token). The token server is the
+# bgutil provider already running on the host (:4416, host network).
+RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip ca-certificates tzdata python3 libstdc++ libgcc \
+ && python3 -m venv /opt/ytdlp \
+ && /opt/ytdlp/bin/pip install --no-cache-dir -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider \
+ && ln -s /opt/ytdlp/bin/yt-dlp /usr/local/bin/yt-dlp \
+ && wget -q -O /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64-musl.zip \
+ && unzip -q /tmp/bun.zip -d /tmp && mv /tmp/bun-linux-x64-musl/bun /usr/local/bin/bun && rm -rf /tmp/bun.zip /tmp/bun-linux-x64-musl \
+ && printf '%s\n' '--js-runtimes bun' '--extractor-args youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416' > /etc/yt-dlp.conf \
+ && yt-dlp --version && bun --version
 COPY --from=build /nyxframe /usr/local/bin/nyxframe
 EXPOSE 8788
 CMD ["nyxframe"]

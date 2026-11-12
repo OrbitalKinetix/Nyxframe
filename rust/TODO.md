@@ -113,3 +113,5 @@ Playlist imports (server/src/playlists.rs, /upload/playlists, /api/playlists*)
 - [x] Source link per imported video = https://www.youtube.com/watch?v=<id> (test checks it parses back and passes normalize_source_url)
 - [x] Duplicate check always on for imports: same YouTube video or same file (sha256) already on the site -> not posted (own copy = linked "done", someone else's = "skipped")
 - [x] Uploads (web + app): videos now get exact duplicate matches (same sha256 / same YouTube id) in possible_duplicates / possible_site_duplicates, at Analyze and after upload; site check defaults on
+- [x] Age-restricted / signed-in YouTube videos failed ("age-restricted", "n challenge solving failed", "JS runtimes: none"): image now has yt-dlp from pip + bgutil PO-token plugin (host provider :4416) + Bun (musl) as JS runtime, set in /etc/yt-dlp.conf; daily update via pip. Verified on wkyM2VyxqnY (Nekopara Vol 0 Ep 4)
+- [x] Restart: imports left "downloading" go back to the queue on the first pass (was 2 h), partial files removed

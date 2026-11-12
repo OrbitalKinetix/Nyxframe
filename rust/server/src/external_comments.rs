@@ -296,7 +296,17 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     let due = LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed() > Duration::from_secs(86_400));
     if due {
         *LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
-        let _ = tokio::time::timeout(Duration::from_secs(120), tokio::process::Command::new("yt-dlp").arg("-U").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()).await;
+        // The image installs yt-dlp with pip (plugins need it), where -U can't update.
+        let mut up = if std::path::Path::new("/opt/ytdlp/bin/pip").exists() {
+            let mut c = tokio::process::Command::new("/opt/ytdlp/bin/pip");
+            c.args(["install", "--no-cache-dir", "-q", "-U", "yt-dlp[default]", "bgutil-ytdlp-pot-provider"]);
+            c
+        } else {
+            let mut c = tokio::process::Command::new("yt-dlp");
+            c.arg("-U");
+            c
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(300), up.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()).await;
     }
     let rows = app
         .db

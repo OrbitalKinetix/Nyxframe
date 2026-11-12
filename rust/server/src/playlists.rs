@@ -420,8 +420,16 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     if crate::jobs::io_stalled() {
         return None;
     }
-    // Videos left "downloading" by a restart go back in the queue.
-    let _ = app.db.exec("UPDATE playlist_import_items SET status='pending' WHERE status='downloading' AND updated_at < now() - interval '2 hours'", &[]).await;
+    // Videos left "downloading" by a restart go back in the queue: right
+    // away on this process's first pass (nothing of ours can be running
+    // yet), else only when clearly stuck.
+    static BOOTED: AtomicBool = AtomicBool::new(false);
+    let first = !BOOTED.swap(true, Ordering::SeqCst);
+    let stuck = if first { "status='downloading'" } else { "status='downloading' AND updated_at < now() - interval '2 hours'" };
+    let _ = app.db.exec(&format!("UPDATE playlist_import_items SET status='pending' WHERE {stuck}"), &[]).await;
+    if first {
+        remove_leftovers(&format!("{}/_playlist_downloads", crate::serve::staging_dir(&app)), "pl").await;
+    }
     let due = app
         .db
         .all(
