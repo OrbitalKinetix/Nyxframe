@@ -14,6 +14,14 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.52.0",
+          "date": "2026-11-12T06:34:59Z",
+          "downloadURL": "https://github.com/HollowHeavenXR/Nyxframe/releases/download/ios%2Fv1.52.0/ImageGallery-1.52.0-unsigned.ipa",
+          "localizedDescription": "See release notes on GitHub.",
+          "size": 3580997,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.51.0",
           "date": "2026-11-09T00:58:38Z",
           "downloadURL": "https://github.com/HollowHeavenXR/Nyxframe/releases/download/ios%2Fv1.51.0/ImageGallery-1.51.0-unsigned.ipa",
