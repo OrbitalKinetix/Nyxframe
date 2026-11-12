@@ -115,3 +115,14 @@ Playlist imports (server/src/playlists.rs, /upload/playlists, /api/playlists*)
 - [x] Uploads (web + app): videos now get exact duplicate matches (same sha256 / same YouTube id) in possible_duplicates / possible_site_duplicates, at Analyze and after upload; site check defaults on
 - [x] Age-restricted / signed-in YouTube videos failed ("age-restricted", "n challenge solving failed", "JS runtimes: none"): image now has yt-dlp from pip + bgutil PO-token plugin (host provider :4416) + Bun (musl) as JS runtime, set in /etc/yt-dlp.conf; daily update via pip. Verified on wkyM2VyxqnY (Nekopara Vol 0 Ep 4)
 - [x] Restart: imports left "downloading" go back to the queue on the first pass (was 2 h), partial files removed
+
+## 2026-11-12 playlist imports, round 2 (scripts/pg_playlist_imports_v2.sql, applied)
+- [x] Every entered URL stays saved: Remove archives (Saved playlists: restore / delete for good); adding a saved link again restores it without re-downloading what it did
+- [x] Hourly checks by default; per-playlist schedule 15 min - 24 h, next-check time, "Check all now"
+- [x] Channels: @handle, /channel/UC…, /c/…, /user/… import the channel's uploads (/videos)
+- [x] Filters: skip Shorts, shortest/longest, title must include / skip words; changing them re-filters queued and filter-skipped videos
+- [x] Title cleanup: phrases removed from imported titles (stray separators trimmed, never empty)
+- [x] Auto-collection: posts also go in a collection named after the playlist (made on first post)
+- [x] Notifications to the importer per pass ("Vol 1: 3 new videos posted, 1 video failed"), kind playlist_import, push too; can be turned off
+- [x] Per-video: Next (front of queue), Skip, Retry/Import; queue order = priority, attempts, age
+- [x] Website + iPhone (core: restore/delete-forever/check-all/item actions + new settings fields)

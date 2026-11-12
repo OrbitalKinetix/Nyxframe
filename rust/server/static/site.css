@@ -1288,3 +1288,6 @@ details.ext-desc > div { margin-top: 8px; white-space: pre-wrap; color: var(--te
 .pl-v-done .pl-badge { color: var(--text); background: color-mix(in srgb, var(--accent) 22%, var(--bg2)); }
 .pl-v-downloading .pl-badge { color: var(--text); }
 .pl-v-failed .pl-badge { color: #f87171; }
+.pl-card.saved { opacity: .8; }
+.pl-vacts { display: inline-flex; gap: 10px; margin-left: auto; }
+.pl-vacts .link { font-size: 12px; }

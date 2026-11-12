@@ -74,6 +74,7 @@
 
   // ---- notifications bell + unread dots ----
   const noteText = (n) => {
+    if (n.kind === "playlist_import") return { text: n.preview || "Your playlist import has news.", href: n.media_id ? `/media/${n.media_id}` : "/upload/playlists" };
     const who = n.actor_display_name || n.actor_username || "Someone";
     const what = { like: "liked your post", comment: "commented on your post", reply: "replied to your comment", follow: "started following you", friend_request: "sent you a friend request", friend_accept: "accepted your friend request", message: "sent you a message", mention: "mentioned you", upload: "posted something new", saved_search: "matched one of your saved searches", reaction: "reacted to your post" }[n.kind] || "sent you an update";
     const href = n.media_id ? `/media/${n.media_id}` : n.kind === "message" ? `/messages?user=${n.actor_id}` : /^friend/.test(n.kind) ? "/friends" : n.actor_username ? `/users/${n.actor_username}` : "/notifications";
@@ -468,6 +469,15 @@
       f.is_adult.checked = !!(p && p.is_adult);
       f.comments_enabled.checked = p ? p.comments_enabled !== false : true;
       f.downloads_enabled.checked = p ? p.downloads_enabled !== false : true;
+      f.check_every_minutes.value = String(p ? p.check_every_minutes || 60 : 60);
+      f.skip_shorts.checked = !!(p && p.skip_shorts);
+      f.min_minutes.value = p && p.min_seconds ? Math.round(p.min_seconds / 60) : "";
+      f.max_minutes.value = p && p.max_seconds ? Math.round(p.max_seconds / 60) : "";
+      f.include_words.value = p ? (p.include_words || []).join(", ") : "";
+      f.exclude_words.value = p ? (p.exclude_words || []).join(", ") : "";
+      f.title_remove.value = p ? (p.title_remove || []).join(", ") : "";
+      f.add_to_collection.checked = !!(p && p.add_to_collection);
+      f.notify_owner.checked = p ? p.notify_owner !== false : true;
       check();
     };
     const setEditing = (p) => {
@@ -494,6 +504,12 @@
       const body = {
         category_names: clean(catVals()), subcategory_names: clean(subVals()), tags: f.tags.value, visibility: f.visibility.value,
         is_adult: f.is_adult.checked, comments_enabled: f.comments_enabled.checked, downloads_enabled: f.downloads_enabled.checked,
+        check_every_minutes: Number(f.check_every_minutes.value) || 60,
+        skip_shorts: f.skip_shorts.checked,
+        min_seconds: f.min_minutes.value ? Math.round(Number(f.min_minutes.value) * 60) : null,
+        max_seconds: f.max_minutes.value ? Math.round(Number(f.max_minutes.value) * 60) : null,
+        include_words: f.include_words.value, exclude_words: f.exclude_words.value, title_remove: f.title_remove.value,
+        add_to_collection: f.add_to_collection.checked, notify_owner: f.notify_owner.checked,
       };
       go.disabled = true;
       const label = go.innerHTML;
@@ -507,7 +523,7 @@
         } else {
           if (!f.url.value.trim()) throw new Error("Paste a YouTube playlist link.");
           const d = await api("/api/playlists", { json: { ...body, url: f.url.value.trim(), import_existing: f.import_existing.checked } });
-          toast(`“${d.title || "Playlist"}” added: ${d.videos} video${d.videos === 1 ? "" : "s"} found. The server takes it from here, so you can leave this page.`);
+          toast(`“${d.title || "Playlist"}” ${d.restored ? "restored" : "added"}: ${d.videos} video${d.videos === 1 ? "" : "s"} found, ${d.queued} queued. The server takes it from here, so you can leave this page.`);
           fill(null);
           if (d.playlist) open.add(d.playlist.id);
         }
@@ -519,18 +535,43 @@
 
     const counts = (p) => [["done", "posted"], ["pending", "waiting"], ["failed", "failed"], ["skipped", "skipped"]]
       .map(([k, l]) => (Number(p[`${k}_count`]) ? `<span class="pl-n pl-${k}">${Number(p[`${k}_count`])} ${l}</span>` : "")).join("");
+    const EVERY = { 15: "every 15 min", 30: "every 30 min", 60: "hourly", 180: "every 3 h", 360: "every 6 h", 720: "every 12 h", 1440: "daily" };
+    const until = (ts) => {
+      if (!ts) return "";
+      const t = Date.parse(String(ts).replace(" ", "T") + (/[zZ+]/.test(String(ts).slice(19)) ? "" : "Z")), m = Math.round((t - Date.now()) / 60000);
+      return m <= 1 ? "any minute" : m < 60 ? `in ${m} min` : `in ${Math.round(m / 60)} h`;
+    };
+    const filterLine = (p) => [
+      p.skip_shorts && "no Shorts",
+      p.min_seconds && `≥ ${Math.round(p.min_seconds / 60)} min`,
+      p.max_seconds && `≤ ${Math.round(p.max_seconds / 60)} min`,
+      (p.include_words || []).length && `must have: ${(p.include_words || []).map(esc).join(", ")}`,
+      (p.exclude_words || []).length && `skips: ${(p.exclude_words || []).map(esc).join(", ")}`,
+      (p.title_remove || []).length && "title cleanup",
+      p.add_to_collection && (p.collection_id ? `<a href="/collections/${p.collection_id}">collection</a>` : "collection"),
+    ].filter(Boolean).join(" · ");
     const card = (p) => {
       const cats = (p.category_names || []).map(esc).join(", ");
       const subs = (p.subcategory_names || []).map(esc).join(" › ");
+      const kind = p.source_kind === "channel" ? "Channel" : "Playlist";
+      if (p.archived_at) {
+        return `<article class="pl-card saved" data-id="${p.id}">
+          <div class="pl-top"><div class="grow"><h4><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title || "YouTube playlist")}</a></h4>
+            <p class="dim small">${kind} · ${cats} · removed ${ago(p.archived_at)} · ${Number(p.done_count) || 0} posted</p></div></div>
+          <div class="row-actions"><button class="btn sm" data-pl="restore">Restore</button><button class="btn sm danger" data-pl="forget">Delete for good</button></div>
+        </article>`;
+      }
       const state = !p.enabled ? '<span class="pl-state off">Paused</span>' : Number(p.pending_count) ? '<span class="pl-state on">Importing</span>' : '<span class="pl-state">Watching</span>';
+      const fl = filterLine(p);
       return `<article class="pl-card" data-id="${p.id}">
         <div class="pl-top">
           <div class="grow"><h4><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title || "YouTube playlist")}</a></h4>
-            <p class="dim small">${cats}${subs ? ` › ${subs}` : ""} · ${esc(p.visibility)}</p></div>
+            <p class="dim small">${kind} · ${cats}${subs ? ` › ${subs}` : ""} · ${esc(p.visibility)}</p>
+            ${fl ? `<p class="dim small">${fl}</p>` : ""}</div>
           ${state}
         </div>
         <div class="pl-counts">${counts(p) || '<span class="dim small">No videos yet</span>'}</div>
-        <p class="dim small">${p.last_checked_at ? `Checked ${ago(p.last_checked_at)}` : "Not checked yet"}${p.last_error ? ` · <span class="pl-errtext">${esc(p.last_error)}</span>` : ""}</p>
+        <p class="dim small">Checked ${EVERY[p.check_every_minutes] || "hourly"}${p.last_checked_at ? ` · last ${ago(p.last_checked_at)}` : " · not checked yet"}${p.enabled && p.next_check_at ? ` · next ${until(p.next_check_at)}` : ""}${p.last_error ? ` · <span class="pl-errtext">${esc(p.last_error)}</span>` : ""}</p>
         <div class="row-actions">
           <button class="btn sm" data-pl="videos">${open.has(p.id) ? "Hide videos" : "Videos"}</button>
           <button class="btn sm" data-pl="check">Check now</button>
@@ -546,21 +587,39 @@
       const d = await api(`/api/playlists/${p.id}/items`);
       box.innerHTML = d.items.length ? `<ol class="pl-videos">${d.items.map((it) => `<li class="pl-v-${esc(it.status)}">
           <span class="pl-badge">${STATUS[it.status] || esc(it.status)}</span>
+          ${it.duration ? `<span class="dim small">${Math.floor(it.duration / 60)}:${String(Math.round(it.duration % 60)).padStart(2, "0")}</span>` : ""}
           ${it.media_id ? `<a href="/media/${it.media_id}">${esc(it.media_title || it.title || it.video_id)}</a>` : `<a href="https://www.youtube.com/watch?v=${esc(it.video_id)}" target="_blank" rel="noopener">${esc(it.title || it.video_id)}</a>`}
           ${it.error && it.status !== "done" ? `<small class="dim">${esc(it.error)}${it.status === "pending" && it.retry_at ? ` · retrying ${ago(it.retry_at).replace(" ago", "") === "just now" ? "soon" : "later"}` : ""}</small>` : ""}
+          <span class="pl-vacts">${[
+            it.status === "pending" && ["front", "Next"],
+            ["pending", "failed"].includes(it.status) && ["skip", "Skip"],
+            ["failed", "skipped"].includes(it.status) && ["retry", it.status === "skipped" ? "Import" : "Retry"],
+          ].filter(Boolean).map(([a, l]) => `<button class="link" data-vid="${esc(it.video_id)}" data-act="${a}">${l}</button>`).join("")}</span>
         </li>`).join("")}</ol>` : '<p class="dim small">No videos yet.</p>';
     };
     async function load() {
       const d = await api("/api/playlists");
       playlists = d.playlists || [];
-      $("#pl-count").textContent = playlists.length ? String(playlists.length) : "";
-      list.innerHTML = playlists.length ? playlists.map(card).join("") : '<div class="empty small"><p>No playlists yet. Paste a playlist link on the left to start.</p></div>';
+      const active = playlists.filter((p) => !p.archived_at), saved = playlists.filter((p) => p.archived_at);
+      $("#pl-count").textContent = active.length ? String(active.length) : "";
+      list.innerHTML = active.length ? active.map(card).join("") : '<div class="empty small"><p>No playlists yet. Paste a playlist or channel link to start.</p></div>';
+      $("#pl-saved-wrap").hidden = !saved.length;
+      $("#pl-saved-count").textContent = saved.length ? String(saved.length) : "";
+      $("#pl-saved").innerHTML = saved.map(card).join("");
       await Promise.all(playlists.filter((p) => open.has(p.id)).map((p) => loadItems(p, $(`.pl-card[data-id="${p.id}"] .pl-items`)).catch(() => {})));
       // Refresh while something is importing.
       clearTimeout(timer);
-      if (playlists.some((p) => p.enabled && (Number(p.pending_count) || !p.last_checked_at))) timer = setTimeout(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
+      if (active.some((p) => p.enabled && (Number(p.pending_count) || !p.last_checked_at))) timer = setTimeout(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
     }
-    list.addEventListener("click", guard(async (e) => {
+    const onClick = guard(async (e) => {
+      const v = e.target.closest("[data-act]");
+      if (v) {
+        const el = v.closest(".pl-card");
+        await api(`/api/playlists/${el.dataset.id}/items/${encodeURIComponent(v.dataset.vid)}`, { json: { action: v.dataset.act } });
+        toast({ front: "It's next in line.", skip: "Skipped.", retry: "Queued again." }[v.dataset.act]);
+        await load();
+        return;
+      }
       const b = e.target.closest("[data-pl]");
       if (!b) return;
       const el = b.closest(".pl-card"), p = playlists.find((x) => String(x.id) === el.dataset.id);
@@ -575,15 +634,27 @@
       }
       if (act === "edit") { setEditing(p); return; }
       if (act === "remove") {
-        if (!confirm(`Stop importing “${p.title || "this playlist"}”? Videos already posted stay.`)) return;
+        if (!confirm(`Stop importing “${p.title || "this playlist"}”? It stays under Saved playlists, and videos already posted stay.`)) return;
         await api(`/api/playlists/${p.id}`, { method: "DELETE" });
         if (editing && editing.id === p.id) setEditing(null);
+      }
+      if (act === "restore") { await api(`/api/playlists/${p.id}`, { method: "PATCH", json: { archived: false } }); toast("Restored. It's checked for new videos now."); }
+      if (act === "forget") {
+        if (!confirm(`Delete “${p.title || "this playlist"}” for good? Posts already made stay.`)) return;
+        await api(`/api/playlists/${p.id}?forever=1`, { method: "DELETE" });
       }
       if (act === "toggle") await api(`/api/playlists/${p.id}`, { method: "PATCH", json: { enabled: !p.enabled } });
       if (act === "check" || act === "retry") {
         await api(`/api/playlists/${p.id}/check`, { json: { retry_failed: act === "retry" } });
         toast(act === "retry" ? "Failed videos will be tried again." : "Checking the playlist now.");
       }
+      await load();
+    });
+    list.addEventListener("click", onClick);
+    $("#pl-saved").addEventListener("click", onClick);
+    $("#pl-check-all").addEventListener("click", guard(async () => {
+      const d = await api("/api/playlists/check-all", { json: {} });
+      toast(`Checking ${d.playlists} playlist${d.playlists === 1 ? "" : "s"} now.`);
       await load();
     }));
     load().catch((x) => { list.innerHTML = `<p class="err">${esc(x.message)}</p>`; });

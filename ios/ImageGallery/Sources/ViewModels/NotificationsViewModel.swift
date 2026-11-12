@@ -61,6 +61,7 @@ final class NotificationsViewModel: ObservableObject {
         case "reaction": return "\(name) reacted to your post."
         case "message": return "\(name) sent you a message."
         case "saved_search": return item.preview ?? "A new post matches one of your saved searches."
+        case "playlist_import": return item.preview ?? "Your playlist import has news."
         default: return "\(name) did something."
         }
     }

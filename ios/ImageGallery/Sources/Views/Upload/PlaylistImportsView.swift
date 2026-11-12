@@ -25,6 +25,15 @@ struct PlaylistImportsView: View {
     @State private var isAdult = false
     @State private var commentsEnabled = true
     @State private var downloadsEnabled = true
+    @State private var checkEvery: Int64 = 60
+    @State private var skipShorts = false
+    @State private var minMinutes = ""
+    @State private var maxMinutes = ""
+    @State private var includeWords = ""
+    @State private var excludeWords = ""
+    @State private var titleRemove = ""
+    @State private var addToCollection = false
+    @State private var notifyOwner = true
     @State private var isSaving = false
     @State private var expanded: Set<Int64> = []
     @State private var items: [Int64: [PlaylistImportItem]] = [:]
@@ -43,7 +52,7 @@ struct PlaylistImportsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                NyxMasthead(kicker: "Submission · \(Nyx.dateline())", title: "Playlists", subtitle: "Follow a YouTube playlist. Its videos are posted with their own titles, and new ones are picked up every 30 minutes.", size: 40) { EmptyView() }
+                NyxMasthead(kicker: "Submission · \(Nyx.dateline())", title: "Playlists", subtitle: "Follow a YouTube playlist or channel. Videos are posted with their own titles, and each one is checked for new videos on its schedule. Every link you add stays saved.", size: 40) { EmptyView() }
                     .padding(.horizontal, -16)
                 NyxSegmented(selection: $mode, options: [("files", "Files"), ("playlists", "Playlists")])
 
@@ -57,12 +66,33 @@ struct PlaylistImportsView: View {
                 form
 
                 UploadCardSection("Your playlists", "list.bullet.rectangle") {
-                    if playlists.isEmpty {
+                    if active.isEmpty {
                         Text(isLoading ? "Loading…" : "No playlists yet.").font(.footnote).foregroundStyle(Nyx.mist)
+                    } else {
+                        rowButton("Check all now") {
+                            let n = try await NyxCoreBridge.shared.checkAllPlaylistImports()
+                            notice = "Checking \(n) playlist\(n == 1 ? "" : "s") now."
+                        }
                     }
-                    ForEach(playlists, id: \.id) { p in
+                    ForEach(active, id: \.id) { p in
                         playlistRow(p)
-                        if p.id != playlists.last?.id { Rectangle().fill(Nyx.hairline).frame(height: 1) }
+                        if p.id != active.last?.id { Rectangle().fill(Nyx.hairline).frame(height: 1) }
+                    }
+                }
+
+                if !saved.isEmpty {
+                    UploadCardSection("Saved playlists", "archivebox") {
+                        Text("Playlists you removed. Restore one to pick up where it left off.").font(.caption).foregroundStyle(Nyx.mist)
+                        ForEach(saved, id: \.id) { p in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(p.title).font(.headline).foregroundStyle(Nyx.ink).lineLimit(2)
+                                Text("\(p.sourceKind == "channel" ? "Channel" : "Playlist") · \(p.categoryNames.joined(separator: ", ")) · \(p.doneCount) posted").font(.caption).foregroundStyle(Nyx.mist)
+                                HStack(spacing: 8) {
+                                    rowButton("Restore") { try await NyxCoreBridge.shared.restorePlaylistImport(playlistId: p.id); notice = "Restored. It's checked for new videos now." }
+                                    rowButton("Delete for good") { try await NyxCoreBridge.shared.deletePlaylistImportForever(playlistId: p.id) }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -75,10 +105,15 @@ struct PlaylistImportsView: View {
             // Keep counts moving while something is importing.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
-                if playlists.contains(where: { $0.enabled && ($0.pendingCount > 0 || $0.lastCheckedAt == nil) }) { await load() }
+                if active.contains(where: { $0.enabled && ($0.pendingCount > 0 || $0.lastCheckedAt == nil) }) { await load() }
             }
         }
     }
+
+    private var active: [PlaylistImport] { playlists.filter { $0.archivedAt == nil } }
+    private var saved: [PlaylistImport] { playlists.filter { $0.archivedAt != nil } }
+
+    private static let schedules: [(Int64, String)] = [(15, "Every 15 minutes"), (30, "Every 30 minutes"), (60, "Every hour"), (180, "Every 3 hours"), (360, "Every 6 hours"), (720, "Every 12 hours"), (1440, "Once a day")]
 
     // MARK: Form
 
@@ -86,7 +121,7 @@ struct PlaylistImportsView: View {
         VStack(alignment: .leading, spacing: 16) {
             UploadCardSection(editing == nil ? "Add a playlist" : "Edit \(editing?.title ?? "playlist")", "link") {
                 if editing == nil {
-                    TextField("https://www.youtube.com/playlist?list=…", text: $url)
+                    TextField("Playlist or channel link (youtube.com/@name)", text: $url)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -123,6 +158,25 @@ struct PlaylistImportsView: View {
                 Toggle("18+", isOn: $isAdult)
                 Toggle("Comments enabled", isOn: $commentsEnabled)
                 Toggle("Downloads enabled", isOn: $downloadsEnabled)
+            }
+
+            UploadCardSection("Schedule & filters", "clock.arrow.circlepath") {
+                Picker("Check for new videos", selection: $checkEvery) {
+                    ForEach(Self.schedules, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Toggle("Skip Shorts", isOn: $skipShorts)
+                HStack {
+                    TextField("Shortest (min)", text: $minMinutes).keyboardType(.numberPad).textFieldStyle(NyxFieldStyle())
+                    TextField("Longest (min)", text: $maxMinutes).keyboardType(.numberPad).textFieldStyle(NyxFieldStyle())
+                }
+                TextField("Title must include one of (comma separated)", text: $includeWords).textFieldStyle(NyxFieldStyle())
+                TextField("Skip titles with (comma separated)", text: $excludeWords).textFieldStyle(NyxFieldStyle())
+            }
+
+            UploadCardSection("Titles & extras", "textformat") {
+                TextField("Remove from titles (comma separated)", text: $titleRemove).textFieldStyle(NyxFieldStyle())
+                Toggle("Add to a collection", isOn: $addToCollection)
+                Toggle("Notify me", isOn: $notifyOwner)
             }
 
             Button {
@@ -192,11 +246,28 @@ struct PlaylistImportsView: View {
         isAdult = p?.isAdult ?? false
         commentsEnabled = p?.commentsEnabled ?? true
         downloadsEnabled = p?.downloadsEnabled ?? true
+        checkEvery = p?.checkEveryMinutes ?? 60
+        skipShorts = p?.skipShorts ?? false
+        minMinutes = p?.minSeconds.map { String($0 / 60) } ?? ""
+        maxMinutes = p?.maxSeconds.map { String($0 / 60) } ?? ""
+        includeWords = p?.includeWords.joined(separator: ", ") ?? ""
+        excludeWords = p?.excludeWords.joined(separator: ", ") ?? ""
+        titleRemove = p?.titleRemove.joined(separator: ", ") ?? ""
+        addToCollection = p?.addToCollection ?? false
+        notifyOwner = p?.notifyOwner ?? true
     }
 
     private var settings: PlaylistImportSettings {
         let clean = { (l: [String]) in l.map { formCleanText(text: $0) }.filter { !$0.isEmpty } }
-        return PlaylistImportSettings(categoryNames: clean(categories), subcategoryNames: clean(subcategories), tags: tags, visibility: visibility, isAdult: isAdult, commentsEnabled: commentsEnabled, downloadsEnabled: downloadsEnabled)
+        let list = { (text: String) in text.split(separator: ",").map { formCleanText(text: String($0)) }.filter { !$0.isEmpty } }
+        let secs = { (text: String) -> Int64? in Int64(text.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 * 60 : nil } }
+        return PlaylistImportSettings(
+            categoryNames: clean(categories), subcategoryNames: clean(subcategories), tags: tags, visibility: visibility,
+            isAdult: isAdult, commentsEnabled: commentsEnabled, downloadsEnabled: downloadsEnabled,
+            checkEveryMinutes: checkEvery, minSeconds: secs(minMinutes), maxSeconds: secs(maxMinutes), skipShorts: skipShorts,
+            includeWords: list(includeWords), excludeWords: list(excludeWords), titleRemove: list(titleRemove),
+            addToCollection: addToCollection, notifyOwner: notifyOwner
+        )
     }
 
     private func save() async {
@@ -210,7 +281,7 @@ struct PlaylistImportsView: View {
                 notice = "Saved. New videos use these settings."
             } else {
                 let added = try await NyxCoreBridge.shared.addPlaylistImport(url: url, settings: settings, importExisting: importExisting)
-                notice = "“\(added.playlist?.title ?? "Playlist")” added: \(added.videos) video\(added.videos == 1 ? "" : "s") found. The server takes it from here, so you can leave this screen."
+                notice = "“\(added.playlist?.title ?? "Playlist")” \(added.restored ? "restored" : "added"): \(added.videos) video\(added.videos == 1 ? "" : "s") found, \(added.queued) queued. The server takes it from here, so you can leave this screen."
             }
             Haptics.light()
             setEditing(nil)
@@ -233,6 +304,8 @@ struct PlaylistImportsView: View {
             Text(([p.categoryNames.joined(separator: ", ")] + (p.subcategoryNames.isEmpty ? [] : [p.subcategoryNames.joined(separator: " › ")])).joined(separator: " › "))
                 .font(.caption).foregroundStyle(Nyx.mist).lineLimit(2)
             Text(playlistImportSummary(p: p)).font(.footnote).foregroundStyle(Nyx.ink)
+            Text("\(p.sourceKind == "channel" ? "Channel" : "Playlist") · checked \(Self.schedules.first { $0.0 == p.checkEveryMinutes }?.1.lowercased() ?? "every hour")\(p.skipShorts ? " · no Shorts" : "")\(p.addToCollection ? " · collection" : "")")
+                .font(.caption).foregroundStyle(Nyx.mist)
             if let e = p.lastError {
                 Text(e).font(.caption).foregroundStyle(Nyx.ember).lineLimit(3)
             }
@@ -245,7 +318,7 @@ struct PlaylistImportsView: View {
                     }
                     rowButton("Edit") { setEditing(p) }
                     rowButton(p.enabled ? "Pause" : "Resume") { try await NyxCoreBridge.shared.setPlaylistImportEnabled(playlistId: p.id, enabled: !p.enabled) }
-                    rowButton("Remove") {
+                    rowButton("Remove (keeps it saved)") {
                         try await NyxCoreBridge.shared.removePlaylistImport(playlistId: p.id)
                         if editing?.id == p.id { setEditing(nil) }
                     }
@@ -264,12 +337,34 @@ struct PlaylistImportsView: View {
                             if let e = it.error, it.status != "done" {
                                 Text(e).font(.caption2).foregroundStyle(Nyx.mist).lineLimit(2)
                             }
+                            HStack(spacing: 12) {
+                                if it.status == "pending" { itemButton(p, it, "front", "Next") }
+                                if it.status == "pending" || it.status == "failed" { itemButton(p, it, "skip", "Skip") }
+                                if it.status == "failed" || it.status == "skipped" { itemButton(p, it, "retry", it.status == "skipped" ? "Import" : "Retry") }
+                            }
                         }
                     }
                 }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func itemButton(_ p: PlaylistImport, _ it: PlaylistImportItem, _ action: String, _ title: String) -> some View {
+        Button(title) {
+            Task {
+                do {
+                    try await NyxCoreBridge.shared.playlistImportItemAction(playlistId: p.id, videoId: it.videoId, action: action)
+                    items[p.id] = (try? await NyxCoreBridge.shared.playlistImportItems(playlistId: p.id)) ?? items[p.id]
+                    await load()
+                } catch {
+                    errorMessage = error.coreMessage
+                }
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
     }
 
     private func label(_ status: String) -> String {

@@ -1190,12 +1190,15 @@ pub async fn upload_playlists(req: Req) -> R<Reply> {
     };
     let body = html! {
         main.page data-page="playlists" {
-            div.page-head { div.grow { h1 { "Upload" } p { "Follow a YouTube playlist: every video in it is downloaded and posted with its own title, and new ones are picked up every " (crate::playlists::CHECK_EVERY_MINUTES) " minutes." } } }
+            div.page-head {
+                div.grow { h1 { "Upload" } p { "Follow a YouTube playlist or channel: every video is downloaded and posted with its own title, and each one is checked for new videos on its schedule (hourly unless you pick another). Every link you add stays saved." } }
+                button.btn type="button" #pl-check-all { (icon("search")) "Check all now" }
+            }
             (upload_tabs("playlists"))
             div.pl-layout {
                 form.set-card #pl-form novalidate {
                     h2 #pl-form-title { "Add a playlist" }
-                    div.field #pl-url-field { label { "Playlist link" } input name="url" type="url" inputmode="url" placeholder="https://www.youtube.com/playlist?list=…" required; }
+                    div.field #pl-url-field { label { "Playlist or channel link" } input name="url" inputmode="url" placeholder="youtube.com/playlist?list=… or youtube.com/@channel" required; }
                     h3.pl-sub { "Categories" }
                     p.dim.small { "The main category, plus up to " (nyxframe_forms::MAX_CATEGORIES - 1) " more the videos are also listed in. Leave extra ones empty if you don't need them." }
                     div.field { label { "Main category" } input name="category" data-suggest="pl-cat-list" autocomplete="off" placeholder="Pick one or type a new one"; datalist #pl-cat-list { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(s(c, "name")) {} } } }
@@ -1212,6 +1215,26 @@ pub async fn upload_playlists(req: Req) -> R<Reply> {
                         (toggle("comments_enabled", "Comments", "Let people comment.", true))
                         (toggle("downloads_enabled", "Downloads", "Show the download button.", true))
                     }
+                    h3.pl-sub { "Schedule" }
+                    div.field { label { "Check for new videos" } select name="check_every_minutes" {
+                        @for (m, l) in [(15, "Every 15 minutes"), (30, "Every 30 minutes"), (60, "Every hour"), (180, "Every 3 hours"), (360, "Every 6 hours"), (720, "Every 12 hours"), (1440, "Once a day")] {
+                            option value=(m) selected[m == crate::playlists::CHECK_EVERY_MINUTES] { (l) }
+                        }
+                    } }
+                    h3.pl-sub { "Filters" }
+                    div.toggles { (toggle("skip_shorts", "Skip Shorts", "Leave out Shorts (a minute or less).", false)) }
+                    div.pl-grid {
+                        div.field { label { "Shortest (minutes)" } input name="min_minutes" type="number" min="0" step="1" placeholder="Any"; }
+                        div.field { label { "Longest (minutes)" } input name="max_minutes" type="number" min="0" step="1" placeholder="Any"; }
+                    }
+                    div.field { label { "Title must include one of" } input name="include_words" placeholder="Comma separated, e.g. Ep, Episode"; }
+                    div.field { label { "Skip titles with" } input name="exclude_words" placeholder="Comma separated, e.g. trailer, teaser"; }
+                    h3.pl-sub { "Titles and extras" }
+                    div.field { label { "Remove from titles" } input name="title_remove" placeholder="Comma separated, e.g.  - Nekopara Vol. 0"; }
+                    div.toggles {
+                        (toggle("add_to_collection", "Add to a collection", "Posts also go in a collection named after the playlist.", false))
+                        (toggle("notify_owner", "Notify me", "A notification when videos are posted or fail.", true))
+                    }
                     p.dim.small { "Every video is checked against the whole site first: one that's already on Nyxframe isn't posted again." }
                     div.err {}
                     div.row-actions {
@@ -1222,6 +1245,11 @@ pub async fn upload_playlists(req: Req) -> R<Reply> {
                 section.pl-list-wrap {
                     div.queue-head { h3 { "Your playlists" } span.dim #pl-count {} }
                     div #pl-list { p.dim { "Loading…" } }
+                    div #pl-saved-wrap hidden {
+                        div.queue-head { h3 { "Saved playlists" } span.dim #pl-saved-count {} }
+                        p.dim.small { "Playlists you removed. Restore one to pick up where it left off (videos already done aren't downloaded again)." }
+                        div #pl-saved {}
+                    }
                 }
             }
             (boot(&json!({ "max_categories": nyxframe_forms::MAX_CATEGORIES, "max_subcategories": nyxframe_forms::MAX_SUBCATEGORIES })))

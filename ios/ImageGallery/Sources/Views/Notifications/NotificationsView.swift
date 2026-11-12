@@ -180,6 +180,7 @@ private struct NotificationKindStyle {
         case "reaction": icon = "face.smiling.fill"; tint = .accentColor
         case "message": icon = "message.fill"; tint = Nyx.cyan
         case "saved_search": icon = "magnifyingglass"; tint = Nyx.violet
+        case "playlist_import": icon = "list.and.film"; tint = .accentColor
         default: icon = "bell.fill"; tint = Nyx.dim
         }
     }

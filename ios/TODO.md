@@ -71,3 +71,4 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [x] Upload → Playlists tab (`PlaylistImportsView`): add a YouTube playlist with categories/subcategories/settings, list with counts, videos, check now, retry failed, edit, pause, remove. Calls in Rust (core/src/playlists.rs)
 - [ ] Check the Playlists tab on a device
 - [x] 1.54: Playlists tab says you can leave once the playlist is added; Analyze shows site-wide duplicates ("Already on Nyxframe")
+- [x] 1.55: Playlists — schedule, filters, title cleanup, collection, notify toggle, channels, saved (archived) playlists with restore, check all, per-video Next/Skip/Retry; playlist_import notifications

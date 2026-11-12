@@ -26,6 +26,9 @@ fn b(v: &Value, k: &str, d: bool) -> bool {
         _ => d,
     }
 }
+fn opt_int(v: &Value, k: &str) -> Option<i64> {
+    Some(int(v, k)).filter(|n| *n > 0)
+}
 fn names(v: &Value, k: &str) -> Vec<String> {
     v.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()
 }
@@ -51,6 +54,22 @@ pub struct PlaylistImport {
     pub pending_count: i64,
     pub failed_count: i64,
     pub skipped_count: i64,
+    /// "playlist" or "channel" (a channel's uploads).
+    pub source_kind: String,
+    /// How often it's checked for new videos (minutes).
+    pub check_every_minutes: i64,
+    pub next_check_at: Option<String>,
+    /// Set when removed: it's kept under Saved playlists and can be restored.
+    pub archived_at: Option<String>,
+    pub min_seconds: Option<i64>,
+    pub max_seconds: Option<i64>,
+    pub skip_shorts: bool,
+    pub include_words: Vec<String>,
+    pub exclude_words: Vec<String>,
+    pub title_remove: Vec<String>,
+    pub add_to_collection: bool,
+    pub collection_id: Option<i64>,
+    pub notify_owner: bool,
 }
 
 /// One video of a playlist: posted, waiting, downloading, failed or skipped.
@@ -62,6 +81,8 @@ pub struct PlaylistImportItem {
     pub status: String,
     pub media_id: Option<i64>,
     pub error: Option<String>,
+    /// Seconds, when YouTube listed it.
+    pub duration: Option<f64>,
 }
 
 /// What a playlist's videos get. `category_names`: the main category first.
@@ -74,6 +95,17 @@ pub struct PlaylistImportSettings {
     pub is_adult: bool,
     pub comments_enabled: bool,
     pub downloads_enabled: bool,
+    /// 15, 30, 60, 180, 360, 720 or 1440.
+    pub check_every_minutes: i64,
+    pub min_seconds: Option<i64>,
+    pub max_seconds: Option<i64>,
+    pub skip_shorts: bool,
+    pub include_words: Vec<String>,
+    pub exclude_words: Vec<String>,
+    /// Phrases taken out of every imported title.
+    pub title_remove: Vec<String>,
+    pub add_to_collection: bool,
+    pub notify_owner: bool,
 }
 
 /// After adding a playlist: the saved row and how many videos it has.
@@ -81,6 +113,10 @@ pub struct PlaylistImportSettings {
 pub struct PlaylistImportAdded {
     pub playlist: Option<PlaylistImport>,
     pub videos: i64,
+    /// How many were queued for download.
+    pub queued: i64,
+    /// It was a saved (removed) playlist, now restored.
+    pub restored: bool,
 }
 
 pub(crate) fn parse_playlist(v: &Value) -> PlaylistImport {
@@ -103,6 +139,19 @@ pub(crate) fn parse_playlist(v: &Value) -> PlaylistImport {
         pending_count: int(v, "pending_count"),
         failed_count: int(v, "failed_count"),
         skipped_count: int(v, "skipped_count"),
+        source_kind: opt("source_kind").unwrap_or_else(|| "playlist".into()),
+        check_every_minutes: Some(int(v, "check_every_minutes")).filter(|n| *n > 0).unwrap_or(60),
+        next_check_at: opt("next_check_at"),
+        archived_at: opt("archived_at"),
+        min_seconds: opt_int(v, "min_seconds"),
+        max_seconds: opt_int(v, "max_seconds"),
+        skip_shorts: b(v, "skip_shorts", false),
+        include_words: names(v, "include_words"),
+        exclude_words: names(v, "exclude_words"),
+        title_remove: names(v, "title_remove"),
+        add_to_collection: b(v, "add_to_collection", false),
+        collection_id: opt_int(v, "collection_id"),
+        notify_owner: b(v, "notify_owner", true),
     }
 }
 
@@ -115,6 +164,7 @@ fn parse_item(v: &Value) -> PlaylistImportItem {
         status: s(v, "status"),
         media_id: Some(int(v, "media_id")).filter(|m| *m > 0),
         error: Some(s(v, "error")).filter(|e| !e.is_empty()),
+        duration: v.get("duration").and_then(Value::as_f64).filter(|d| *d > 0.0),
     }
 }
 
@@ -123,6 +173,10 @@ fn settings_json(st: &PlaylistImportSettings) -> Value {
         "category_names": st.category_names, "subcategory_names": st.subcategory_names, "tags": st.tags,
         "visibility": if st.visibility.is_empty() { "public" } else { st.visibility.as_str() },
         "is_adult": st.is_adult, "comments_enabled": st.comments_enabled, "downloads_enabled": st.downloads_enabled,
+        "check_every_minutes": if st.check_every_minutes > 0 { st.check_every_minutes } else { 60 },
+        "min_seconds": st.min_seconds, "max_seconds": st.max_seconds, "skip_shorts": st.skip_shorts,
+        "include_words": st.include_words, "exclude_words": st.exclude_words, "title_remove": st.title_remove,
+        "add_to_collection": st.add_to_collection, "notify_owner": st.notify_owner,
     })
 }
 
@@ -158,7 +212,7 @@ impl NyxCore {
             body["url"] = json!(url.trim());
             body["import_existing"] = json!(import_existing);
             let v = i.send(Method::POST, "/api/playlists", Some(body)).await?;
-            Ok(PlaylistImportAdded { playlist: v.get("playlist").filter(|p| p.is_object()).map(parse_playlist), videos: int(&v, "videos") })
+            Ok(PlaylistImportAdded { playlist: v.get("playlist").filter(|p| p.is_object()).map(parse_playlist), videos: int(&v, "videos"), queued: int(&v, "queued"), restored: b(&v, "restored", false) })
         })
         .await
     }
@@ -183,7 +237,43 @@ impl NyxCore {
         .await
     }
 
-    /// Stop following (posts already made stay).
+    /// Bring back a saved (removed) playlist; it's checked again right away.
+    pub async fn restore_playlist_import(&self, playlist_id: i64) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move {
+            i.send(Method::PATCH, &format!("/api/playlists/{playlist_id}"), Some(json!({ "archived": false }))).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Delete a saved (removed) playlist for good.
+    pub async fn delete_playlist_import_forever(&self, playlist_id: i64) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move {
+            i.send(Method::DELETE, &format!("/api/playlists/{playlist_id}?forever=1"), None).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Check every active playlist now; returns how many.
+    pub async fn check_all_playlist_imports(&self) -> Result<i64, CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move { Ok(int(&i.send(Method::POST, "/api/playlists/check-all", Some(json!({}))).await?, "playlists")) }).await
+    }
+
+    /// One video: "skip", "retry" or "front" (download it next).
+    pub async fn playlist_import_item_action(&self, playlist_id: i64, video_id: String, action: String) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move {
+            i.send(Method::POST, &format!("/api/playlists/{playlist_id}/items/{}", urlencoding::encode(&video_id)), Some(json!({ "action": action }))).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Stop following. It stays saved (archived) and can be restored; posts already made stay.
     pub async fn remove_playlist_import(&self, playlist_id: i64) -> Result<(), CoreError> {
         let i = self.inner.clone();
         on_rt(async move {
@@ -229,5 +319,11 @@ mod tests {
         let it = parse_item(&json!({ "video_id": "abc", "status": "done", "media_id": 9, "media_title": "Posted title", "title": "YT title" }));
         assert_eq!((it.title.as_str(), it.media_id), ("Posted title", Some(9)));
         assert_eq!(playlist_import_summary(PlaylistImport::default()), "No videos yet");
+        let p = parse_playlist(&json!({ "id": 1, "source_kind": "channel", "check_every_minutes": 180, "archived_at": "2026-11-12 10:00:00", "min_seconds": 0, "max_seconds": 3600, "include_words": ["Ep"], "notify_owner": false }));
+        assert_eq!((p.source_kind.as_str(), p.check_every_minutes, p.min_seconds, p.max_seconds), ("channel", 180, None, Some(3600)));
+        assert!(p.archived_at.is_some() && !p.notify_owner && p.include_words == ["Ep"]);
+        assert_eq!(parse_playlist(&json!({})).check_every_minutes, 60);
+        let j = settings_json(&PlaylistImportSettings { check_every_minutes: 0, title_remove: vec!["x".into()], ..Default::default() });
+        assert_eq!((j["check_every_minutes"].as_i64(), j["title_remove"][0].as_str(), j["min_seconds"].is_null()), (Some(60), Some("x"), true));
     }
 }
