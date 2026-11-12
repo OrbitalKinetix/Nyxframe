@@ -8,6 +8,7 @@ uniffi::setup_scaffolding!();
 mod admin;
 mod forms;
 mod player;
+mod playlists;
 mod transport;
 pub use transport::{FormFile, ProbeReply};
 

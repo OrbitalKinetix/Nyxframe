@@ -536,8 +536,13 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         let r = raw.clone();
         tokio::spawn(async move { crate::serve::prewarm_video_thumb(&appref, media_id, &r).await });
     }
-    notify_discord_upload(req, user, &item);
-    if visibility == "public" && publish_at.is_none() {
+    // notify=false: a background import of older videos (a playlist's
+    // backlog) posts quietly.
+    let quiet = form.get("notify").is_some_and(|v| v == "false");
+    if !quiet {
+        notify_discord_upload(req, user, &item);
+    }
+    if visibility == "public" && publish_at.is_none() && !quiet {
         notify::notify_matching_saved_searches(&app, uid_, &item).await;
         for f in app.db.all("SELECT follower_id FROM user_follows WHERE followed_id=$1 AND notifications_muted=false", &[uid_.into()]).await {
             notify::create(&app, f.i("follower_id").unwrap_or(0), Some(uid_), "new_upload", Some(media_id), Some(&title)).await;
@@ -599,7 +604,7 @@ fn safe_headers(req: &Req) -> Value {
 }
 
 /// Rebuild a Req (origin headers only) for a background job.
-fn job_req(app: &AppRef, headers: &Value) -> Req {
+pub(crate) fn job_req(app: &AppRef, headers: &Value) -> Req {
     let mut h = axum::http::HeaderMap::new();
     for k in ["host", "x-forwarded-proto", "x-forwarded-host"] {
         if let Some(v) = headers.get(k).and_then(Value::as_str).and_then(|v| v.parse().ok()) {

@@ -16,8 +16,10 @@ pub mod look;
 
 /// Longest title the server stores.
 pub const TITLE_MAX: usize = 160;
-/// Categories one post can be listed in: the main one plus two more.
-pub const MAX_CATEGORIES: usize = 3;
+/// Categories one post can be listed in: the main one plus six more.
+pub const MAX_CATEGORIES: usize = 7;
+/// Subcategories one post can have (under its main category).
+pub const MAX_SUBCATEGORIES: usize = 10;
 
 /// Cuts `s` to at most `n` bytes on a character boundary.
 pub fn cut(s: &str, n: usize) -> &str {
@@ -225,6 +227,10 @@ pub fn placement_error(categories: &[String], subcategories: &[String]) -> Optio
     if filled > MAX_CATEGORIES {
         return Some(format!("A post can be in at most {MAX_CATEGORIES} categories."));
     }
+    let subs = subcategories.iter().filter(|c| !name_key(c).is_empty()).count();
+    if subs > MAX_SUBCATEGORIES {
+        return Some(format!("A post can have at most {MAX_SUBCATEGORIES} subcategories."));
+    }
     clashes(categories, subcategories).first().map(Clash::message)
 }
 
@@ -414,7 +420,12 @@ mod tests {
         assert_eq!((c[1].kind, c[1].first, c[1].second), (Kind::Subcategory, 0, 2));
         assert!(placement_error(&v(&["Anime", "Games"]), &v(&["Naruto", "Kakashi"])).is_none());
         assert!(placement_error(&v(&["Anime", "", ""]), &v(&[])).is_none());
-        assert!(placement_error(&v(&["A", "B", "C", "D"]), &v(&[])).unwrap().contains("at most 3"));
+        assert!(placement_error(&v(&["A", "B", "C", "D", "E", "F", "G"]), &v(&[])).is_none());
+        assert!(placement_error(&v(&["A", "B", "C", "D", "E", "F", "G", "H"]), &v(&[])).unwrap().contains("at most 7"));
+        let ten: Vec<String> = (0..10).map(|i| format!("S{i}")).collect();
+        assert!(placement_error(&v(&["A"]), &ten).is_none());
+        let eleven: Vec<String> = (0..11).map(|i| format!("S{i}")).collect();
+        assert!(placement_error(&v(&["A"]), &eleven).unwrap().contains("at most 10 subcategories"));
         assert!(placement_error(&v(&["Anime", "ANIME"]), &v(&[])).unwrap().contains("Anime"));
     }
 

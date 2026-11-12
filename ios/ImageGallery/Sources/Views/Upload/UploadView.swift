@@ -7,6 +7,8 @@ struct UploadView: View {
     @State private var showingQueued = false
     @State private var showingPostPicker = false
     @State private var queuedCount = 0
+    /// "files" (this form) or "playlists" (PlaylistImportsView).
+    @State private var mode = "files"
 
     // The backend (the server's max_tags_per_upload/max_tag_length,
     // defaults 12/32) silently truncates instead of rejecting an
@@ -33,10 +35,21 @@ struct UploadView: View {
     }
 
     var body: some View {
+        if mode == "playlists" {
+            PlaylistImportsView(mode: $mode, categoryNames: viewModel.categories.map(\.name))
+                .navigationBarTitleDisplayMode(.inline)
+                .task { if viewModel.categories.isEmpty { await viewModel.loadCategories() } }
+        } else {
+            filesScreen
+        }
+    }
+
+    private var filesScreen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 NyxMasthead(kicker: "Submission · \(Nyx.dateline())", title: viewModel.isBulk ? "\(viewModel.files.count) new works" : "New work", subtitle: "Hang something on the wall.", size: 40)
                     .padding(.horizontal, -16)
+                NyxSegmented(selection: $mode, options: [("files", "Files"), ("playlists", "Playlists")])
                 MediaPickerHeroCard(viewModel: viewModel)
                     .onChange(of: viewModel.pickerItems) { items in
                         guard !items.isEmpty else { return }
@@ -102,7 +115,7 @@ struct UploadView: View {
                                 if newValue.count > 80 { viewModel.details.categoryName = String(newValue.prefix(80)) }
                             }
                         Rectangle().fill(Nyx.hairline).frame(height: 1)
-                        TextField("Subcategories (comma separated, up to 3)", text: $viewModel.details.subcategories)
+                        TextField("Subcategories (comma separated, up to \(formMaxSubcategories()))", text: $viewModel.details.subcategories)
                         if let subs = subcategorySuggestions, !subs.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
@@ -118,7 +131,7 @@ struct UploadView: View {
                     }
 
                     UploadCardSection("More categories", "square.grid.3x1.below.line.grid.1x2") {
-                        ForEach(0..<2, id: \.self) { slot in
+                        ForEach(0..<extraSlotCount, id: \.self) { slot in
                             HStack {
                                 TextField(slot == 0 ? "Also list in…" : "And in…", text: extraBinding(slot))
                                 if !extraName(slot).isEmpty {
@@ -127,7 +140,7 @@ struct UploadView: View {
                                         .foregroundStyle(Nyx.mist)
                                 }
                             }
-                            if slot == 0 { Rectangle().fill(Nyx.hairline).frame(height: 1) }
+                            if slot < extraSlotCount - 1 { Rectangle().fill(Nyx.hairline).frame(height: 1) }
                         }
                         let suggestions = activeExtraSlot.map { extraSuggestions(extraName($0)) } ?? []
                         if !suggestions.isEmpty {
@@ -266,7 +279,7 @@ struct UploadView: View {
 
     private func addSubcategory(_ name: String) {
         var list = viewModel.details.subcategoryList
-        guard list.count < 3 else { return }
+        guard list.count < Int(formMaxSubcategories()) else { return }
         list.append(name)
         viewModel.details.subcategories = list.joined(separator: ", ")
     }
@@ -297,12 +310,18 @@ struct UploadView: View {
         viewModel.categories.contains { formSameName(a: $0.name, b: name) }
     }
 
-    /// The slot suggestions fill: the first one until it holds a real
-    /// category, then the second (none once both do).
+    /// Extra-category fields shown: the filled ones plus one empty, up to
+    /// the limit (6 past the main category).
+    private var extraSlotCount: Int {
+        let maxExtra = max(1, Int(formMaxCategories()) - 1)
+        let filled = viewModel.details.extraCategories.lastIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map { $0 + 1 } ?? 0
+        return min(maxExtra, filled + 1)
+    }
+
+    /// The slot suggestions fill: the first one that doesn't hold a real
+    /// category yet (none once all shown slots do).
     private var activeExtraSlot: Int? {
-        if !isExistingCategory(extraName(0)) { return 0 }
-        if !isExistingCategory(extraName(1)) { return 1 }
-        return nil
+        (0..<extraSlotCount).first { !isExistingCategory(extraName($0)) }
     }
 
     private func pickExtra(_ name: String) {

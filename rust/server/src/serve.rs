@@ -608,13 +608,15 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, public) = hls_access(&req, id).await?;
     let qs = propagated_qs(&req);
-    // The top rung is the untouched stream copy at its real bitrate, and a
-    // transcoded rung only appears when it really is smaller than the
-    // source: a "1080p" re-encode of a 1080p upload was just a blurrier
-    // copy of it (what Auto used to settle on).
+    // The top rung is the untouched stream copy at its real bitrate, named
+    // by its size ("1080p"), and a re-encoded rung only appears when it
+    // really is smaller than the source: a "1080p" re-encode of a 1080p
+    // upload was just a blurrier copy of it. There is no separate
+    // "Original" choice: the top rung is the original.
     let info = video::source_info(&req.app, id, &item).await;
     let src_bps = info.map(|i| i.bitrate).filter(|b| *b > 0);
-    let mut orig = format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"Original\"", src_bps.unwrap_or(8_000_000));
+    let top = info.map(|i| video::source_label(&i)).unwrap_or("Full");
+    let mut orig = format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"{top}\"", src_bps.unwrap_or(8_000_000));
     if let Some(i) = info {
         orig.push_str(&format!(",RESOLUTION={}x{}", i.width, i.height));
     }
@@ -631,12 +633,18 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     }
     lines.push(orig);
     lines.push(format!("/api/media/{id}/hls/original/playlist.m3u8{qs}"));
+    let mut prev_bw = src_bps.unwrap_or(8_000_000).max(64_000);
     for q in video::QUALITIES {
         if info.is_some_and(|i| video::upscale_or_same(q, &i)) {
             continue;
         }
-        let bw = src_bps.map(|b| b.min(video::bandwidth(q))).unwrap_or(video::bandwidth(q));
-        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
+        // A thin source's rungs are thinner still (by pixels), so Auto can
+        // tell them apart; always below the rung above.
+        let ratio = info.and_then(|i| video::profile(q).map(|p| video::px_ratio(i.width, i.height, &p))).unwrap_or(1.0);
+        let bw = src_bps.map(|b| video::scaled_source_bps(b, ratio).min(video::bandwidth(q))).unwrap_or(video::bandwidth(q)).min(prev_bw - 1).max(32_000);
+        prev_bw = bw;
+        let res = info.and_then(|i| video::profile(q).map(|p| video::out_dims(i.width, i.height, &p))).map(|(w, h)| format!(",RESOLUTION={w}x{h}")).unwrap_or_default();
+        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{res}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
         lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
     }
     // With subs=1 the captions can turn up later: keep it short.
@@ -652,7 +660,7 @@ pub async fn hls_master(req: Req) -> R<Reply> {
 /// source are skipped: they redirect to "original", and offering one in
 /// place of a not-yet-ready original made the two redirect to each other.
 fn best_ready(app: &App, id: i64, item: &Value, quality: &str, info: Option<video::SourceInfo>) -> Option<String> {
-    let ladder = ["144p", "480p", "720p", "1080p", "original"];
+    let ladder = ["144p", "360p", "480p", "720p", "1080p", "1440p", "original"];
     let seed = video::digest_seed(id, item);
     let at = ladder.iter().position(|q| *q == quality);
     let mut order: Vec<&str> = ladder[..at.unwrap_or(ladder.len())].iter().rev().copied().collect();

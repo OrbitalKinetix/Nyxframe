@@ -8,13 +8,22 @@ import SwiftUI
 /// master is used instead, because a manifest-declared subtitle track is
 /// the only way AVPlayer can show captions.
 enum TVVideoURLs {
+    /// Sizes to choose from before the server's list for a video loads (and
+    /// for the default in Settings). No "Original": the server names the
+    /// full-quality stream by its size, and a size the source doesn't
+    /// exceed plays that stream.
     static let qualities: [(String, String)] = [
-        ("original", "Original"),
         ("1080p", "1080p HD"),
         ("720p", "720p"),
         ("480p", "480p"),
+        ("360p", "360p"),
         ("144p", "144p"),
     ]
+
+    /// The saved default ("original" from older versions) shown as a size.
+    static func isSelected(_ option: String, saved: String) -> Bool {
+        option == saved || (option == "1080p" && (saved.isEmpty || saved == "original" || saved == "high"))
+    }
 
     static func playback(_ media: MediaItem, quality: String, captions: Bool) -> URL? {
         // Direct play: the stored file for "original" when it plays as-is
@@ -57,12 +66,14 @@ struct TVVideoPlayerScreen: View {
     /// From the post's description (or the source video's), shown as the
     /// native chapter list in the transport bar.
     @State private var chapters: [VideoChapter] = []
+    /// (key, name) per rendition from the server ("original" named by size).
+    @State private var serverQualities: [(String, String)] = []
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let controller {
-                TVPlayerHost(controller: controller, quality: quality, chapters: chapters) { newQuality in
+                TVPlayerHost(controller: controller, quality: quality, chapters: chapters, serverQualities: serverQualities) { newQuality in
                     changeQuality(newQuality)
                 }
                 .ignoresSafeArea()
@@ -86,7 +97,9 @@ struct TVVideoPlayerScreen: View {
         .task { await loadCaptions() }
         .task {
             let access = MediaItem.accessQuery(media)
-            chapters = await NyxCoreBridge.shared.playbackPlan(mediaId: Int64(media.id), accessQuery: access).chapters
+            let plan = await NyxCoreBridge.shared.playbackPlan(mediaId: Int64(media.id), accessQuery: access)
+            chapters = plan.chapters
+            serverQualities = plan.qualities.map { ($0.key, $0.name) }
         }
     }
 
@@ -149,6 +162,7 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
     @ObservedObject var controller: VideoPlayerController
     let quality: String
     let chapters: [VideoChapter]
+    var serverQualities: [(String, String)] = []
     let onQuality: (String) -> Void
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -192,8 +206,9 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
     }
 
     private func qualityMenu() -> UIMenu {
-        let actions = TVVideoURLs.qualities.map { value, label in
-            UIAction(title: label, state: value == quality ? .on : .off) { _ in onQuality(value) }
+        let list = serverQualities.isEmpty ? TVVideoURLs.qualities : serverQualities
+        let actions = list.map { value, label in
+            UIAction(title: label, state: (serverQualities.isEmpty ? TVVideoURLs.isSelected(value, saved: quality) : value == quality) ? .on : .off) { _ in onQuality(value) }
         }
         return UIMenu(title: "Quality", image: UIImage(systemName: "slider.horizontal.3"), options: [.singleSelection], children: actions)
     }

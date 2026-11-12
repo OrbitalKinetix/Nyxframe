@@ -1072,6 +1072,7 @@ pub async fn upload(req: Req) -> R<Reply> {
     let body = html! {
         main.page data-page="upload" {
             div.page-head { div.grow { h1 { "Upload" } p { "Videos and images up to " (limit) " each. Leave details blank and AI fills them in." } } }
+            (upload_tabs("files"))
             div.up-steps #up-steps hidden {}
             form.upload #upload novalidate {
                 div.up-media {
@@ -1120,10 +1121,10 @@ pub async fn upload(req: Req) -> R<Reply> {
                         h2 { "Where it goes" }
                         div.field { label { "Category" } input name="category" data-suggest="cat-list" autocomplete="off" placeholder="Pick one or type a new one"; datalist #cat-list { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(s(c, "name")) {} } } }
                         div #sub-slots {}
-                        p.dim.small { "Subcategories nest under the main category: series, then character, then variant. New names are created for you." }
+                        p.dim.small { "Subcategories nest under the main category: series, then character, then variant (up to " (nyxframe_forms::MAX_SUBCATEGORIES) "). New names are created for you." }
                         div #extra-cats {}
                         button.link #add-cat type="button" { (icon("plus")) "Also list it in another category" }
-                        p.dim.small #extra-hint hidden { "Fits more than one? It shows up in every category you add here (up to 3 in all)." }
+                        p.dim.small #extra-hint hidden { "Fits more than one? It shows up in every category you add here (up to " (nyxframe_forms::MAX_CATEGORIES) " in all)." }
                         div.place-err #place-err hidden {}
                         div.tag-tools { button.link type="button" #reuse-place { (icon("library")) "Reuse categories & subcategories from a post" } button.link type="button" #clear-place hidden { "Clear" } }
                     }
@@ -1163,10 +1164,69 @@ pub async fn upload(req: Req) -> R<Reply> {
                     div.picker-grid #picker-grid {}
                 }
             }
-            (boot(&json!({ "categories": cats["categories"], "chunk": 4 * 1024 * 1024, "max_categories": nyxframe_forms::MAX_CATEGORIES })))
+            (boot(&json!({ "categories": cats["categories"], "chunk": 4 * 1024 * 1024, "max_categories": nyxframe_forms::MAX_CATEGORIES, "max_subcategories": nyxframe_forms::MAX_SUBCATEGORIES })))
         }
     };
     Ok(layout(&req, Some(&user), "", Head::t("Upload"), body))
+}
+
+/// The tabs over both upload pages.
+fn upload_tabs(on: &str) -> Markup {
+    html! {
+        nav.tabs.up-tabs aria-label="Upload" {
+            a.on[on == "files"] href="/upload" aria-current=[(on == "files").then_some("page")] { (icon("upload")) "Files" }
+            a.on[on == "playlists"] href="/upload/playlists" aria-current=[(on == "playlists").then_some("page")] { (icon("library")) "Playlists" }
+        }
+    }
+}
+
+/// /upload/playlists: follow a YouTube playlist; its videos are downloaded
+/// and posted with their own titles, in the categories set here.
+pub async fn upload_playlists(req: Req) -> R<Reply> {
+    let Some(user) = signed_in(&req).await else { return Ok(Reply::redirect("/login?next=/upload/playlists")) };
+    let cats = api(&req, crate::routes::browse::list_categories, &[], &[]).await;
+    let toggle = |name: &str, label: &str, hint: &str, on: bool| html! {
+        label.toggle { input type="checkbox" name=(name) checked[on]; span.sw {} span { b { (label) } small { (hint) } } }
+    };
+    let body = html! {
+        main.page data-page="playlists" {
+            div.page-head { div.grow { h1 { "Upload" } p { "Follow a YouTube playlist: every video in it is downloaded and posted with its own title, and new ones are picked up every " (crate::playlists::CHECK_EVERY_MINUTES) " minutes." } } }
+            (upload_tabs("playlists"))
+            div.pl-layout {
+                form.set-card #pl-form novalidate {
+                    h2 #pl-form-title { "Add a playlist" }
+                    div.field #pl-url-field { label { "Playlist link" } input name="url" type="url" inputmode="url" placeholder="https://www.youtube.com/playlist?list=…" required; }
+                    h3.pl-sub { "Categories" }
+                    p.dim.small { "The main category, plus up to " (nyxframe_forms::MAX_CATEGORIES - 1) " more the videos are also listed in. Leave extra ones empty if you don't need them." }
+                    div.field { label { "Main category" } input name="category" data-suggest="pl-cat-list" autocomplete="off" placeholder="Pick one or type a new one"; datalist #pl-cat-list { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(s(c, "name")) {} } } }
+                    div.pl-grid #pl-extras {}
+                    h3.pl-sub { "Subcategories" }
+                    p.dim.small { "Up to " (nyxframe_forms::MAX_SUBCATEGORIES) ", under the main category. New names are created for you." }
+                    div.pl-grid #pl-subs {}
+                    div.place-err #pl-err hidden {}
+                    div.field { label { "Tags" } input name="tags" placeholder="Comma separated (optional)"; }
+                    div.field { label { "Who can see them" } select name="visibility" { option value="public" { "Public" } option value="unlisted" { "Unlisted (link only)" } option value="private" { "Private" } } }
+                    div.toggles {
+                        (toggle("import_existing", "Import videos already in it", "Off: only videos added from now on.", true))
+                        (toggle("is_adult", "18+", "Only shown to viewers who verified their age.", false))
+                        (toggle("comments_enabled", "Comments", "Let people comment.", true))
+                        (toggle("downloads_enabled", "Downloads", "Show the download button.", true))
+                    }
+                    div.err {}
+                    div.row-actions {
+                        button.btn.primary type="submit" #pl-go { (icon("plus")) "Start importing" }
+                        button.btn type="button" #pl-cancel hidden { "Cancel" }
+                    }
+                }
+                section.pl-list-wrap {
+                    div.queue-head { h3 { "Your playlists" } span.dim #pl-count {} }
+                    div #pl-list { p.dim { "Loading…" } }
+                }
+            }
+            (boot(&json!({ "max_categories": nyxframe_forms::MAX_CATEGORIES, "max_subcategories": nyxframe_forms::MAX_SUBCATEGORIES })))
+        }
+    };
+    Ok(layout(&req, Some(&user), "", Head::t("Playlist imports"), body))
 }
 
 pub(crate) async fn not_found(req: &Req) -> R<Reply> {

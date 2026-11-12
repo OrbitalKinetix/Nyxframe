@@ -37,6 +37,12 @@ pub fn form_max_categories() -> u32 {
     forms::MAX_CATEGORIES as u32
 }
 
+/// The most subcategories one post can have.
+#[uniffi::export]
+pub fn form_max_subcategories() -> u32 {
+    forms::MAX_SUBCATEGORIES as u32
+}
+
 /// Suggestions: indices of `options` matching `query`, best first.
 #[uniffi::export]
 pub fn form_rank(query: String, options: Vec<String>, limit: u32) -> Vec<u32> {

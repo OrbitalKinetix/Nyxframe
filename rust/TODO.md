@@ -85,3 +85,25 @@ Found: of ~45 saved appearance settings only accent color and autoplay did anyth
 - [x] Channel page rebuilt on the owner's channel look: 6 layouts, 6 banners, 5 header styles, 6 panel styles, avatar/name/stat/heading/media/friends styles, alignment, section order (focus / show first), backdrop image + strength, panel opacity/blur, channel color, quote, links, joined date, friends section
 - [x] Settings: new Appearance + Channel look sections (quick-look presets, live preview, autosave, reset); Playback slimmed to playback
 - [ ] Optional: signed-out theme toggle (cookie) for visitors
+
+## 2026-11-12 quality ladder + playlist imports + 7 categories
+Quality ladder (server/src/video.rs, serve.rs, static/player/nyx-player.js)
+- [x] No "Original" / "Source file" choice anywhere: the full-quality stream (URL key `original`, a stream copy) is named by its size (`video::source_label`: "1080p" for 1920x1080 or 1080x1920, "2160p" for 4K); re-encoded rungs that wouldn't be smaller are skipped, so names never repeat
+- [x] Rungs 1440p / 1080p / 720p / 480p / 360p / 144p; each fits a long x short box in either orientation (`out_dims`; fixes portrait 720p being upscaled to 1280 wide), never upscales
+- [x] H.264 VAAPI VBR per rung (target/peak at 30 fps): 1440p 9/13.5, 1080p 5/7.5, 720p 2.7/4, 480p 1.1/1.65, 360p 0.65/1.0, 144p 0.14/0.22 Mb/s; >30 fps x1.5; 360p and below capped at 30 fps; per-rung H.264 level; AAC 192/192/160/128/96/48k stereo (was 320/256/192/64)
+- [x] Thin sources: rung bitrates and master BANDWIDTH scale with pixels^0.75 (`scaled_source_bps`), strictly decreasing, so Auto can tell rungs apart
+- [x] Warmer pre-makes 1080p/720p/480p/360p/144p; 1440p (4K uploads only) on demand. Old cached renditions stay valid (same dirs)
+- [x] Web player: top rung plays the stored file when it can (no separate choice); old "direct" pref -> Auto; Safari reads names from the master; master URL `v=3`
+- [ ] Check on a real 4K and a 60 fps upload that 1440p/1080p60 encodes on the 610M stay real-time
+
+Categories
+- [x] 7 categories per post (main + 6; `nyxframe_forms::MAX_CATEGORIES`), 10 subcategories (`MAX_SUBCATEGORIES`, enforced in `placement_error`). DB: scripts/pg_add_playlist_imports.sql widens media_item_categories.position to 2..7 (applied)
+- [x] Upload form: up to 6 extra category fields, 10 subcategory slots; Studio editor: 6 extra selects filled in JS from the main select (one copy of the list in the HTML)
+
+Playlist imports (server/src/playlists.rs, /upload/playlists, /api/playlists*)
+- [x] Follow a YouTube playlist with categories (up to 7), subcategories (up to 10), tags, visibility, 18+, comments, downloads, "import videos already in it"
+- [x] Every 30 min the playlist is listed (flat, up to 2000); new videos are downloaded one at a time (H.264+AAC <=1080p first) and posted via `upload::finalize` with the YouTube title; source link = the video, so description/chapters/comments import too
+- [x] yt-dlp runs without cookies first (signed-in cookies make YouTube list no formats); cookies only as fallback for sign-in/age/private errors
+- [x] Retries 30 min / 1 h / 2 h, then failed (Retry failed button); permanent errors (private, removed, too big) fail at once; already-posted videos (same youtube_video_id) link instead of re-downloading
+- [x] Backlog videos post quietly (no Discord / follower / saved-search notices, form `notify=false`); videos added later announce like any upload
+- [ ] Optional: per-user daily download cap if the queue gets large

@@ -18,6 +18,7 @@ mod jobs;
 mod media;
 mod media_files;
 mod pages;
+mod playlists;
 mod ramcache;
 mod ratelimit;
 mod routes;
@@ -117,6 +118,10 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/messages/{user_id}", get(msg::direct_messages).post(msg::send_direct))
         .route("/api/threads", get(msg::list_groups).post(msg::create_group))
         .route("/api/threads/{group_id}/messages", get(msg::group_messages).post(msg::send_group))
+        .route("/api/playlists", get(playlists::list).post(playlists::create))
+        .route("/api/playlists/{playlist_id}", patch(playlists::update).delete(playlists::remove))
+        .route("/api/playlists/{playlist_id}/items", get(playlists::items))
+        .route("/api/playlists/{playlist_id}/check", post(playlists::check_now))
         .route("/api/collections/suggestions", get(col::suggestions))
         .route("/api/collections", get(col::list).post(col::create))
         .route("/api/collections/{collection_id}", get(col::detail))
@@ -213,6 +218,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/library", get(pages::library))
         .route("/login", get(pages::login))
         .route("/upload", get(pages::upload))
+        .route("/upload/playlists", get(pages::upload_playlists))
         .route("/site/a/{name}", get(pages::assets::serve))
         .route("/site/site.css", get(pages::assets::serve))
         .route("/site/site.js", get(pages::assets::serve))

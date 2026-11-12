@@ -33,7 +33,7 @@ struct MediaEditSheet: View {
     @State private var thumbnailBusy = false
     @State private var thumbnailError: String?
     /// Up to two more categories the post is listed in (ids, 0 = none).
-    @State private var extraIds: [Int] = [0, 0]
+    @State private var extraIds: [Int] = Array(repeating: 0, count: max(1, Int(formMaxCategories()) - 1))
     @State private var sourceURL = ""
     @State private var formError: String?
 
@@ -72,7 +72,7 @@ struct MediaEditSheet: View {
                                 Button {
                                     if let index = subcategoryIds.firstIndex(of: sub.id) {
                                         subcategoryIds.remove(at: index)
-                                    } else if subcategoryIds.count < 3 {
+                                    } else if subcategoryIds.count < Int(formMaxSubcategories()) {
                                         subcategoryIds.append(sub.id)
                                     }
                                 } label: {
@@ -90,7 +90,8 @@ struct MediaEditSheet: View {
                         TextField("Or add a new subcategory", text: $newSubcategory)
                     } header: { NyxFormHeader(title: "Category") }
                     Section {
-                        ForEach(0..<2, id: \.self) { slot in
+                        // The filled pickers plus one empty, up to the limit.
+                        ForEach(0..<min(extraIds.count, (extraIds.lastIndex { $0 != 0 } ?? -1) + 2), id: \.self) { slot in
                             Picker(slot == 0 ? "Also in" : "And in", selection: $extraIds[slot]) {
                                 Text("None").tag(0)
                                 ForEach(categories.filter { $0.id != categoryId }) { category in
@@ -236,7 +237,7 @@ struct MediaEditSheet: View {
         isAdult = media.isAdult ?? false
         sourceURL = media.sourceUrl ?? ""
         let extras = media.extraCategoryIds ?? media.extraCategories?.map(\.id) ?? []
-        extraIds = [extras.first ?? 0, extras.dropFirst().first ?? 0]
+        extraIds = (0..<extraIds.count).map { $0 < extras.count ? extras[$0] : 0 }
         categories = (try? await GalleryAPIClient.shared.categories()) ?? []
     }
 

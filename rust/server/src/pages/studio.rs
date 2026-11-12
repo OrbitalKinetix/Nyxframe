@@ -154,9 +154,11 @@ pub async fn studio(req: Req) -> R<Reply> {
                         div.field { label { "Category" } select name="category_id" required { @for c in cats["categories"].as_array().into_iter().flatten() { option value=(c.i("id").unwrap_or(0)) { (s(c, "name")) } } } }
                         div.field { label { "Visibility" } select name="visibility" { option value="public" { "Public" } option value="unlisted" { "Unlisted" } option value="private" { "Private" } } }
                     }
-                    div.row2 {
-                        @for (n, label) in [(0, "Second category (optional)"), (1, "Third category (optional)")] {
-                            div.field { label { (label) } select name=(format!("extra_category_{n}")) { option value="" { "None" } @for c in cats["categories"].as_array().into_iter().flatten() { option value=(c.i("id").unwrap_or(0)) { (s(c, "name")) } } } }
+                    // Extra categories 2-7: empty selects the page fills from
+                    // the main one's options (one copy of the list in the HTML).
+                    div.row2.extra-cats {
+                        @for n in 0..(nyxframe_forms::MAX_CATEGORIES - 1) {
+                            div.field { label { (["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"][n]) " category (optional)" } select name=(format!("extra_category_{n}")) data-extra-cat { option value="" { "None" } } }
                         }
                     }
                     div.place-err #edit-place-err hidden {}

@@ -24,12 +24,15 @@ struct MediaDetailView: View {
     /// tapped further down the page).
     @State private var scrollToPlayer = 0
 
+    /// Until the server's list loads. There is no "Original" choice: the
+    /// server names the full-quality stream by its size ("1080p", key
+    /// "original"), and a size the source doesn't exceed redirects to it.
     private static let qualityOptions: [(String, String)] = [
         ("auto", "Auto"),
-        ("original", "Original"),
         ("1080p", "1080p HD"),
         ("720p", "720p"),
         ("480p", "480p"),
+        ("360p", "360p"),
         ("144p", "144p"),
     ]
 

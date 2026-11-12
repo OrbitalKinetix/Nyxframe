@@ -53,7 +53,7 @@ struct UploadFileDetails: Codable, Equatable {
     var categoryName = ""
     /// Comma separated, up to three.
     var subcategories = ""
-    /// Up to two more categories, by name.
+    /// Up to six more categories, by name.
     var extraCategories: [String] = []
     var tags = ""
     var isAdult = false

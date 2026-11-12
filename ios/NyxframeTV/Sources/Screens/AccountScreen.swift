@@ -224,7 +224,7 @@ private struct PlaybackSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 16) {
                 ForEach(TVVideoURLs.qualities, id: \.0) { option in
-                    TVPill(title: option.1, isSelected: quality == option.0) {
+                    TVPill(title: option.1, isSelected: TVVideoURLs.isSelected(option.0, saved: quality)) {
                         quality = option.0
                         PlaybackPreferences.quality = option.0
                     }

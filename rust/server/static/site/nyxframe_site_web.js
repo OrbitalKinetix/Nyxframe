@@ -263,6 +263,15 @@ export function max_categories() {
 }
 
 /**
+ * The most subcategories one post can have.
+ * @returns {number}
+ */
+export function max_subcategories() {
+    const ret = wasm.max_subcategories();
+    return ret >>> 0;
+}
+
+/**
  * Dropdown search: indices of `options` matching `query`, best first.
  * @param {string} query
  * @param {string[]} options

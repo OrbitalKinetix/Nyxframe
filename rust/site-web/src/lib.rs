@@ -50,6 +50,12 @@ pub fn max_categories() -> u32 {
     forms::MAX_CATEGORIES as u32
 }
 
+/// The most subcategories one post can have.
+#[wasm_bindgen]
+pub fn max_subcategories() -> u32 {
+    forms::MAX_SUBCATEGORIES as u32
+}
+
 /// Dropdown search: indices of `options` matching `query`, best first.
 #[wasm_bindgen]
 pub fn rank(query: &str, options: Vec<String>, limit: u32) -> Vec<u32> {

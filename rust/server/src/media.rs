@@ -286,8 +286,8 @@ pub fn ok_media(rows: Vec<Value>) -> R<Reply> {
 }
 
 
-// ---- categories / subcategories (find-or-create, up to 20 per post) -------------------------------
-pub const MAX_SUBCATEGORIES: usize = 20;
+// ---- categories / subcategories (find-or-create, up to 10 per post) -------------------------------
+pub const MAX_SUBCATEGORIES: usize = nyxframe_forms::MAX_SUBCATEGORIES;
 
 pub async fn find_or_create_category(db: &crate::db::Db, name: &str, kind: &str, user_id: i64) -> Option<i64> {
     let name = crate::util::cut(name.trim(), 80);
@@ -388,7 +388,7 @@ pub async fn write_subcategories(db: &crate::db::Db, media_id: i64, ids: &[i64])
     }
 }
 
-// ---- extra categories (a second and third listing) -----------------------------------------------
+// ---- extra categories (listings 2 to 7) -----------------------------------------------
 /// Extra categories past the main one.
 pub const MAX_EXTRA_CATEGORIES: usize = nyxframe_forms::MAX_CATEGORIES - 1;
 

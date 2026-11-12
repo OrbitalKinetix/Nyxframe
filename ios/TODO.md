@@ -64,3 +64,9 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [ ] The app does not use an App Group yet; if a widget/extension is added, read the group via an AppGroup.swift helper that accepts both `group.com.imagegallery` and the `.<TeamID>` suffixed ID
 - [x] Watch feed oversized: the poster backdrop (scaledToFill) sat directly in the page ZStack and sized the page wider than the screen; now in an overlay on Color.clear, page frame capped + clipped
 - [x] Media page: audio but spinner, then a duplicate stream: onChange(media id) replaced the controller the .task had just made; the old one kept playing off screen and the new one never started (same view, no onAppear). Keep the controller for the same id, VideoPlayerController.shutdown() for real replacements, player view keyed by controller identity
+
+## 2026-11-12 quality names, 7 categories, playlist imports
+- [x] Player quality menu: no "Original" — the server's list names the full-quality stream by its size; fallback list 1080p/720p/480p/360p/144p (iPhone + Apple TV transport bar, Apple TV settings)
+- [x] Upload: up to 6 extra categories (fields appear as you fill them), 10 subcategories; Edit sheet: 6 extra pickers, 10 subcategories
+- [x] Upload → Playlists tab (`PlaylistImportsView`): add a YouTube playlist with categories/subcategories/settings, list with counts, videos, check now, retry failed, edit, pause, remove. Calls in Rust (core/src/playlists.rs)
+- [ ] Check the Playlists tab on a device

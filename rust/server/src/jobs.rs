@@ -82,7 +82,7 @@ where
     tokio::spawn(async move {
         tokio::time::sleep(secs(first_delay)).await;
         // Sweeps that walk or write the media drive wait out disk stalls.
-        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments");
+        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports");
         loop {
             if disk_heavy && io_stalled() {
                 tokio::time::sleep(secs(60)).await;
@@ -233,7 +233,8 @@ fn start_media_warmer(app: &AppRef) {
                     let info = video::source_info(&app, id, &item).await;
                     if size > 0 && size <= video::TRANSCODE_SIZE_LIMIT {
                         // Only rungs smaller than the source; the rest are served by "original".
-                        todo.extend(["480p", "720p", "1080p", "144p"].into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
+                        // 1440p (4K uploads only) is made when someone asks for it.
+                        todo.extend(["480p", "720p", "1080p", "360p", "144p"].into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
                     }
                     for q in todo {
                         let dir = video::variant_dir(&app, id, q, &seed);
@@ -555,6 +556,7 @@ pub fn start(app: &AppRef) {
     app.telemetry.start_pruner(s.telemetry_retention_days);
     spawn_loop(app, "weekly_digest", 30, 21600, digest);
     spawn_loop(app, "external_comments", 90, 900, crate::external_comments::sweep);
+    spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
     if s.media_warmer_enabled {
         start_media_warmer(app);
     }

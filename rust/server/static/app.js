@@ -410,6 +410,184 @@
     })));
   }
 
+  // ---- playlist imports (/upload/playlists) ----
+  // Placement rules (repeats, how many) are the same Rust code the server
+  // checks with; the server lists the playlist and does the downloads.
+  if (page === "playlists") {
+    const form = $("#pl-form"), list = $("#pl-list");
+    const MAXC = boot.max_categories || 7, MAXS = boot.max_subcategories || 10;
+    const ORD = ["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"];
+    let editing = null, playlists = [], open = new Set(), timer = null;
+    const STATUS = { done: "Posted", pending: "Waiting", downloading: "Downloading", failed: "Failed", skipped: "Skipped" };
+
+    // Extra categories and subcategories: always-visible inputs (empty = unused).
+    $("#pl-extras").innerHTML = Array.from({ length: MAXC - 1 }, (_, i) => `<div class="field"><label>${ORD[i] || "Another"} category</label><input data-pl-extra="${i}" data-suggest="pl-cat-list" autocomplete="off" placeholder="Optional"></div>`).join("");
+    const renderSubs = (vals) => {
+      const cur = vals || $$("input[data-pl-sub]").map((i) => i.value);
+      while (cur.length && !cur[cur.length - 1].trim()) cur.pop();
+      const n = Math.min(MAXS, Math.max(3, cur.length + 1));
+      $("#pl-subs").innerHTML = Array.from({ length: n }, (_, i) => `<div class="field"><label>Subcategory ${i + 1}</label><input data-pl-sub="${i}" autocomplete="off" value="${esc(cur[i] || "")}" placeholder="Optional"></div>`).join("");
+      $$("input[data-pl-sub]").forEach((inp) => {
+        inp.addEventListener("input", check);
+        inp.addEventListener("change", () => { const f = document.activeElement; renderSubs(); check(); if (f && f.dataset.plSub) { const again = $(`input[data-pl-sub="${f.dataset.plSub}"]`); if (again) again.focus(); } });
+      });
+    };
+    const catVals = () => [form.elements.category.value, ...$$("input[data-pl-extra]").map((i) => i.value)];
+    const subVals = () => $$("input[data-pl-sub]").map((i) => i.value);
+    const clean = (a) => a.map((v) => v.trim()).filter(Boolean);
+    const catInputs = () => [form.elements.category, ...$$("input[data-pl-extra]")];
+    catInputs().forEach((inp) => {
+      inp.nyxExclude = () => catInputs().filter((x) => x !== inp).map((x) => x.value.trim()).filter(Boolean);
+      inp.addEventListener("input", check);
+    });
+    let F = null;
+    window.nyxForms().then((m) => { F = m; check(); }).catch(() => {});
+    function check() {
+      const box = $("#pl-err");
+      if (!F) return "";
+      const cs = catVals(), ss = subVals();
+      let msg = F.placement_error(cs, ss) || "";
+      if (!msg && !cs[0].trim() && cs.slice(1).some((v) => v.trim())) msg = "Pick the main category first.";
+      const rep = new Set(Array.from(F.repeated(cs, ss)));
+      catInputs().forEach((el, i) => el.classList.toggle("bad", rep.has(i)));
+      $$("input[data-pl-sub]").forEach((el, i) => el.classList.toggle("bad", rep.has(cs.length + i)));
+      box.textContent = msg; box.hidden = !msg;
+      return msg;
+    }
+    renderSubs([]);
+
+    const fill = (p) => {
+      const f = form.elements, cats = p ? p.category_names || [] : [];
+      f.url.value = p ? p.url : "";
+      f.category.value = cats[0] || "";
+      $$("input[data-pl-extra]").forEach((inp, i) => { inp.value = cats[i + 1] || ""; });
+      renderSubs(p ? (p.subcategory_names || []).slice() : []);
+      f.tags.value = p ? p.tags || "" : "";
+      f.visibility.value = p ? p.visibility || "public" : "public";
+      f.import_existing.checked = p ? p.import_existing !== false : true;
+      f.is_adult.checked = !!(p && p.is_adult);
+      f.comments_enabled.checked = p ? p.comments_enabled !== false : true;
+      f.downloads_enabled.checked = p ? p.downloads_enabled !== false : true;
+      check();
+    };
+    const setEditing = (p) => {
+      editing = p;
+      fill(p);
+      form.elements.url.disabled = !!p;
+      form.elements.import_existing.closest(".toggle").hidden = !!p;
+      $("#pl-form-title").textContent = p ? `Edit “${p.title || "playlist"}”` : "Add a playlist";
+      $("#pl-go").innerHTML = p ? `${icon("check")} Save` : `${icon("plus")} Start importing`;
+      $("#pl-cancel").hidden = !p;
+      $(".err", form).textContent = "";
+      if (p) form.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    $("#pl-cancel").onclick = () => setEditing(null);
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $(".err", form), go = $("#pl-go");
+      err.textContent = "";
+      const msg = check();
+      if (msg) { err.textContent = msg; return; }
+      const f = form.elements;
+      if (!clean(catVals()).length || !f.category.value.trim()) { err.textContent = "Pick the main category the videos go in."; return; }
+      const body = {
+        category_names: clean(catVals()), subcategory_names: clean(subVals()), tags: f.tags.value, visibility: f.visibility.value,
+        is_adult: f.is_adult.checked, comments_enabled: f.comments_enabled.checked, downloads_enabled: f.downloads_enabled.checked,
+      };
+      go.disabled = true;
+      const label = go.innerHTML;
+      go.textContent = editing ? "Saving…" : "Reading the playlist…";
+      try {
+        if (editing) {
+          await api(`/api/playlists/${editing.id}`, { method: "PATCH", json: body });
+          toast("Saved. New videos use these settings.");
+          setEditing(null);
+        } else {
+          if (!f.url.value.trim()) throw new Error("Paste a YouTube playlist link.");
+          const d = await api("/api/playlists", { json: { ...body, url: f.url.value.trim(), import_existing: f.import_existing.checked } });
+          toast(`“${d.title || "Playlist"}” added: ${d.videos} video${d.videos === 1 ? "" : "s"} found.`);
+          fill(null);
+          if (d.playlist) open.add(d.playlist.id);
+        }
+        await load();
+      } catch (x) { err.textContent = x.message; }
+      go.disabled = false;
+      if (go.textContent.endsWith("…")) go.innerHTML = label;
+    });
+
+    const counts = (p) => [["done", "posted"], ["pending", "waiting"], ["failed", "failed"], ["skipped", "skipped"]]
+      .map(([k, l]) => (Number(p[`${k}_count`]) ? `<span class="pl-n pl-${k}">${Number(p[`${k}_count`])} ${l}</span>` : "")).join("");
+    const card = (p) => {
+      const cats = (p.category_names || []).map(esc).join(", ");
+      const subs = (p.subcategory_names || []).map(esc).join(" › ");
+      const state = !p.enabled ? '<span class="pl-state off">Paused</span>' : Number(p.pending_count) ? '<span class="pl-state on">Importing</span>' : '<span class="pl-state">Watching</span>';
+      return `<article class="pl-card" data-id="${p.id}">
+        <div class="pl-top">
+          <div class="grow"><h4><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title || "YouTube playlist")}</a></h4>
+            <p class="dim small">${cats}${subs ? ` › ${subs}` : ""} · ${esc(p.visibility)}</p></div>
+          ${state}
+        </div>
+        <div class="pl-counts">${counts(p) || '<span class="dim small">No videos yet</span>'}</div>
+        <p class="dim small">${p.last_checked_at ? `Checked ${ago(p.last_checked_at)}` : "Not checked yet"}${p.last_error ? ` · <span class="pl-errtext">${esc(p.last_error)}</span>` : ""}</p>
+        <div class="row-actions">
+          <button class="btn sm" data-pl="videos">${open.has(p.id) ? "Hide videos" : "Videos"}</button>
+          <button class="btn sm" data-pl="check">Check now</button>
+          ${Number(p.failed_count) ? '<button class="btn sm" data-pl="retry">Retry failed</button>' : ""}
+          <button class="btn sm" data-pl="edit">Edit</button>
+          <button class="btn sm" data-pl="toggle">${p.enabled ? "Pause" : "Resume"}</button>
+          <button class="btn sm danger" data-pl="remove">Remove</button>
+        </div>
+        <div class="pl-items" ${open.has(p.id) ? "" : "hidden"}></div>
+      </article>`;
+    };
+    const loadItems = async (p, box) => {
+      const d = await api(`/api/playlists/${p.id}/items`);
+      box.innerHTML = d.items.length ? `<ol class="pl-videos">${d.items.map((it) => `<li class="pl-v-${esc(it.status)}">
+          <span class="pl-badge">${STATUS[it.status] || esc(it.status)}</span>
+          ${it.media_id ? `<a href="/media/${it.media_id}">${esc(it.media_title || it.title || it.video_id)}</a>` : `<a href="https://www.youtube.com/watch?v=${esc(it.video_id)}" target="_blank" rel="noopener">${esc(it.title || it.video_id)}</a>`}
+          ${it.error && it.status !== "done" ? `<small class="dim">${esc(it.error)}${it.status === "pending" && it.retry_at ? ` · retrying ${ago(it.retry_at).replace(" ago", "") === "just now" ? "soon" : "later"}` : ""}</small>` : ""}
+        </li>`).join("")}</ol>` : '<p class="dim small">No videos yet.</p>';
+    };
+    async function load() {
+      const d = await api("/api/playlists");
+      playlists = d.playlists || [];
+      $("#pl-count").textContent = playlists.length ? String(playlists.length) : "";
+      list.innerHTML = playlists.length ? playlists.map(card).join("") : '<div class="empty small"><p>No playlists yet. Paste a playlist link on the left to start.</p></div>';
+      await Promise.all(playlists.filter((p) => open.has(p.id)).map((p) => loadItems(p, $(`.pl-card[data-id="${p.id}"] .pl-items`)).catch(() => {})));
+      // Refresh while something is importing.
+      clearTimeout(timer);
+      if (playlists.some((p) => p.enabled && (Number(p.pending_count) || !p.last_checked_at))) timer = setTimeout(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
+    }
+    list.addEventListener("click", guard(async (e) => {
+      const b = e.target.closest("[data-pl]");
+      if (!b) return;
+      const el = b.closest(".pl-card"), p = playlists.find((x) => String(x.id) === el.dataset.id);
+      if (!p) return;
+      const act = b.dataset.pl;
+      if (act === "videos") {
+        const box = $(".pl-items", el);
+        if (open.has(p.id)) { open.delete(p.id); box.hidden = true; b.textContent = "Videos"; return; }
+        open.add(p.id); box.hidden = false; b.textContent = "Hide videos"; box.innerHTML = '<p class="dim small">Loading…</p>';
+        await loadItems(p, box);
+        return;
+      }
+      if (act === "edit") { setEditing(p); return; }
+      if (act === "remove") {
+        if (!confirm(`Stop importing “${p.title || "this playlist"}”? Videos already posted stay.`)) return;
+        await api(`/api/playlists/${p.id}`, { method: "DELETE" });
+        if (editing && editing.id === p.id) setEditing(null);
+      }
+      if (act === "toggle") await api(`/api/playlists/${p.id}`, { method: "PATCH", json: { enabled: !p.enabled } });
+      if (act === "check" || act === "retry") {
+        await api(`/api/playlists/${p.id}/check`, { json: { retry_failed: act === "retry" } });
+        toast(act === "retry" ? "Failed videos will be tried again." : "Checking the playlist now.");
+      }
+      await load();
+    }));
+    load().catch((x) => { list.innerHTML = `<p class="err">${esc(x.message)}</p>`; });
+  }
+
   // ---- upload ----
   // The rules (titles from file names, repeated categories, the bulk
   // queue) are Rust (nyxframe-forms as WebAssembly, the same code the
@@ -418,7 +596,7 @@
   if (page === "upload") {
     const form = $("#upload"), drop = $("#drop"), fileInput = $("#file");
     const cats = boot.categories || [];
-    const MAXC = boot.max_categories || 3;
+    const MAXC = boot.max_categories || 7, MAXS = boot.max_subcategories || 10;
     let F = null;
     const ready = window.nyxForms().then((m) => (F = m));
     let files = [], thumbs = [], drafts = [], rowState = [], uploaded = [], batch = null, uploading = null;
@@ -467,7 +645,7 @@
       const n = Math.max(3, vals.length + 1);
       const cat = currentCat();
       const names = cat ? (cat.subcategories || []).map((x) => x.name) : [];
-      subsBox.innerHTML = Array.from({ length: Math.min(n, 8) }, (_, i) => {
+      subsBox.innerHTML = Array.from({ length: Math.min(n, MAXS) }, (_, i) => {
         const [label, ph] = slotLabels[i] || [`Subcategory ${i + 1}`, ""];
         return `<div class="field"><label>${label}</label><input data-slot="${i}" data-suggest="sub-list" autocomplete="off" value="${esc(vals[i] || "")}" placeholder="${ph}"></div>`;
       }).join("") + `<datalist id="sub-list">${names.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>`;
@@ -479,7 +657,7 @@
       checkPlace();
     };
     const renderExtras = () => {
-      extraBox.innerHTML = extras.map((v, i) => `<div class="field extra-cat"><label>${i === 0 ? "Second category" : "Third category"}</label><div class="with-x"><input data-extra="${i}" data-suggest="cat-list" autocomplete="off" value="${esc(v)}" placeholder="Another category it fits"><button type="button" class="iconbtn sm" data-extra-x="${i}" aria-label="Remove this category">${icon("x")}</button></div></div>`).join("");
+      extraBox.innerHTML = extras.map((v, i) => `<div class="field extra-cat"><label>${["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"][i] || "Another"} category</label><div class="with-x"><input data-extra="${i}" data-suggest="cat-list" autocomplete="off" value="${esc(v)}" placeholder="Another category it fits"><button type="button" class="iconbtn sm" data-extra-x="${i}" aria-label="Remove this category">${icon("x")}</button></div></div>`).join("");
       $$("input[data-extra]", extraBox).forEach((inp) => {
         inp.nyxExclude = usedBy(inp, catInputs);
         inp.addEventListener("input", () => { extras[+inp.dataset.extra] = inp.value; checkPlace(); });
@@ -933,6 +1111,12 @@
     let editing = null;
     const toLocal = (v) => { if (!v) return ""; const d = new Date(String(v).replace(" ", "T") + (/[zZ+]/.test(String(v).slice(19)) ? "" : "Z")); if (isNaN(d)) return ""; const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
     const tagList = (t) => (Array.isArray(t) ? t : (() => { try { return JSON.parse(t || "[]"); } catch (_) { return []; } })());
+    // Extra-category selects get the main select's options once.
+    const extraSelects = () => $$("select[data-extra-cat]", form);
+    {
+      const opts = Array.from(form.elements.category_id.options).map((o) => `<option value="${esc(o.value)}">${esc(o.textContent)}</option>`).join("");
+      extraSelects().forEach((sel) => sel.insertAdjacentHTML("beforeend", opts));
+    }
     const openEditor = (m) => {
       editing = m;
       const f = form.elements;
@@ -941,8 +1125,7 @@
       f.tags.value = tagList(m.tags).join(", ");
       f.category_id.value = m.category_id || "";
       const extra = Array.isArray(m.extra_category_ids) ? m.extra_category_ids : [];
-      f.extra_category_0.value = extra[0] || "";
-      f.extra_category_1.value = extra[1] || "";
+      extraSelects().forEach((sel, i) => { sel.value = extra[i] || ""; });
       checkEditPlace();
       f.visibility.value = m.visibility || "public";
       f.publish_at.value = toLocal(m.publish_at);
@@ -992,10 +1175,10 @@
     const selName = (sel) => (sel.value ? sel.options[sel.selectedIndex].textContent : "");
     function checkEditPlace() {
       const f = form.elements, box = $("#edit-place-err");
-      const names = [f.category_id, f.extra_category_0, f.extra_category_1].map(selName);
+      const names = [f.category_id, ...extraSelects()].map(selName);
       return window.nyxForms().then((F) => { const msg = F.placement_error(names, []); box.textContent = msg; box.hidden = !msg; return msg; });
     }
-    ["category_id", "extra_category_0", "extra_category_1"].forEach((n) => form.elements[n].addEventListener("change", checkEditPlace));
+    [form.elements.category_id, ...extraSelects()].forEach((el) => el.addEventListener("change", checkEditPlace));
     form.addEventListener("submit", guard(async (e) => {
       if (e.submitter && e.submitter.value === "cancel") return;
       e.preventDefault();
@@ -1009,7 +1192,7 @@
         publish_at: f.publish_at.value ? new Date(f.publish_at.value).toISOString() : null,
         comments_enabled: f.comments_enabled.checked, downloads_enabled: f.downloads_enabled.checked,
         pinned: f.pinned.checked, is_adult: f.is_adult.checked,
-        extra_category_ids: [f.extra_category_0.value, f.extra_category_1.value].filter(Boolean).map(Number),
+        extra_category_ids: extraSelects().map((sel) => sel.value).filter(Boolean).map(Number),
       };
       try {
         await api(`/api/media/${editing.id}`, { method: "PATCH", json: body });

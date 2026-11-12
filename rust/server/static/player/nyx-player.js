@@ -49,7 +49,7 @@ async function fetchRetry(url, { signal, binary = false, budget = 180000, withUr
 /// Streams an HLS master playlist into a <video> through the Rust engine.
 export class Stream {
   constructor(video, masterUrl, { onQualities, onError, onActive, onTop } = {}) {
-    // Called instead of streaming the "Original" rung, when the page can
+    // Called instead of streaming the full-quality rung, when the page can
     // play the stored file itself (see NyxPlayer.load).
     this.onTop = onTop || null;
     this.video = video;
@@ -80,6 +80,8 @@ export class Stream {
     // Start Auto at what this browser measured last time, not at 480p.
     try { const bw = +localStorage.getItem("nyx.player.bandwidth"); if (bw > 0) this.engine.set_start_estimate(bw); } catch (_) {}
     this.names = Array.from(this.engine.qualities());
+    // The full-quality rung (the stream copy, named by its size).
+    this.top = this.names.findIndex((_, i) => /\/hls\/original\//.test(this.engine.playlist_url(i)));
     this.onQualities(this.engine.qualities());
     this.ms = new Source();
     this.video.src = URL.createObjectURL(this.ms);
@@ -140,7 +142,7 @@ export class Stream {
       while (!this.stopped) {
         const t = this.video.currentTime;
         const plan = this.engine.plan(t, this.bufferedEnd(t));
-        if (this.onTop && (plan.kind === "playlist" || plan.kind === "segment") && this.names[plan.variant] === "Original") {
+        if (this.onTop && (plan.kind === "playlist" || plan.kind === "segment") && plan.variant === this.top) {
           this.stopped = true;
           this.onTop();
           break;
@@ -364,23 +366,23 @@ export class NyxPlayer {
   }
 
   masterUrl() {
-    // v=2: the ladder changed (browsers held the old master for a year).
+    // v=3: the ladder changed (browsers held the old master for a year).
     const qs = this.o.qs || "";
-    return `/api/media/${this.o.id}/hls/master.m3u8${qs}${qs ? "&" : "?"}v=2`;
+    return `/api/media/${this.o.id}/hls/master.m3u8${qs}${qs ? "&" : "?"}v=3`;
   }
 
   async load() {
     const startAt = this.o.resume || 0;
-    const wantDirect = pref.get("quality", "auto") === "direct" && this.o.direct;
+    // "direct" was the old "Source file" choice: now the top rung.
+    if (pref.get("quality", "auto") === "direct") pref.set("quality", "auto");
     try {
-      if (!wantDirect && Stream.supported()) {
+      if (Stream.supported()) {
         this.stream = new Stream(this.v, this.masterUrl(), {
           onQualities: (names) => { this.qualityNames = Array.from(names); this.applyQualityPref(); this.renderMenu(); },
           onActive: (i) => { this.active = i; this.updateBadge(); },
           onError: (e) => this.fallback(e),
-          // Full quality = the stored file when it plays as is: the "Original"
-          // stream is a copy of it rebuilt on the media drive (slow to write),
-          // and the file is exactly what "Source file" shows.
+          // Full quality = the stored file when it plays as is: the top
+          // rung is a copy of it rebuilt on the media drive (slow to write).
           onTop: this.o.direct && this.o.directPlay ? () => {
             const playing = !this.v.paused;
             this.playDirect();
@@ -389,10 +391,14 @@ export class NyxPlayer {
           } : null,
         });
         await this.stream.start(startAt);
-      } else if (!wantDirect && this.v.canPlayType("application/vnd.apple.mpegurl")) {
-        // Safari: its own HLS player, with our quality choices on top.
+      } else if (this.v.canPlayType("application/vnd.apple.mpegurl")) {
+        // Safari: its own HLS player, with our quality choices on top
+        // (the names come from the server's master playlist).
         this.native = true;
-        this.qualityNames = ["Original", "1080p", "720p", "480p", "144p"];
+        this.qualityNames = await fetch(this.masterUrl(), { credentials: "same-origin" })
+          .then((r) => (r.ok ? r.text() : ""))
+          .then((t) => Array.from(t.matchAll(/#EXT-X-STREAM-INF:[^\n]*NAME="([^"]+)"/g), (m) => m[1]))
+          .catch(() => []);
         this.v.src = this.nativeUrl(pref.get("quality", "auto"));
         this.renderMenu();
       } else {
@@ -408,8 +414,11 @@ export class NyxPlayer {
 
   /// Safari's native player: the master for Auto, else one rendition.
   nativeUrl(q) {
-    const name = this.qualityNames.find((n) => n.toLowerCase() === String(q).toLowerCase());
-    return name ? `/api/media/${this.o.id}/hls/${name.toLowerCase()}/playlist.m3u8${this.o.qs || ""}` : this.masterUrl();
+    const i = this.qualityNames.findIndex((n) => n.toLowerCase() === String(q).toLowerCase());
+    if (i < 0) return this.masterUrl();
+    // The first name is the full-quality stream copy.
+    const key = i === 0 ? "original" : this.qualityNames[i].toLowerCase();
+    return `/api/media/${this.o.id}/hls/${key}/playlist.m3u8${this.o.qs || ""}`;
   }
 
   playDirect() {
@@ -634,15 +643,14 @@ export class NyxPlayer {
   // ---- quality ---------------------------------------------------------------------------------
   applyQualityPref() {
     const q = pref.get("quality", "auto");
-    if (!this.stream || q === "auto" || q === "direct") return;
+    if (!this.stream || q === "auto") return;
     const i = this.stream.engine.quality_index(q);
     if (i >= 0) this.stream.engine.set_quality(i);
   }
 
   setQuality(name) {
     pref.set("quality", name);
-    if (name === "direct") { this.playDirect(); this.v.play().catch(() => {}); }
-    else if (this.native) {
+    if (this.native) {
       const t = this.v.currentTime, playing = !this.v.paused;
       this.v.src = this.nativeUrl(name);
       this.v.addEventListener("loadedmetadata", () => { this.v.currentTime = t; if (playing) this.v.play().catch(() => {}); }, { once: true });
@@ -655,8 +663,10 @@ export class NyxPlayer {
 
   updateBadge() {
     const b = this.$(".nyxp-badge");
-    const name = this.direct ? "SRC" : this.qualityNames[this.active] || "";
-    b.textContent = /^(1080p|original)$/i.test(name) ? "HD" : name === "SRC" ? "SRC" : "";
+    // Playing the stored file is the full-quality rung (listed first).
+    const name = this.direct ? this.qualityNames[0] || "" : this.qualityNames[this.active] || "";
+    const lines = parseInt(name, 10) || 0;
+    b.textContent = lines >= 2160 ? "4K" : lines >= 1080 ? "HD" : "";
   }
 
   renderMenu() {
@@ -669,10 +679,9 @@ export class NyxPlayer {
     const hasCc = !this.$("[data-a=cc]").hidden;
     const cc = this.root.dataset.cc || "m";
     const qualities = [["auto", `Auto${q === "auto" && activeName ? ` (${activeName})` : ""}`], ...this.qualityNames.map((n) => [n, n])];
-    if (this.o.direct && this.o.directPlay) qualities.push(["direct", "Source file"]);
     this.$(".nyxp-menu").innerHTML = `
       <div class="nyxp-mhead">Quality</div>
-      ${qualities.map(([k, l]) => `<button data-q="${k}" class="${(this.direct ? "direct" : q) === k ? "on" : ""}">${l}</button>`).join("")}
+      ${qualities.map(([k, l]) => `<button data-q="${k}" class="${q === k ? "on" : ""}">${l}</button>`).join("")}
       <div class="nyxp-mhead">Speed</div>
       <div class="nyxp-speeds">${speeds.map((s) => `<button data-s="${s}" class="${this.v.playbackRate === s ? "on" : ""}">${s}×</button>`).join("")}</div>
       ${chapterList}
@@ -740,7 +749,7 @@ export class NyxPlayer {
       let ahead = 0;
       for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.3) ahead = Math.max(ahead, v.buffered.end(i) - v.currentTime);
       const rows = [
-        ["Mode", this.direct ? "Source file" : this.native ? "Native HLS" : "Rust engine (MSE)"],
+        ["Mode", this.direct ? "Direct file" : this.native ? "Native HLS" : "Rust engine (MSE)"],
         ["Quality", eng ? `${this.qualityNames[eng.active_quality()] || "-"}${pref.get("quality", "auto") === "auto" ? " (auto)" : ""}` : pref.get("quality", "auto")],
         ["Resolution", `${v.videoWidth}×${v.videoHeight}`],
         ["Bandwidth", eng && eng.bandwidth() ? `${(eng.bandwidth() / 1e6).toFixed(1)} Mb/s` : "-"],
