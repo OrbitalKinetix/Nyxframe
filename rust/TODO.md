@@ -103,6 +103,7 @@ Categories
 Playlist imports (server/src/playlists.rs, /upload/playlists, /api/playlists*)
 - [x] Follow a YouTube playlist with categories (up to 7), subcategories (up to 10), tags, visibility, 18+, comments, downloads, "import videos already in it"
 - [x] Every 30 min the playlist is listed (flat, up to 2000); new videos are downloaded one at a time (H.264+AAC <=1080p first) and posted via `upload::finalize` with the YouTube title; source link = the video, so description/chapters/comments import too
+- [x] YouTube age-restricted videos post as 18+ automatically: the signed-out try answers "confirm your age" (signed in, yt-dlp says age_limit 0, so that field alone is not trusted); age_limit >= 18 also counts. Existing posts 4508, 4509, 4527 flagged after a signed-out recheck of all 62 imports
 - [x] yt-dlp runs without cookies first (signed-in cookies make YouTube list no formats); cookies only as fallback for sign-in/age/private errors
 - [x] Retries 30 min / 1 h / 2 h, then failed (Retry failed button); permanent errors (private, removed, too big) fail at once; already-posted videos (same youtube_video_id) link instead of re-downloading
 - [x] Backlog videos post quietly (no Discord / follower / saved-search notices, form `notify=false`); videos added later announce like any upload

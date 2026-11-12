@@ -417,15 +417,34 @@ async fn skip_if_duplicate(app: &AppRef, p: &Value, vid: &str, user_id: i64, sha
     true
 }
 
-/// Download a video into `dir`; returns (file path, title).
-async fn download(dir: &str, import_id: i64, video_id: &str, max_bytes: i64) -> Result<(String, Option<String>), String> {
+/// A downloaded video.
+struct Downloaded {
+    path: String,
+    title: Option<String>,
+    /// Age-restricted on YouTube: posted as 18+.
+    adult: bool,
+}
+
+/// YouTube's answer to a signed-out request for an age-restricted video.
+fn age_gated(e: &str) -> bool {
+    let l = e.to_lowercase();
+    ["confirm your age", "inappropriate for some users", "age-restricted", "age restricted"].iter().any(|k| l.contains(k))
+}
+
+/// Download a video into `dir`. Signed in, yt-dlp reports age_limit 0 even
+/// for age-restricted videos (checked 2026-11-12), so the signed-out
+/// attempt's "confirm your age" answer is what marks a video 18+.
+async fn download(dir: &str, import_id: i64, video_id: &str, max_bytes: i64) -> Result<Downloaded, String> {
     match download_as(dir, import_id, video_id, max_bytes, false).await {
-        Err(e) if needs_account(&e) && has_cookies() => download_as(dir, import_id, video_id, max_bytes, true).await,
+        Err(e) if needs_account(&e) && has_cookies() => {
+            let gated = age_gated(&e);
+            download_as(dir, import_id, video_id, max_bytes, true).await.map(|d| Downloaded { adult: d.adult || gated, ..d })
+        }
         r => r,
     }
 }
 
-async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool) -> Result<(String, Option<String>), String> {
+async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool) -> Result<Downloaded, String> {
     let _ = tokio::fs::create_dir_all(dir).await;
     let (mut c, cookies) = ytdlp(signed_in).await;
     if signed_in {
@@ -438,7 +457,7 @@ async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, 
         .arg(max_bytes.to_string())
         .arg("-o")
         .arg(format!("{dir}/pl{import_id}_{video_id}.%(ext)s"))
-        .args(["--print", "after_move:filepath", "--print", "after_move:title"])
+        .args(["--print", "after_move:filepath", "--print", "after_move:age_limit", "--print", "after_move:title"])
         .arg("--")
         .arg(video_id);
     let out = match c.spawn() {
@@ -455,9 +474,10 @@ async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, 
     let text = String::from_utf8_lossy(&out.stdout);
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let path = lines.next().map(str::to_string).filter(|p| crate::media_files::file_size(p) > 0);
+    let adult = lines.next().and_then(|a| a.parse::<i64>().ok()).is_some_and(|a| a >= 18);
     let title = lines.next().map(nyxframe_forms::clean_title).filter(|t| !t.is_empty());
     match path {
-        Some(p) => Ok((p, title)),
+        Some(path) => Ok(Downloaded { path, title, adult }),
         // --max-filesize skips without an error.
         None => Err("The video is larger than the upload limit, or the download came back empty.".into()),
     }
@@ -570,7 +590,7 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     let _ = app.db.exec("UPDATE playlist_import_items SET status='downloading', attempts=$3, updated_at=now() WHERE import_id=$1 AND video_id=$2", &[import_id.into(), vid.as_str().into(), attempts.into()]).await;
     let dir = format!("{}/_playlist_downloads", crate::serve::staging_dir(app));
     let t0 = std::time::Instant::now();
-    let (path, yt_title) = match download(&dir, import_id, &vid, app.settings.max_upload_bytes).await {
+    let Downloaded { path, title: yt_title, adult } = match download(&dir, import_id, &vid, app.settings.max_upload_bytes).await {
         Ok(d) => d,
         Err(e) => {
             // A part file left by a stopped download.
@@ -585,7 +605,10 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
         return Outcome::Other;
     }
     let title = yt_title.or_else(|| item.s("title")).unwrap_or_else(|| format!("YouTube video {vid}"));
-    let form = form_for(&p, &title, &vid);
+    let mut form = form_for(&p, &title, &vid);
+    if adult {
+        form.insert("is_adult".into(), "true".into());
+    }
     let size = crate::media_files::file_size(&path);
     let filename = format!("{}.mp4", crate::util::cut(&form["title"], 100).replace(['/', '\\'], "_"));
     // Links in the post (and any Discord notice) use the site's public address.
@@ -1227,6 +1250,8 @@ mod tests {
         let mut row = row;
         row["is_new"] = json!(true);
         assert_eq!(form_for(&row, "t", "abcdefghijk")["notify"], "true");
+        assert!(age_gated("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users."));
+        assert!(!age_gated("Private video. Sign in if you've been granted access") && !age_gated("Video unavailable"));
     }
 
     #[test]
