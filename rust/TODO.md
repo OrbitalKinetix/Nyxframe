@@ -62,3 +62,15 @@ patched to `done` by hand; the queue resumed and all 9 landed (posts 4491-4499).
 - [x] `JobWriter` in `upload.rs`: every job-file write gets a sequence number (taken under the job lock) and writes are serialized; an older snapshot can never replace a newer one
 - [x] `job_status` safety net: a job stuck at `finishing` with a post row and heartbeat older than 180 s answers `done` from the DB
 - [ ] Optional: end-to-end test that forces a slow stage write (e.g. delay injection) to prove the ordering under load
+
+## Username history (2026-11-12)
+- Done: scripts/pg_add_username_history.sql (applied to image_gallery): `username_history` written by a
+  trigger on every rename, `username_sync_targets` for any table that copies a username (none today),
+  `resolve_username(name)` = current name or a former one nobody holds now. User 8 renamed
+  HollowHeavenXR -> Voxelise.
+- To do (waiting while another session has uncommitted edits in routes/social.rs and pages/mod.rs):
+  use `resolve_username($1)` instead of `username=$1` in `/users/{username}` (pages::profile_c),
+  `/api/users/{username}` and `/profile` (routes/social.rs ~181), and `/feed/user/{name}.xml`
+  (routes/feeds.rs:58), redirecting to the current name, so old profile links and feeds keep working.
+- Nyxframe has no self-service rename yet; if one is added, allow 3 per rolling 30 days to match Lumisound
+  (count rows in username_history).
