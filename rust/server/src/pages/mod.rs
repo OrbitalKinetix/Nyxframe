@@ -195,16 +195,29 @@ const SPECULATION_RULES: &str = r#"{"prefetch":[{"where":{"and":[{"href_matches"
 
 pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, body: Markup) -> Reply {
     let nav = [("/", "Home"), ("/browse", "Browse"), ("/trending", "Trending"), ("/library", "My Library"), ("/other-projects", "Apps")];
-    let accent = user
-        .and_then(|u| u["user_settings"]["accent_color"].as_str().map(str::to_string))
-        .filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit()));
+    // The viewer's look (nyxframe_forms::look — the same code the
+    // Appearance editor previews with) rendered straight into the page, so
+    // there is no flash and no script involved.
+    let prefs = user.map(|u| &u["user_settings"]);
+    let look = prefs.map(|p| nyxframe_forms::look::site(&crate::user_settings::lookup(p))).unwrap_or_default();
+    let la = |name: &str| look.attrs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone());
+    let theme = la("data-theme");
+    let pref_off = |k: &str| prefs.is_some_and(|p| p[k].as_bool() == Some(false));
+    // Personal CSS: only ever added to the owner's own pages.
+    let own_css = prefs.and_then(|p| p["custom_css"].as_str()).map(str::trim).filter(|c| !c.is_empty()).map(|c| c.replace("</", "<\\/"));
     let page = html! {
         (DOCTYPE)
-        html lang="en" {
+        html lang="en" data-theme=[theme.clone()] data-density=[la("data-density")] data-layout=[la("data-layout")] data-gap=[la("data-gap")] data-ratio=[la("data-ratio")]
+            data-hover=[la("data-hover")] data-info=[la("data-info")] data-border=[la("data-border")] data-font=[la("data-font")] data-motion=[la("data-motion")]
+            data-blur-video=[la("data-blur-video")] data-tint=[la("data-tint")] {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="theme-color" content="#07080c";
+                @match theme.as_deref() {
+                    Some("light") => { meta name="theme-color" content="#f6f7fb"; }
+                    Some("system") => { meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7fb"; meta name="theme-color" media="(prefers-color-scheme: dark)" content="#07080c"; }
+                    _ => { meta name="theme-color" content="#07080c"; }
+                }
                 title { (head.title) " · Nyxframe" }
                 @if let Some(d) = &head.description { meta name="description" content=(d); meta property="og:description" content=(d); }
                 meta property="og:title" content=(head.title);
@@ -221,9 +234,10 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                 // Instant navigation: Chromium fetches a page when the pointer
                 // rests on its link (site.js does the same for other browsers).
                 script type="speculationrules" { (maud::PreEscaped(SPECULATION_RULES)) }
-                @if let Some(a) = &accent { style { (maud::PreEscaped(format!(":root{{--accent:{a}}}"))) } }
+                @if !look.vars.is_empty() { style #look { (maud::PreEscaped(format!(":root{{{}}}", look.declarations()))) } }
+                @if let Some(c) = &own_css { style #own-css { (maud::PreEscaped(c)) } }
             }
-            body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] data-previews=[user.filter(|u| u["user_settings"]["autoplay_previews"].as_bool() == Some(false)).map(|_| "0")] {
+            body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] data-previews=[pref_off("autoplay_previews").then_some("0")] data-muted-previews=[pref_off("muted_previews").then_some("0")] data-new-tab=[prefs.filter(|p| p["open_original_in_new_tab"].as_bool() == Some(true)).map(|_| "1")] {
                 header.top {
                     a.brand href="/" { "NYX" b { "FRAME" } }
                     nav.nav {
@@ -687,9 +701,22 @@ pub(crate) fn pager(req: &Req, offset: i64, limit: i64, got: usize) -> Markup {
     html! { div.more { a.btn href=(format!("{}?{}", req.path, q.join("&"))) { "Load more" } } }
 }
 
-pub(crate) async fn listing(req: &Req, viewer: Option<i64>, mut f: MediaFilter) -> (Vec<Value>, i64, i64) {
-    let limit = 48;
+/// The viewer's default sort (Appearance → "Default sort") when the URL
+/// doesn't pick one.
+fn default_sort(req: &Req, user: Option<&Value>) -> String {
+    req.q("sort")
+        .or_else(|| user.and_then(|u| u["user_settings"]["default_sort"].as_str()).filter(|s| nyxframe_forms::look::choices("default_sort").is_some_and(|c| c.contains(s))).map(str::to_string))
+        .unwrap_or_else(|| "new".into())
+}
+
+pub(crate) async fn listing(req: &Req, user: Option<&Value>, mut f: MediaFilter) -> (Vec<Value>, i64, i64) {
+    let viewer = user.map(uid);
+    // Appearance → "Posts per page" (12-60); 48 for visitors.
+    let limit = user.and_then(|u| u["user_settings"]["items_per_page"].as_i64()).map(|n| n.clamp(12, 60)).unwrap_or(48);
     let offset = req.qi("offset").unwrap_or(0).max(0);
+    if req.q("sort").is_none() {
+        f.sort = default_sort(req, user);
+    }
     if let Some(k) = req.q("kind") {
         f.media_kind = Some(k);
     }
@@ -698,8 +725,8 @@ pub(crate) async fn listing(req: &Req, viewer: Option<i64>, mut f: MediaFilter) 
     (rows, offset, limit)
 }
 
-pub(crate) fn sort_chips(req: &Req) -> Markup {
-    let cur = req.q("sort").unwrap_or_else(|| "new".into());
+pub(crate) fn sort_chips(req: &Req, user: Option<&Value>) -> Markup {
+    let cur = default_sort(req, user);
     let kind = req.q("kind");
     let link = |sort: &str, kind: Option<&str>| {
         let mut q = vec![format!("sort={sort}")];
@@ -713,7 +740,7 @@ pub(crate) fn sort_chips(req: &Req) -> Markup {
     };
     html! {
         div.chips {
-            @for (k, l) in [("new", "Newest"), ("trending", "Trending"), ("popular", "Most liked"), ("views", "Most viewed"), ("old", "Oldest")] {
+            @for (k, l) in [("new", "Newest"), ("trending", "Trending"), ("popular", "Most liked"), ("views", "Most viewed"), ("downloads", "Most downloaded"), ("old", "Oldest")] {
                 a.chip.on[cur == k] href=(link(k, kind.as_deref())) { (l) }
             }
             a.chip.on[kind.is_none()] href=(link(&cur, None)) { "All" }
@@ -725,7 +752,7 @@ pub(crate) fn sort_chips(req: &Req) -> Markup {
 
 pub async fn browse(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
-    let viewer = user.as_ref().map(uid);
+
     let cats = req
         .app
         .db
@@ -738,7 +765,7 @@ pub async fn browse(req: Req) -> R<Reply> {
             std::time::Duration::from_secs(60),
         )
         .await;
-    let (rows, offset, limit) = listing(&req, viewer, MediaFilter::from_query(&req)).await;
+    let (rows, offset, limit) = listing(&req, user.as_ref(), MediaFilter::from_query(&req)).await;
     let body = html! {
         main.page {
             div.page-head { div.grow { h1 { "Browse" } p { "Every category, newest first." } } }
@@ -750,7 +777,7 @@ pub async fn browse(req: Req) -> R<Reply> {
                     }
                 }
             }
-            (sort_chips(&req))
+            (sort_chips(&req, user.as_ref()))
             (grid(&rows))
             (pager(&req, offset, limit, rows.len()))
         }
@@ -761,7 +788,7 @@ pub async fn browse(req: Req) -> R<Reply> {
 pub async fn category(req: Req) -> R<Reply> {
     let Some(cid) = req.p("category_id").parse::<i64>().ok() else { return not_found(&req).await };
     let user = signed_in(&req).await;
-    let viewer = user.as_ref().map(uid);
+
     let Some(c) = req.app.db.opt("SELECT id, name FROM categories WHERE id=$1", &[cid.into()]).await else { return not_found(&req).await };
     let subs = req
         .app
@@ -770,7 +797,7 @@ pub async fn category(req: Req) -> R<Reply> {
         .await;
     let mut f = MediaFilter::from_query(&req);
     f.category_id = Some(cid);
-    let (rows, offset, limit) = listing(&req, viewer, f).await;
+    let (rows, offset, limit) = listing(&req, user.as_ref(), f).await;
     let cur_sub = req.qi("subcategory_id");
     let body = html! {
         main.page {
@@ -781,7 +808,7 @@ pub async fn category(req: Req) -> R<Reply> {
                     @for sb in &subs { a.chip.on[cur_sub == sb.i("id")] href=(format!("/category/{cid}?subcategory_id={}", sb.i("id").unwrap_or(0))) { (s(sb, "name")) } }
                 }
             }
-            (sort_chips(&req))
+            (sort_chips(&req, user.as_ref()))
             (grid(&rows))
             (pager(&req, offset, limit, rows.len()))
         }
@@ -791,10 +818,10 @@ pub async fn category(req: Req) -> R<Reply> {
 
 pub async fn search(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
-    let viewer = user.as_ref().map(uid);
+
     let q = req.q("q").unwrap_or_default();
     let tags = req.q("tags");
-    let (rows, offset, limit) = listing(&req, viewer, MediaFilter::from_query(&req)).await;
+    let (rows, offset, limit) = listing(&req, user.as_ref(), MediaFilter::from_query(&req)).await;
     let people = if q.trim().len() >= 2 {
         let like = crate::routes::browse::like_escape(q.trim());
         req.app.db.all("SELECT id, username, display_name, avatar_path FROM users WHERE public_profile AND (username ILIKE $1 OR display_name ILIKE $1) ORDER BY username LIMIT 8", &[like.into()]).await
@@ -809,7 +836,7 @@ pub async fn search(req: Req) -> R<Reply> {
             @if !people.is_empty() {
                 div.chips { @for p in &people { a.chip href=(format!("/users/{}", s(p, "username"))) { "@" (s(p, "username")) } } }
             }
-            (sort_chips(&req))
+            (sort_chips(&req, user.as_ref()))
             (grid(&rows))
             (pager(&req, offset, limit, rows.len()))
         }
@@ -839,63 +866,144 @@ pub async fn profile(req: Req) -> R<Reply> {
     let viewer = user.as_ref().map(uid);
     let username = crate::http::url_decode(&req.p("username"));
     let Some(p) = crate::routes::social::public_profile_row(&req, &username, viewer).await else { return not_found(&req).await };
+    if let Some(v) = viewer {
+        if crate::routes::notify::is_blocked_either_way(&req.app, v, p.i("id").unwrap_or(0)).await {
+            return not_found(&req).await;
+        }
+    }
     let p = req.with_user_urls(p);
     let pid = p.i("id").unwrap_or(0);
+    let owner = viewer == Some(pid);
+    let settings = p["user_settings"].clone();
+    // Same rule as GET /api/users/:name/page: an explicit true in the
+    // channel settings, or the profile column, shows a section.
+    let pick = |k: &str, col: &str| owner || crate::util::truthy(settings.get(k)) || tobool(p.get(col));
+    let (show_up, show_col, show_fr) = (pick("profile_show_uploads", "show_recent_uploads"), pick("profile_show_collections", "show_collections"), pick("profile_show_friends", "show_friends"));
     let adult = req.app.viewer_adult_allowed(viewer).await;
-    let mut q = Sql::new();
-    let vt = q.bind(viewer.unwrap_or(0).to_string());
-    let t = q.bind(pid);
-    let adult_clause = if adult { "" } else { "AND m.is_adult=false" };
-    let sql = format!("{} {FROM_JOINS} WHERE m.user_id={t} AND m.deleted_at IS NULL AND (m.visibility='public' OR m.user_id::text={vt}) {adult_clause} ORDER BY m.pinned_at DESC NULLS LAST, m.created_at DESC LIMIT 96", select_cols_own(&vt));
-    let mut rows = req.app.db.all(&sql, &q.params).await;
-    finish_rows(&req, &mut rows, adult).await;
+    let rows = if show_up {
+        let mut q = Sql::new();
+        let vt = q.bind(viewer.unwrap_or(0).to_string());
+        let t = q.bind(pid);
+        let adult_clause = if adult { "" } else { "AND m.is_adult=false" };
+        let sql = format!("{} {FROM_JOINS} WHERE m.user_id={t} AND m.deleted_at IS NULL AND (m.visibility='public' OR m.user_id::text={vt}) {adult_clause} ORDER BY m.pinned_at DESC NULLS LAST, m.created_at DESC LIMIT 96", select_cols_own(&vt));
+        let mut rows = req.app.db.all(&sql, &q.params).await;
+        finish_rows(&req, &mut rows, adult).await;
+        rows
+    } else {
+        vec![]
+    };
     let (videos, images): (Vec<Value>, Vec<Value>) = rows.iter().cloned().partition(|m| m.s("media_kind").as_deref() == Some("video"));
-    let colls = if tobool(p.get("show_collections")) || viewer == Some(pid) { crate::routes::collections::for_profile(&req, pid, viewer, adult, 12).await } else { vec![] };
+    let colls = if show_col { crate::routes::collections::for_profile(&req, pid, viewer, adult, 12).await } else { vec![] };
+    let friends: Vec<Value> = if show_fr { crate::routes::social::profile_friends(&req, pid, viewer, 18).await.into_iter().map(|f| req.with_user_urls(f)).collect() } else { vec![] };
     let name = p.s("display_name").unwrap_or_else(|| s(&p, "username"));
     let following = tobool(p.get("followed_by_me"));
-    let body = html! {
-        section.profile-hero {
-            @if let Some(av) = p.s("avatar_url") { img.avatar src=(av) alt=""; } @else { span.avatar { (initials(&name)) } }
-            div style="flex:1;min-width:240px" {
-                h1 { (name) }
-                div style="color:var(--dim)" { "@" (s(&p, "username")) @if let Some(h) = p.s("profile_headline") { " · " (h) } }
-                @if let Some(b) = p.s("bio") { p { (b) } }
-                div.counts {
-                    span { b { (p.i("media_count").unwrap_or(0)) } "posts" }
-                    @if let Some(n) = p.i("follower_count") { span { b data-follower-count { (n) } "followers" } }
-                    @if let Some(n) = p.i("following_count") { span { b { (n) } "following" } }
+    let look = nyxframe_forms::look::channel(&crate::user_settings::lookup(&settings));
+    let la = |n: &str| look.attrs.iter().find(|(k, _)| *k == n).map(|(_, v)| v.clone());
+    let playout = la("data-playout").unwrap_or_else(|| "spotlight".into());
+    // Section order: the content focus wins, else the featured panel.
+    let first = match la("data-focus").as_deref() {
+        Some("gallery") => "uploads",
+        Some("collections") => "collections",
+        Some("social") => "friends",
+        _ => match la("data-featured").as_deref() {
+            Some("collections") => "collections",
+            Some("friends") => "friends",
+            _ => "uploads",
+        },
+    };
+    let mut order = vec!["uploads", "collections", "friends"];
+    order.retain(|x| *x != first);
+    order.insert(0, first);
+    let stat = |n: Option<i64>, label: &str| html! { @if let Some(n) = n { span.ch-stat { b { (compact(n)) } i { (label) } } } };
+    let joined = p.s("created_at").and_then(|c| chrono::NaiveDate::parse_from_str(&cut(&c, 10), "%Y-%m-%d").ok()).map(|d| d.format("%B %Y").to_string());
+    let tags: Vec<String> = json_list(p.get("featured_tags")).as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let section = |which: &str| -> Markup {
+        match which {
+            "uploads" => html! {
+                @if !videos.is_empty() {
+                    @if playout == "spotlight" { (row("Videos", None, &videos, false)) }
+                    @else { section.row.ch-sec { div.row-head { h2 { "Videos" } span.dim { (videos.len()) } } div.ch-pad { (grid(&videos)) } } }
                 }
-            }
-            div.acts {
-                @if viewer.is_some() && viewer != Some(pid) {
-                    @let fs = p.s("friend_status").unwrap_or_else(|| "none".into());
-                    button.btn.primary[!following] data-follow=(pid) data-on=(following) { @if following { "Following" } @else { "Follow" } }
-                    @match fs.as_str() {
-                        "friends" => { a.btn href=(format!("/messages?user={pid}")) { (icon("chat")) "Message" } }
-                        "pending_out" => { button.btn disabled { "Request sent" } }
-                        "pending_in" => { a.btn href="/friends" { "Respond to request" } }
-                        _ => { button.btn data-friend-request=(pid) { (icon("users")) "Add friend" } }
+                @if !images.is_empty() { section.row.ch-sec { div.row-head { h2 { "Gallery" } span.dim { (images.len()) } } div.ch-pad { (grid(&images)) } } }
+            },
+            "collections" => html! {
+                @if !colls.is_empty() { section.row.ch-sec { div.row-head { h2 { "Collections" } } div.colls.ch-pad { @for c in &colls { (social::collection_tile(c)) } } } }
+            },
+            _ => html! {
+                @if !friends.is_empty() {
+                    section.row.ch-sec {
+                        div.row-head { h2 { "Friends" } @if let Some(n) = p.i("friend_count") { span.dim { (n) } } }
+                        div.ch-pad { div.ch-friends {
+                            @for f in &friends {
+                                a.ch-friend href=(format!("/users/{}", s(f, "username"))) {
+                                    (social::avatar(f, ""))
+                                    div { b { (f.s("display_name").unwrap_or_else(|| s(f, "username"))) } span { "@" (s(f, "username")) } }
+                                }
+                            }
+                        } }
                     }
-                    div.menu.more-menu {
-                        button.iconbtn aria-label="More" { "⋯" }
-                        div {
-                            button data-block=(pid) data-kind="mute" { "Mute" }
-                            button data-block=(pid) data-kind="block" { "Block" }
+                }
+            },
+        }
+    };
+    let body = html! {
+        div.channel data-playout=(playout) data-banner=[la("data-banner")] data-card=[la("data-card")] data-stats=[la("data-stats")] data-align=[la("data-align")]
+            data-avatar=[la("data-avatar")] data-media=[la("data-media")] data-surface=[la("data-surface")] data-social=[la("data-social")] data-name=[la("data-name")]
+            data-header=[la("data-header")] data-backdrop=[la("data-backdrop")] style=[(!look.vars.is_empty()).then(|| look.declarations())] {
+            @if la("data-backdrop").is_some() { div.ch-backdrop aria-hidden="true" {} }
+            section.ch-hero {
+                div.ch-banner aria-hidden="true" { i {} i {} i {} }
+                div.ch-id {
+                    div.ch-av { @if let Some(av) = p.s("avatar_url") { img.avatar src=(av) alt=""; } @else { span.avatar { (initials(&name)) } } }
+                    div.ch-who {
+                        h1.ch-name { (name) }
+                        div.ch-handle { "@" (s(&p, "username")) @if let Some(h) = p.s("profile_headline") { " · " (h) } }
+                        @if let Some(qt) = p.s("profile_quote").filter(|q| !q.is_empty()) { blockquote.ch-quote { (qt) } }
+                        @if let Some(b) = p.s("bio").filter(|b| !b.is_empty()) { p.ch-bio { (b) } }
+                        div.ch-meta {
+                            @if let Some(l) = p.s("location_label").filter(|l| !l.is_empty()) { span { (l) } }
+                            @if let Some(w) = p.s("website_url").filter(|w| w.starts_with("http")) { a href=(w) target="_blank" rel="noopener nofollow ugc" { (w.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/')) } }
+                            @if let Some(j) = &joined { span { "Joined " (j) } }
+                        }
+                        @if !tags.is_empty() { div.ch-tags { @for t in &tags { a.chip href=(format!("/search?tags={}", urlencoding::encode(t))) { "#" (t) } } } }
+                    }
+                    div.ch-stats {
+                        (stat(p.i("media_count"), "posts"))
+                        @if let Some(n) = p.i("follower_count") { span.ch-stat { b data-follower-count { (n) } i { "followers" } } }
+                        (stat(p.i("following_count"), "following"))
+                        (stat(p.i("like_count"), "likes"))
+                        @if show_fr { (stat(p.i("friend_count"), "friends")) }
+                    }
+                    div.acts {
+                        @if viewer.is_some() && !owner {
+                            @let fs = p.s("friend_status").unwrap_or_else(|| "none".into());
+                            button.btn.primary[!following] data-follow=(pid) data-on=(following) { @if following { "Following" } @else { "Follow" } }
+                            @match fs.as_str() {
+                                "friends" => { a.btn href=(format!("/messages?user={pid}")) { (icon("chat")) "Message" } }
+                                "pending_out" => { button.btn disabled { "Request sent" } }
+                                "pending_in" => { a.btn href="/friends" { "Respond to request" } }
+                                _ => { button.btn data-friend-request=(pid) { (icon("users")) "Add friend" } }
+                            }
+                            div.menu.more-menu {
+                                button.iconbtn aria-label="More" { "⋯" }
+                                div {
+                                    button data-block=(pid) data-kind="mute" { "Mute" }
+                                    button data-block=(pid) data-kind="block" { "Block" }
+                                }
+                            }
+                        } @else if owner {
+                            a.btn href="/settings#channel-look" { (icon("edit")) "Customize channel" }
+                            a.btn href="/studio" { (icon("film")) "Studio" }
+                        } @else {
+                            a.btn.primary href=(format!("/login?next=/users/{}", s(&p, "username"))) { "Follow" }
                         }
                     }
-                } @else if viewer == Some(pid) {
-                    a.btn href="/settings" { (icon("edit")) "Edit profile" }
-                    a.btn href="/studio" { (icon("film")) "Studio" }
-                } @else {
-                    a.btn.primary href=(format!("/login?next=/users/{}", s(&p, "username"))) { "Follow" }
                 }
             }
-        }
-        main.rows style="margin-top:0" {
-            (row("Videos", None, &videos, false))
-            @if !images.is_empty() { section.row { div.row-head { h2 { "Gallery" } } div style="padding:0 var(--gutter)" { (grid(&images)) } } }
-            @if !colls.is_empty() { section.row { div.row-head { h2 { "Collections" } } div.colls style="padding:0 var(--gutter)" { @for c in &colls { (social::collection_tile(c)) } } } }
-            @if rows.is_empty() { div.empty { "No public posts yet." } }
+            main.rows.ch-body {
+                @for which in &order { (section(which)) }
+                @if rows.is_empty() && colls.is_empty() && friends.is_empty() { div.empty { "Nothing public here yet." } }
+            }
         }
     };
     Ok(layout(&req, user.as_ref(), "", Head { title: name, description: p.s("bio").map(|b| cut(&b, 200)), image: p.s("avatar_url") }, body))

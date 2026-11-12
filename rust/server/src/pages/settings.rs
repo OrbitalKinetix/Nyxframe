@@ -14,6 +14,58 @@ fn check(name: &str, label: &str, on: bool) -> Markup {
     html! { label.check { input type="checkbox" name=(name) checked[on]; " " (label) } }
 }
 
+fn toggle(name: &str, label: &str, hint: &str, on: bool) -> Markup {
+    html! { label.toggle { input type="checkbox" name=(name) checked[on]; span.sw {} span { b { (label) } small { (hint) } } } }
+}
+
+/// A row of pill-shaped radio choices. `opts` are (value, label, hint).
+fn seg(name: &str, label: &str, cur: &str, opts: &[(&str, &str, &str)]) -> Markup {
+    html! {
+        fieldset.look-field {
+            legend { (label) }
+            div.seg role="radiogroup" {
+                @for (v, l, h) in opts {
+                    label.seg-opt title=[(!h.is_empty()).then_some(*h)] {
+                        input type="radio" name=(name) value=(v) checked[cur == *v];
+                        span { (l) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A color that may be empty ("none"/"auto"): the × clears it.
+fn color_opt(name: &str, label: &str, cur: &str, fallback: &str, empty_label: &str) -> Markup {
+    let empty = nyxframe_forms::look::hex(cur).is_none();
+    html! {
+        div.field.look-color {
+            label { (label) }
+            div.color-row {
+                input type="color" name=(name) value=(if empty { fallback } else { cur }) data-empty=[empty.then_some("1")];
+                span.color-val { @if empty { (empty_label) } @else { (cur) } }
+                button.iconbtn.sm type="button" data-clear-color=(name) aria-label=(format!("Clear {label}")) title=(empty_label) { (icon("x")) }
+            }
+        }
+    }
+}
+
+fn range(name: &str, label: &str, min: f64, max: f64, step: f64, cur: f64, unit: &str) -> Markup {
+    html! {
+        div.field.look-range {
+            label { (label) output data-for=(name) data-unit=(unit) { (fmt_num(cur)) (unit) } }
+            input type="range" name=(name) min=(min) max=(max) step=(step) value=(fmt_num(cur));
+        }
+    }
+}
+
+fn fmt_num(n: f64) -> String {
+    let s = format!("{n:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+const ACCENTS: &[&str] = &["#e8455f", "#ff8a5c", "#f5b84a", "#37c9a7", "#3fa7f5", "#7b6cff", "#c35cf0", "#ff5fa2"];
+
 fn card(id: &str, ico: &str, title: &str, sub: &str, body: Markup) -> Markup {
     html! {
         section.set-card #(id) {
@@ -28,6 +80,16 @@ pub async fn settings(req: Req) -> R<Reply> {
     let u = &user;
     let prefs = &u["user_settings"];
     let pref = |k: &str, d: bool| prefs.get(k).map(|v| tobool(Some(v))).unwrap_or(d);
+    let defaults = Value::Object(crate::user_settings::defaults());
+    // Current value of a text/choice setting, falling back to the default.
+    let cur = |k: &str| prefs.get(k).and_then(Value::as_str).or_else(|| defaults[k].as_str()).unwrap_or("").to_string();
+    let curn = |k: &str| prefs.get(k).and_then(Value::as_f64).or_else(|| defaults[k].as_f64()).unwrap_or(0.0);
+    let looks: Value = serde_json::from_str(acc::LOOKS).unwrap_or_else(|_| json!({ "gallery": [], "profile": [] }));
+    let me_id = u.i("id").unwrap_or(0);
+    let mut samples = crate::media::fetch_feed(&req, Some(me_id), move |q| Some(format!("m.user_id={}", q.bind(me_id))), super::RECENT, 4, 0).await.unwrap_or_default();
+    if samples.len() < 4 {
+        samples = crate::media::fetch_feed(&req, Some(me_id), |_| None, super::RECENT, 4, 0).await.unwrap_or_default();
+    }
     let totp = api(&req, acc::totp_status, &[], &[]).await;
     let keys = api(&req, acc::list_api_keys, &[], &[]).await["api_keys"].as_array().cloned().unwrap_or_default();
     let blocks = api(&req, soc::my_blocks, &[], &[]).await["blocks"].as_array().cloned().unwrap_or_default();
@@ -38,6 +100,8 @@ pub async fn settings(req: Req) -> R<Reply> {
     let owner = tobool(u.get("site_owner"));
     let sections = [
         ("profile", "Profile"),
+        ("appearance", "Appearance"),
+        ("channel-look", "Channel look"),
         ("account", "Account"),
         ("security", "Security"),
         ("privacy", "Privacy"),
@@ -80,6 +144,144 @@ pub async fn settings(req: Req) -> R<Reply> {
                                 (check("show_friends", "Show friends", tobool(u.get("show_friends"))))
                             }
                             div.form-foot { span.err {} button.btn.primary { "Save profile" } }
+                        }
+                    }))
+                    (card("appearance", "spark", "Appearance", "How Nyxframe looks for you. Changes preview instantly and save on their own.", html! {
+                        form.look-form data-look="site" data-autosave {
+                            @if let Some(ps) = looks["gallery"].as_array().filter(|a| !a.is_empty()) {
+                                div.presets {
+                                    span.presets-label { "Quick looks" }
+                                    @for pr in ps {
+                                        button.preset type="button" data-preset=(pr["patch"].to_string()) title=(s(pr, "note")) { b { (s(pr, "title")) } small { (s(pr, "note")) } }
+                                    }
+                                }
+                            }
+                            div.look-preview aria-label="Preview" {
+                                div.look-preview-bar { span.dot-r {} span.dot-y {} span.dot-g {} small { "Preview — the whole page follows along" } }
+                                div.grid.look-grid {
+                                    @for m in &samples { (super::card(m, false, None)) }
+                                    @for i in samples.len()..4 { a.card href="#" tabindex="-1" { div.poster.ph style=(format!("--ph:{}", i)) {} div.t { "Sample post" } div.s { "you · 1.2K views" } } }
+                                }
+                            }
+                            h3 { "Theme" }
+                            div.look-grid2 {
+                                fieldset.look-field {
+                                    legend { "Mode" }
+                                    div.seg.theme-seg role="radiogroup" {
+                                        @for (v, l) in [("system", "Match device"), ("dark", "Dark"), ("light", "Light")] {
+                                            label.seg-opt.theme-opt { input type="radio" name="theme_mode" value=(v) checked[cur("theme_mode") == v]; span { i.theme-sw data-sw=(v) {} (l) } }
+                                        }
+                                    }
+                                }
+                                (seg("gallery_font", "Font", &cur("gallery_font"), &[("system", "Sans", ""), ("serif", "Serif", ""), ("rounded", "Rounded", ""), ("mono", "Mono", "")]))
+                            }
+                            div.field.look-color {
+                                label { "Accent color" }
+                                div.color-row {
+                                    @let a = cur("accent_color");
+                                    @for c in ACCENTS { button.swatch.on[a == *c] type="button" data-swatch=(c) style=(format!("--sw:{c}")) aria-label=(format!("Accent {c}")) {} }
+                                    input type="color" name="accent_color" value=(nyxframe_forms::look::hex(&a).unwrap_or_else(|| "#e8455f".into())) aria-label="Custom accent";
+                                }
+                            }
+                            div.row2 {
+                                (color_opt("accent_secondary", "Second accent (gradients)", &cur("accent_secondary"), "#ff8a5c", "Auto"))
+                                (color_opt("gallery_bg_color", "Page tint", &cur("gallery_bg_color"), "#1a1440", "None"))
+                            }
+                            h3 { "Cards and grid" }
+                            div.look-grid2 {
+                                (seg("grid_density", "Density", &cur("grid_density"), &[("compact", "Compact", "More, smaller cards"), ("comfortable", "Comfortable", ""), ("wide", "Wide", "Fewer, bigger cards")]))
+                                (seg("grid_layout", "Layout", &cur("grid_layout"), &[("grid", "Even grid", ""), ("masonry", "Masonry", "Images keep their own shape")]))
+                                (seg("card_aspect_ratio", "Thumbnail shape", &cur("card_aspect_ratio"), &[("16:9", "16:9", ""), ("4:3", "4:3", ""), ("1:1", "Square", ""), ("3:4", "Portrait", ""), ("free", "Original", "")]))
+                                (seg("column_gap", "Spacing", &cur("column_gap"), &[("none", "None", ""), ("tight", "Tight", ""), ("normal", "Normal", ""), ("wide", "Airy", "")]))
+                                (seg("card_info_display", "Titles", &cur("card_info_display"), &[("below", "Below", ""), ("overlay", "On image", ""), ("minimal", "Title only", ""), ("hidden", "Hidden", "")]))
+                                (seg("card_hover_effect", "Hover", &cur("card_hover_effect"), &[("lift", "Lift", ""), ("zoom", "Zoom", ""), ("glow", "Glow", ""), ("reveal", "Reveal", "Titles fade in"), ("none", "None", "")]))
+                                (seg("media_border_style", "Frame", &cur("media_border_style"), &[("none", "None", ""), ("soft", "Soft", ""), ("crisp", "Crisp", ""), ("glow", "Glow", ""), ("neon", "Neon", "")]))
+                            }
+                            h3 { "Browsing" }
+                            div.row2 {
+                                div.field {
+                                    label { "Default sort" }
+                                    select name="default_sort" {
+                                        @for (v, l) in [("new", "Newest"), ("popular", "Most liked"), ("views", "Most viewed"), ("downloads", "Most downloaded"), ("old", "Oldest")] { option value=(v) selected[cur("default_sort") == v] { (l) } }
+                                    }
+                                }
+                                (range("items_per_page", "Posts per page", 12.0, 60.0, 6.0, curn("items_per_page"), ""))
+                            }
+                            div.toggles {
+                                (toggle("open_original_in_new_tab", "Open originals in a new tab", "Clicking an image opens the full file in a new tab instead of the viewer.", pref("open_original_in_new_tab", false)))
+                                (toggle("reduce_motion", "Reduce motion", "No hover animations, trailers or hover previews.", pref("reduce_motion", false)))
+                            }
+                            details.look-css {
+                                summary { "Personal CSS" span.dim { " — only you see it" } }
+                                div.field { textarea name="custom_css" rows="6" maxlength="4000" spellcheck="false" placeholder=".card .t { letter-spacing: .02em }" { (cur("custom_css")) } }
+                            }
+                            div.form-foot { span.err {} span.dim.look-state {} button.btn type="button" data-look-reset { "Reset to defaults" } }
+                        }
+                    }))
+                    (card("channel-look", "eye", "Channel look", "How your channel page looks to everyone who visits it.", html! {
+                        form.look-form data-look="channel" data-autosave {
+                            @if let Some(ps) = looks["profile"].as_array().filter(|a| !a.is_empty()) {
+                                div.presets {
+                                    span.presets-label { "Quick looks" }
+                                    @for pr in ps {
+                                        button.preset type="button" data-preset=(pr["patch"].to_string()) title=(s(pr, "note")) { b { (s(pr, "title")) } small { (s(pr, "note")) } }
+                                    }
+                                }
+                            }
+                            div.ch-mini-wrap {
+                                div.channel.ch-mini {
+                                    div.ch-backdrop aria-hidden="true" {}
+                                    section.ch-hero {
+                                        div.ch-banner aria-hidden="true" { i {} i {} i {} }
+                                        div.ch-id {
+                                            div.ch-av { (super::social::avatar(u, "")) }
+                                            div.ch-who {
+                                                h1.ch-name { (u.s("display_name").unwrap_or_else(|| s(u, "username"))) }
+                                                div.ch-handle { "@" (s(u, "username")) @if let Some(h) = u.s("profile_headline") { " · " (h) } }
+                                            }
+                                            div.ch-stats { span.ch-stat { b { "128" } i { "posts" } } span.ch-stat { b { "2.4K" } i { "followers" } } span.ch-stat { b { "96" } i { "following" } } }
+                                        }
+                                    }
+                                }
+                                a.link href=(format!("/users/{}", s(u, "username"))) { "Open your channel →" }
+                            }
+                            h3 { "Layout" }
+                            div.look-grid2 {
+                                (seg("profile_layout", "Page layout", &cur("profile_layout"), &[("spotlight", "Spotlight", "Big header, video rows"), ("magazine", "Magazine", "Two-column editorial"), ("stack", "Stack", "One clean column"), ("split", "Split", "Profile on the side"), ("mosaic", "Mosaic", "Dense tile wall"), ("timeline", "Timeline", "A list, newest first")]))
+                                (seg("profile_hero_alignment", "Header alignment", &cur("profile_hero_alignment"), &[("split", "Split", ""), ("start", "Left", ""), ("center", "Center", "")]))
+                                (seg("profile_featured_panel", "Show first", &cur("profile_featured_panel"), &[("uploads", "Uploads", ""), ("collections", "Collections", ""), ("friends", "Friends", "")]))
+                                (seg("profile_content_focus", "Focus", &cur("profile_content_focus"), &[("balanced", "Balanced", "Uses “Show first”"), ("gallery", "Gallery", "Bigger media"), ("collections", "Collections", ""), ("social", "Social", "Friends up top")]))
+                            }
+                            h3 { "Header" }
+                            div.look-grid2 {
+                                (seg("profile_banner_style", "Banner", &cur("profile_banner_style"), &[("gradient", "Gradient", ""), ("mesh", "Mesh", ""), ("aurora", "Aurora", ""), ("spotlight", "Spotlight", ""), ("frame", "Frame", ""), ("poster", "Poster", "")]))
+                                (seg("profile_header_style", "Profile card", &cur("profile_header_style"), &[("solid", "Solid", ""), ("glass", "Glass", ""), ("blur", "Frosted", ""), ("gradient", "Gradient", ""), ("transparent", "None", "")]))
+                                (seg("profile_avatar_shape", "Avatar", &cur("profile_avatar_shape"), &[("circle", "Circle", ""), ("rounded", "Rounded", ""), ("square", "Square", "")]))
+                                (seg("profile_name_style", "Name", &cur("profile_name_style"), &[("display", "Bold", ""), ("gradient", "Gradient", ""), ("glow", "Glow", ""), ("outline", "Outline", "")]))
+                                (seg("profile_stat_style", "Stats", &cur("profile_stat_style"), &[("tiles", "Tiles", ""), ("ribbon", "Ribbon", ""), ("minimal", "Minimal", "")]))
+                            }
+                            h3 { "Panels and media" }
+                            div.look-grid2 {
+                                (seg("profile_card_style", "Panels", &cur("profile_card_style"), &[("glass", "Glass", ""), ("solid", "Solid", ""), ("outline", "Outline", ""), ("elevated", "Raised", ""), ("soft", "Soft", ""), ("edge", "Edge", "")]))
+                                (seg("profile_surface_style", "Section headings", &cur("profile_surface_style"), &[("standard", "Standard", ""), ("quiet", "Quiet", ""), ("contrast", "Bold", ""), ("editorial", "Editorial", "")]))
+                                (seg("profile_media_shape", "Thumbnails", &cur("profile_media_shape"), &[("soft", "Rounded", ""), ("crisp", "Sharp", ""), ("poster", "Poster", "Tall 2:3")]))
+                                (seg("profile_social_layout", "Friends", &cur("profile_social_layout"), &[("rail", "Rail", ""), ("cards", "Cards", ""), ("compact", "Compact", "")]))
+                            }
+                            div.row2 {
+                                (range("profile_surface_opacity", "Panel opacity", 0.2, 1.0, 0.05, curn("profile_surface_opacity"), ""))
+                                (range("profile_surface_blur", "Panel blur", 0.0, 24.0, 1.0, curn("profile_surface_blur"), "px"))
+                            }
+                            h3 { "Colors and backdrop" }
+                            div.row2 {
+                                (color_opt("profile_bg_color", "Channel color", &cur("profile_bg_color"), &u.s("profile_color").unwrap_or_else(|| "#e8455f".into()), "Uses profile color"))
+                                (range("profile_backdrop_strength", "Backdrop strength", 0.0, 0.55, 0.01, curn("profile_backdrop_strength"), ""))
+                            }
+                            div.field { label { "Backdrop image URL" } input type="url" name="profile_backdrop_image_url" value=(cur("profile_backdrop_image_url")) placeholder="https://… (a wide image works best)"; }
+                            div.toggles {
+                                (toggle("profile_show_follow_counts", "Show follower counts", "Followers and following on your channel.", pref("profile_show_follow_counts", true)))
+                                (toggle("profile_show_joined_date", "Show when you joined", "", pref("profile_show_joined_date", true)))
+                            }
+                            div.form-foot { span.err {} span.dim.look-state {} button.btn type="button" data-look-reset { "Reset channel look" } }
                         }
                     }))
                     (card("account", "gear", "Account", "Age check and your password.", html! {
@@ -151,16 +353,14 @@ pub async fn settings(req: Req) -> R<Reply> {
                             }
                         }
                     }))
-                    (card("playback", "film", "Playback and look", "How the site behaves on your devices.", html! {
-                        form data-form="prefs" {
-                            div.checks {
-                                (check("autoplay_previews", "Play hero trailers and previews", pref("autoplay_previews", true)))
-                                (check("muted_previews", "Start previews muted", pref("muted_previews", true)))
-                                (check("blur_video_previews", "Blur video thumbnails", pref("blur_video_previews", false)))
-                                (check("reduce_motion", "Reduce motion", pref("reduce_motion", false)))
+                    (card("playback", "film", "Playback", "Previews and trailers on your devices.", html! {
+                        form data-form="prefs" data-autosave {
+                            div.toggles {
+                                (toggle("autoplay_previews", "Hover previews and trailers", "Play a short preview when you rest on a video, and the home page trailer.", pref("autoplay_previews", true)))
+                                (toggle("muted_previews", "Start previews muted", "Turn off to hear previews (after you've clicked anywhere on the page).", pref("muted_previews", true)))
+                                (toggle("blur_video_previews", "Blur video thumbnails", "Until you hover or open them.", pref("blur_video_previews", false)))
                             }
-                            div.row2 { div.field { label { "Accent color" } input type="color" name="accent_color" value=(prefs["accent_color"].as_str().unwrap_or("#e8455f")); } }
-                            div.form-foot { span.err {} button.btn.primary { "Save" } }
+                            div.form-foot { span.err {} span.dim.look-state {} }
                         }
                     }))
                     (card("integrations", "send", "Discord", "Get a message in your own server when your uploads get likes or comments, and verify your account.", html! {
@@ -205,7 +405,7 @@ pub async fn settings(req: Req) -> R<Reply> {
                     }))
                 }
             }
-            (boot(&json!({ "settings": prefs, "vapid": Value::Null })))
+            (boot(&json!({ "settings": prefs, "defaults": defaults, "vapid": Value::Null })))
         }
     };
     Ok(layout(&req, Some(&user), "", Head::t("Settings"), body))

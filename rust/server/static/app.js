@@ -212,6 +212,8 @@
   // ---- full-size image viewer (watch page) ----
   const stageImg = $("#stage-image");
   if (stageImg) stageImg.addEventListener("click", () => {
+    // Appearance → "Open originals in a new tab".
+    if (document.body.dataset.newTab === "1" && stageImg.dataset.full) { window.open(stageImg.dataset.full, "_blank", "noopener"); return; }
     const box = document.createElement("div");
     box.className = "lightbox";
     box.innerHTML = `<img alt=""><button class="lb-close" aria-label="Close">×</button><span class="lb-hint">Click to zoom · drag to move · Esc to close</span>`;
@@ -1033,7 +1035,7 @@
       prefs: (f, form) => {
         const body = {};
         $$("input", form).forEach((el) => { body[el.name] = el.type === "checkbox" ? el.checked : el.value; });
-        return api("/api/me/settings", { method: "PATCH", json: body }).then(() => { done(form); if (body.accent_color) document.documentElement.style.setProperty("--accent", body.accent_color); });
+        return api("/api/me/settings", { method: "PATCH", json: body }).then(() => done(form));
       },
       age: (f, form) => api("/api/me/age-verification", { json: { birthdate: f.get("birthdate"), confirm_over_18: !!f.get("confirm_over_18") } }).then(() => { done(form, "Verified."); setTimeout(() => location.reload(), 600); }),
       password: (f, form) => api("/api/me/password", { json: { old_password: f.get("old_password"), new_password: f.get("new_password") } }).then(() => { form.reset(); done(form, "Password changed."); }),
@@ -1054,7 +1056,107 @@
         done(form, "Key created.");
       }),
     };
-    $$("form[data-form]").forEach((form) => form.addEventListener("submit", async (e) => {
+    // ---- Appearance / Channel look / Playback: live preview + autosave ----
+    // The look itself (which attributes and CSS variables a set of choices
+    // means) comes from Rust: nyxframe_forms::look via WebAssembly — the same
+    // code the server renders pages with. This only moves values around.
+    const SITE_ATTRS = ["data-theme", "data-density", "data-layout", "data-gap", "data-ratio", "data-hover", "data-info", "data-border", "data-font", "data-motion", "data-blur-video", "data-tint"];
+    const CH_ATTRS = ["data-playout", "data-banner", "data-card", "data-stats", "data-focus", "data-align", "data-avatar", "data-media", "data-surface", "data-social", "data-featured", "data-name", "data-header", "data-backdrop"];
+    const fieldsOf = (form) => {
+      const body = {};
+      $$("input[name], select[name], textarea[name]", form).forEach((el) => {
+        if (el.type === "radio") { if (el.checked) body[el.name] = el.value; return; }
+        if (el.type === "checkbox") { body[el.name] = el.checked; return; }
+        if (el.type === "color") { body[el.name] = el.dataset.empty ? "" : el.value; return; }
+        if (el.type === "range" || el.type === "number") { body[el.name] = Number(el.value); return; }
+        body[el.name] = el.value;
+      });
+      return body;
+    };
+    const asLines = (b) => Object.entries(b).map(([k, v]) => `${k}=${String(v).replace(/\n/g, " ")}`).join("\n");
+    const applyLook = (el, encoded, attrs) => {
+      attrs.forEach((a) => el.removeAttribute(a));
+      const vars = [];
+      encoded.split("\n").forEach((line) => {
+        const i = line.indexOf("=");
+        if (i < 1) return;
+        const k = line.slice(0, i), v = line.slice(i + 1);
+        if (k.startsWith("--")) vars.push(`${k}:${v}`); else el.setAttribute(k, v);
+      });
+      return vars.join(";");
+    };
+    const styleTag = (id) => { let t = document.getElementById(id); if (!t) { t = document.createElement("style"); t.id = id; document.head.appendChild(t); } return t; };
+    const preview = async (form) => {
+      const b = fieldsOf(form);
+      $$("output[data-for]", form).forEach((o) => { const el = form.elements[o.dataset.for]; if (el) o.textContent = `${+(+el.value).toFixed(2)}${o.dataset.unit || ""}`; });
+      $$("[data-clear-color]", form).forEach((x) => { const el = form.elements[x.dataset.clearColor]; const lab = x.parentElement.querySelector(".color-val"); if (el && lab) lab.textContent = el.dataset.empty ? x.title : el.value; });
+      $$("[data-swatch]", form).forEach((sw) => sw.classList.toggle("on", !!form.elements.accent_color && sw.dataset.swatch === form.elements.accent_color.value));
+      let m;
+      try { m = await window.nyxForms(); } catch (_) { return; }
+      if (form.dataset.look === "site") {
+        const vars = applyLook(document.documentElement, m.site_look(asLines(b)), SITE_ATTRS);
+        styleTag("look").textContent = vars ? `:root{${vars}}` : "";
+        styleTag("own-css").textContent = String(b.custom_css || "").replace(/<\//g, "<\\/");
+        const meta = $('meta[name="theme-color"]');
+        if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || meta.content;
+      } else if (form.dataset.look === "channel") {
+        const mini = $(".ch-mini", form);
+        if (mini) mini.setAttribute("style", applyLook(mini, m.channel_look(asLines(b)), CH_ATTRS));
+      }
+    };
+    const saveTimers = new WeakMap();
+    const save = (form) => {
+      clearTimeout(saveTimers.get(form));
+      const st = $(".look-state", form), er = $(".err", form);
+      if (st) st.textContent = "Saving…";
+      saveTimers.set(form, setTimeout(async () => {
+        try {
+          await api("/api/me/settings", { method: "PATCH", json: fieldsOf(form) });
+          if (er) er.textContent = "";
+          if (st) { st.textContent = "Saved"; setTimeout(() => { if (st.textContent === "Saved") st.textContent = ""; }, 1800); }
+        } catch (x) { if (st) st.textContent = ""; if (er) er.textContent = x.message; }
+      }, 450));
+    };
+    const setField = (form, k, v) => {
+      $$(`[name="${k}"]`, form).forEach((el) => {
+        if (el.type === "radio") el.checked = el.value === String(v);
+        else if (el.type === "checkbox") el.checked = !!v;
+        else if (el.type === "color") { if (v) { el.value = v; delete el.dataset.empty; } else el.dataset.empty = "1"; }
+        else el.value = v == null ? "" : v;
+      });
+    };
+    const typed = (el) => el.type === "url" || el.type === "text" || el.tagName === "TEXTAREA";
+    $$("form[data-autosave]").forEach((form) => {
+      form.addEventListener("submit", (e) => e.preventDefault());
+      form.addEventListener("input", (e) => {
+        if (e.target.type === "color") delete e.target.dataset.empty;
+        preview(form);
+        if (!typed(e.target)) save(form);
+      });
+      form.addEventListener("change", (e) => { if (typed(e.target)) save(form); });
+      form.addEventListener("click", (e) => {
+        const sw = e.target.closest("[data-swatch]");
+        if (sw) { setField(form, "accent_color", sw.dataset.swatch); preview(form); save(form); return; }
+        const cl = e.target.closest("[data-clear-color]");
+        if (cl) { setField(form, cl.dataset.clearColor, ""); preview(form); save(form); return; }
+        const pr = e.target.closest("[data-preset]");
+        if (pr) {
+          let patch = {};
+          try { patch = JSON.parse(pr.dataset.preset); } catch (_) {}
+          Object.entries(patch).forEach(([k, v]) => setField(form, k, v));
+          $$("[data-preset]", form).forEach((x) => x.classList.toggle("on", x === pr));
+          preview(form); save(form); return;
+        }
+        if (e.target.closest("[data-look-reset]")) {
+          const d = boot.defaults || {};
+          Object.keys(fieldsOf(form)).forEach((k) => { if (k in d) setField(form, k, d[k]); });
+          preview(form); save(form);
+        }
+      });
+      if (form.dataset.look === "channel") preview(form);
+    });
+
+    $$("form[data-form]:not([data-autosave])").forEach((form) => form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const h = handlers[form.dataset.form];
       if (!h) return;

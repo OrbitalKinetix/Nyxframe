@@ -9,7 +9,7 @@ use crate::http::{R, Reply, Req};
 use crate::util::{cut, iso_now, tobool};
 use serde_json::{Value, json};
 
-const LOOKS: &str = include_str!("../../assets/gallery_looks.json");
+pub const LOOKS: &str = include_str!("../../assets/gallery_looks.json");
 
 fn user_out(req: &Req, user: Value) -> Value {
     let mut u = with_derived_accent(user);

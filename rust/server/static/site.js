@@ -274,7 +274,7 @@
   idle(() => { import("__PLAYER_JS__").then((m) => m.startMusic()).catch(() => {}); });
 
   // Hover previews: rest on a video card and it plays a silent preview.
-  if (document.body.dataset.previews !== "0" && matchMedia("(hover: hover) and (pointer: fine)").matches) {
+  if (document.body.dataset.previews !== "0" && document.documentElement.dataset.motion !== "reduce" && matchMedia("(hover: hover) and (pointer: fine)").matches) {
     let timer = null, active = null;
     const stop = () => {
       clearTimeout(timer);
@@ -288,14 +288,17 @@
         const poster = card.querySelector(".poster");
         if (!poster) return;
         const video = document.createElement("video");
-        Object.assign(video, { muted: true, loop: true, playsInline: true, className: "card-preview" });
+        // Appearance → "Start previews muted" off: try with sound (browsers
+        // only allow it after the visitor has interacted), else stay silent.
+        const withSound = document.body.dataset.mutedPreviews === "0" && navigator.userActivation && navigator.userActivation.hasBeenActive;
+        Object.assign(video, { muted: !withSound, loop: true, playsInline: true, className: "card-preview" });
         poster.appendChild(video);
         active = { card, video, stream: null };
         const mine = active;
         import("__PLAYER_JS__").then((m) => m.attachBackground(video, card.dataset.preview)).then((st) => {
           if (active !== mine) { if (st) st.stop(); return; }
           mine.stream = st;
-          video.play().then(() => card.classList.add("previewing")).catch(() => {});
+          video.play().catch(() => { video.muted = true; return video.play(); }).then(() => card.classList.add("previewing")).catch(() => {});
         }).catch(() => {});
       }, 450);
     });
@@ -308,7 +311,8 @@
   // Hero trailer: muted loop of the featured video once the page is idle,
   // streamed by the player engine.
   const hv = $(".hero video[data-stream]");
-  if (hv && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "reduce" || document.body.dataset.previews === "0";
+  if (hv && !calm) {
     setTimeout(() => {
       import("__PLAYER_JS__").then((m) => m.attachBackground(hv, hv.dataset.stream)).then(() => hv.play().catch(() => {})).catch(() => {});
     }, 900);

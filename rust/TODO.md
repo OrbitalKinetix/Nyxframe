@@ -74,3 +74,14 @@ patched to `done` by hand; the queue resumed and all 9 landed (posts 4491-4499).
   (routes/feeds.rs:58), redirecting to the current name, so old profile links and feeds keep working.
 - Nyxframe has no self-service rename yet; if one is added, allow 3 per rolling 30 days to match Lumisound
   (count rows in username_history).
+
+## 2026-11-12 appearance revamp (website)
+Found: of ~45 saved appearance settings only accent color and autoplay did anything on the website; the settings page showed 5 of them.
+
+- [x] `nyxframe-forms::look`: one table of choices (server validation uses it) + settings -> `data-*` attributes / CSS variables. Server renders it into every page (no flash); `site-web` exports `site_look` / `channel_look` for the live preview
+- [x] Site look on `<html>`: theme (system/dark/light — new light theme, CSS colors moved to tokens), accent + second accent, page tint, font, density, masonry, spacing, thumbnail shape, titles (below/overlay/minimal/hidden), hover (lift/zoom/glow/reveal/none), frame (soft/crisp/glow/neon), blur video thumbs, reduce motion
+- [x] Behaviour: default sort + posts per page on browse/category/search, open originals in a new tab, previews with sound when "Start previews muted" is off, reduce motion stops trailers/hover previews
+- [x] Personal CSS applies to the owner's own pages only (never shown to others)
+- [x] Channel page rebuilt on the owner's channel look: 6 layouts, 6 banners, 5 header styles, 6 panel styles, avatar/name/stat/heading/media/friends styles, alignment, section order (focus / show first), backdrop image + strength, panel opacity/blur, channel color, quote, links, joined date, friends section
+- [x] Settings: new Appearance + Channel look sections (quick-look presets, live preview, autosave, reset); Playback slimmed to playback
+- [ ] Optional: signed-out theme toggle (cookie) for visitors

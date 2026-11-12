@@ -159,6 +159,7 @@ pub async fn public_profile_row(req: &Req, username: &str, viewer: Option<i64>) 
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.display_name ELSE u.username END AS display_name, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.bio ELSE NULL END AS bio, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.profile_headline ELSE NULL END AS profile_headline, \
+               CASE WHEN u.public_profile OR u.id::text=$1 THEN u.profile_quote ELSE NULL END AS profile_quote, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.featured_tags ELSE NULL END AS featured_tags, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.website_url ELSE NULL END AS website_url, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.location_label ELSE NULL END AS location_label, \
@@ -224,7 +225,7 @@ pub async fn public_profile(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "user": req.with_user_urls(p) })))
 }
 
-async fn profile_friends(req: &Req, user: i64, viewer: Option<i64>, limit: i64) -> Vec<Value> {
+pub(crate) async fn profile_friends(req: &Req, user: i64, viewer: Option<i64>, limit: i64) -> Vec<Value> {
     req.app
         .db
         .all(

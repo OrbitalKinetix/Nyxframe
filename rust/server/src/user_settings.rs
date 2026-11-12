@@ -29,32 +29,19 @@ pub fn defaults() -> Map<String, Value> {
 }
 
 fn choices(key: &str) -> Option<&'static [&'static str]> {
-    Some(match key {
-        "theme_mode" => &["system", "dark", "light"],
-        "grid_density" => &["compact", "comfortable", "wide"],
-        "grid_layout" => &["grid", "masonry"],
-        "default_sort" => &["new", "popular", "downloads", "views", "old"],
-        "profile_layout" => &["spotlight", "magazine", "stack", "split", "mosaic", "timeline"],
-        "profile_banner_style" => &["gradient", "mesh", "frame", "aurora", "spotlight", "poster"],
-        "profile_card_style" => &["glass", "solid", "outline", "elevated", "soft", "edge"],
-        "profile_stat_style" => &["tiles", "ribbon", "minimal"],
-        "profile_content_focus" => &["balanced", "gallery", "collections", "social"],
-        "profile_hero_alignment" => &["split", "start", "center"],
-        "profile_avatar_shape" => &["circle", "rounded", "square"],
-        "profile_media_shape" => &["soft", "crisp", "poster"],
-        "profile_surface_style" => &["standard", "quiet", "contrast", "editorial"],
-        "profile_social_layout" => &["rail", "cards", "compact"],
-        "profile_featured_panel" => &["uploads", "collections", "friends"],
-        "profile_name_style" => &["display", "gradient", "glow", "outline"],
-        "profile_header_style" => &["solid", "glass", "blur", "transparent", "gradient"],
-        "card_hover_effect" => &["lift", "zoom", "reveal", "glow", "none"],
-        "card_aspect_ratio" => &["16:9", "4:3", "1:1", "3:4", "free"],
-        "media_border_style" => &["none", "soft", "crisp", "glow", "neon"],
-        "gallery_font" => &["system", "serif", "mono", "rounded"],
-        "card_info_display" => &["overlay", "below", "hidden", "minimal"],
-        "column_gap" => &["tight", "normal", "wide", "none"],
-        _ => return None,
-    })
+    nyxframe_forms::look::choices(key)
+}
+
+/// Reads one setting as text for `nyxframe_forms::look` (booleans as
+/// "true"/"false", numbers as written). Accepts the settings object or a
+/// JSON string holding it.
+pub fn lookup(settings: &Value) -> impl Fn(&str) -> Option<String> + '_ {
+    move |k| match settings.get(k)? {
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 pub fn clean_color(v: Option<&Value>) -> Result<String, String> {

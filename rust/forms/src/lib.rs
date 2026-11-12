@@ -9,6 +9,10 @@
 //! - [`rank`]: which dropdown options match what's typed, best first.
 //! - [`Batch`]: the bulk-upload queue (fill each file in turn, then send
 //!   them in the order they were picked).
+//! - [`look`]: appearance choices and how saved settings become page
+//!   attributes and CSS variables (server render + live preview).
+
+pub mod look;
 
 /// Longest title the server stores.
 pub const TITLE_MAX: usize = 160;

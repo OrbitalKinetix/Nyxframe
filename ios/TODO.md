@@ -55,3 +55,8 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [ ] Optional: live video previews inside mosaic tiles (MediaCard's preview logic isn't used by the mosaic yet)
 - [ ] `MediaCard` / `MasonryGrid` are no longer used by any screen — delete once the mosaic is proven
 - [ ] tvOS keeps its own look; decide whether to bring the editorial type/palette there too
+
+## 2026-11-12 sign in / sign up typing fix
+- [x] `NyxNeonGlow` no longer swaps view identity when `active` flips (if/else -> one tree, shadow opacity only). Focused `NyxField`s were rebuilt the moment they took focus (keyboard dropped, nothing could be typed); pressed primary buttons lost their tap
+- [x] `NyxField`: whole capsule is the touch target (tap anywhere focuses, haptic tick), enum focus state, show/hide password toggle that keeps focus + text, Go/Next return keys
+- [x] Primary button: full-capsule hit area + pressed dim

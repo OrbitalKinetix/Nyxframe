@@ -100,7 +100,13 @@ struct NyxField: View {
     var contentType: UITextContentType?
     var keyboard: UIKeyboardType = .default
 
-    @FocusState private var focused: Bool
+    private enum Input: Hashable { case masked, plain }
+    @FocusState private var focus: Input?
+    @State private var revealed = false
+
+    private var masked: Bool { isSecure && !revealed }
+    private var focused: Bool { focus != nil }
+    private var visibleInput: Input { masked ? .masked : .plain }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -108,29 +114,62 @@ struct NyxField: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(focused ? Color.accentColor : Nyx.mist)
                 .frame(width: 20)
-            Group {
-                if isSecure {
-                    SecureField(placeholder, text: $text)
-                } else {
-                    TextField(placeholder, text: $text)
-                        .keyboardType(keyboard)
-                }
+            // Both fields stay in the tree (one hidden) so switching between
+            // hidden and shown password keeps focus and the typed text.
+            ZStack {
+                SecureField(placeholder, text: $text)
+                    .textContentType(masked ? contentType : nil)
+                    .opacity(masked ? 1 : 0)
+                    .allowsHitTesting(masked)
+                    .accessibilityHidden(!masked)
+                    .focused($focus, equals: .masked)
+                TextField(placeholder, text: $text)
+                    .textContentType(masked ? nil : contentType)
+                    .keyboardType(keyboard)
+                    .opacity(masked ? 0 : 1)
+                    .allowsHitTesting(!masked)
+                    .accessibilityHidden(masked)
+                    .focused($focus, equals: .plain)
             }
-            .textContentType(contentType)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .focused($focused)
+            .submitLabel(isSecure ? .go : .next)
+            if isSecure {
+                Button {
+                    let wasFocused = focused
+                    revealed.toggle()
+                    if wasFocused { focus = visibleInput }
+                    Haptics.light()
+                } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Nyx.mist)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(revealed ? "Hide password" : "Show password")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 15)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Nyx.skyTop.opacity(0.6))
+                .fill(Nyx.skyTop.opacity(focused ? 0.8 : 0.6))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(focused ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Nyx.hairline), lineWidth: focused ? 1.5 : 1)
         )
+        // The whole capsule is the touch target (not just the text line):
+        // a tap anywhere focuses the field, with a haptic tick and the glow.
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture {
+            if !focused {
+                Haptics.light()
+                focus = visibleInput
+            }
+        }
         .nyxGlow(.accentColor, radius: 10, active: focused)
         .animation(.easeOut(duration: 0.15), value: focused)
     }

@@ -298,14 +298,15 @@ private struct NyxNeonGlow: ViewModifier {
     var radius: CGFloat
     var active: Bool
 
+    // One view tree for both states -- only the shadow opacity changes.
+    // An if/else here gave the content a new identity whenever `active`
+    // flipped: a focused NyxField (active: focused) was torn down the moment
+    // it gained focus, so the keyboard dropped and nothing could be typed,
+    // and a pressed primary button (active: !isPressed) lost its tap mid-press.
     func body(content: Content) -> some View {
-        if active {
-            content
-                .shadow(color: color.opacity(0.65), radius: radius * 0.4)
-                .shadow(color: color.opacity(0.35), radius: radius)
-        } else {
-            content
-        }
+        content
+            .shadow(color: color.opacity(active ? 0.65 : 0), radius: active ? radius * 0.4 : 0)
+            .shadow(color: color.opacity(active ? 0.35 : 0), radius: active ? radius : 0)
     }
 }
 
@@ -539,6 +540,8 @@ struct NyxPrimaryButtonStyle: ButtonStyle {
             .background(Capsule().fill(isEnabled ? AnyShapeStyle(Nyx.neon()) : AnyShapeStyle(Color.white.opacity(0.1))))
             .overlay(Capsule().strokeBorder(Color.white.opacity(isEnabled ? 0.25 : 0.08), lineWidth: 1))
             .foregroundStyle(isEnabled ? Color.white : Nyx.dim)
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .contentShape(Capsule())
             .nyxGlow(.accentColor, radius: 16, active: isEnabled && !configuration.isPressed)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)

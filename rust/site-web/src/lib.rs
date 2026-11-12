@@ -111,3 +111,21 @@ impl Batch {
         self.0.order().into_iter().map(|i| i as u32).collect()
     }
 }
+
+fn settings_lookup(settings: &str) -> impl Fn(&str) -> Option<String> + '_ {
+    move |key| settings.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v.to_string())
+}
+
+/// The site look for the Appearance editor's live preview. `settings` is
+/// one `key=value` per line (the form's fields); the answer is one
+/// `data-x=value` / `--x=value` per line, exactly what the server renders.
+#[wasm_bindgen]
+pub fn site_look(settings: &str) -> String {
+    forms::look::site(&settings_lookup(settings)).encode()
+}
+
+/// The channel look (same format) for the channel preview.
+#[wasm_bindgen]
+pub fn channel_look(settings: &str) -> String {
+    forms::look::channel(&settings_lookup(settings)).encode()
+}
