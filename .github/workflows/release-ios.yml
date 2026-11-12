@@ -91,7 +91,7 @@ jobs:
         run: xcodegen generate
 
       # Signing is optional. Set the four secrets below in repo Settings -> Secrets
-      # to produce a signed (ad-hoc) IPA; leave them unset for an unsigned IPA.
+      # to produce a signed (ad-hoc) IPA; leave them unset for an ad-hoc signed IPA (scripts/adhoc-sign.sh).
       #
       # Required secrets:
       #   IOS_CERTIFICATE_BASE64       - base64 of your .p12 signing certificate
@@ -110,7 +110,7 @@ jobs:
         run: |
           if [ -z "$IOS_CERTIFICATE_BASE64" ] || [ -z "$IOS_TEAM_ID" ]; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "Signing secrets not configured — will build unsigned IPA"
+            echo "Signing secrets not configured — will build an ad-hoc signed IPA (App Group entitlements)"
             exit 0
           fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
@@ -249,25 +249,34 @@ jobs:
               -exportOptionsPlist /tmp/ExportOptions.plist \
               -exportPath build/export
             cp "build/export/ImageGallery.ipa" "build/$IPA_NAME"
-            echo "IPA created (signed): $(du -sh build/$IPA_NAME)"
+            echo "IPA created (signed with certificate): $(du -sh build/$IPA_NAME)"
+            # Verify the exported app: signed, with its entitlements.
+            rm -rf /tmp/ipa-check && mkdir -p /tmp/ipa-check && unzip -q "build/$IPA_NAME" -d /tmp/ipa-check
+            CHECK_APP=$(find /tmp/ipa-check/Payload -maxdepth 1 -name "*.app" | head -1)
+            codesign --verify --deep --strict "$CHECK_APP" || { echo "::error::exported IPA failed codesign verify"; exit 1; }
+            codesign -d --entitlements :- "$CHECK_APP"
           else
-            IPA_NAME="ImageGallery-${VERSION}-unsigned.ipa"
+            # No certificate: ad-hoc sign (inner code first, each part with
+            # its own entitlements incl. the App Group) -- never ship a bare
+            # unsigned zip. adhoc-sign.sh fails the build if any part is
+            # unsigned or missing its App Group.
+            IPA_NAME="ImageGallery-${VERSION}.ipa"
             PAYLOAD_DIR="build/Payload/Payload"
             mkdir -p "$PAYLOAD_DIR"
             cp -R "$APP_PATH" "$PAYLOAD_DIR/"
-            cd build/Payload
-            zip -r "../$IPA_NAME" Payload/ -x "*.DS_Store"
-            echo "IPA created (unsigned): $(du -sh ../$IPA_NAME)"
+            sh scripts/adhoc-sign.sh "$PAYLOAD_DIR/$(basename "$APP_PATH")" scripts/adhoc/ImageGallery.adhoc.entitlements scripts/adhoc/Extension.adhoc.entitlements
+            (cd build/Payload && zip -qry "../$IPA_NAME" Payload/ -x "*.DS_Store")
+            echo "IPA created (ad-hoc signed): $(du -sh build/$IPA_NAME)"
           fi
           echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
           echo "ipa_path=ios/build/$IPA_NAME" >> "$GITHUB_OUTPUT"
 
-      # The Apple TV app ships in the same release. Built unsigned (the
-      # signing secrets above are an iOS profile, which can't sign a tvOS
-      # app); sign it at install time with Sideloadly/Xcode. Never allowed
+      # The Apple TV app ships in the same release, ad-hoc signed with its
+      # App Group (the signing secrets above are an iOS profile, which can't
+      # sign a tvOS app); re-signed at install time with Sideloadly/Xcode. Never allowed
       # to block the iOS release -- a failure here just leaves the TV IPA
       # off the release with a warning.
-      - name: Archive tvOS app (unsigned)
+      - name: Archive tvOS app (ad-hoc signed)
         id: tvos
         continue-on-error: true
         working-directory: ios
@@ -289,10 +298,11 @@ jobs:
             grep "error:" /tmp/xcodebuild-tvos.log | head -30 || tail -30 /tmp/xcodebuild-tvos.log
             exit 1
           fi
-          TV_IPA="NyxframeTV-${VERSION}-unsigned.ipa"
+          TV_IPA="NyxframeTV-${VERSION}.ipa"
           mkdir -p build/TVPayload/Payload
           cp -R "$TV_APP" build/TVPayload/Payload/
-          (cd build/TVPayload && zip -qr "../$TV_IPA" Payload/ -x "*.DS_Store")
+          sh scripts/adhoc-sign.sh "build/TVPayload/Payload/$(basename "$TV_APP")" scripts/adhoc/NyxframeTV.adhoc.entitlements scripts/adhoc/Extension.adhoc.entitlements
+          (cd build/TVPayload && zip -qry "../$TV_IPA" Payload/ -x "*.DS_Store")
           echo "tv_ipa=$TV_IPA" >> "$GITHUB_OUTPUT"
           echo "Apple TV IPA: $(du -sh build/$TV_IPA)"
 
@@ -351,7 +361,7 @@ jobs:
           TV_NOTE=""
           if [ -n "$TV_IPA" ] && [ -f "ios/build/$TV_IPA" ]; then
             ASSETS+=("ios/build/$TV_IPA")
-            TV_NOTE=$(printf '\n\n**Apple TV:** `%s` is the tvOS app (tvOS 17+). It is unsigned -- sign and install it on your Apple TV with [Sideloadly](https://sideloadly.io/) or Xcode (Window > Devices and Simulators).' "$TV_IPA")
+            TV_NOTE=$(printf '\n\n**Apple TV:** `%s` is the tvOS app (tvOS 17+). It is ad-hoc signed with its App Group -- install it on your Apple TV with [Sideloadly](https://sideloadly.io/) or Xcode (Window > Devices and Simulators).' "$TV_IPA")
           fi
           # --target only matters for a manual run, where the tag doesn't
           # exist yet: it's created on exactly the commit that was built.

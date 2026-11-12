@@ -128,16 +128,18 @@ jobs:
             "ImageGallery/Resources/Assets.xcassets"
           echo "Assets.car: $(du -sh "$APP/Assets.car" 2>/dev/null || echo MISSING)"
 
-      - name: Package IPA (unsigned)
+      - name: Package IPA (ad-hoc signed)
         working-directory: ios
         run: |
           MARKETING_VERSION=$(grep 'MARKETING_VERSION' project.yml | head -1 | sed 's/.*"\(.*\)".*/\1/')
-          IPA_NAME="ImageGallery-v${MARKETING_VERSION}-unsigned.ipa"
+          IPA_NAME="ImageGallery-v${MARKETING_VERSION}.ipa"
           PAYLOAD_DIR="build/Payload/Payload"
           mkdir -p "$PAYLOAD_DIR"
           cp -R "$APP_PATH" "$PAYLOAD_DIR/"
+          # Never a bare unsigned zip: ad-hoc sign with App Group entitlements (fails the job if any part is unsigned).
+          sh scripts/adhoc-sign.sh "$PAYLOAD_DIR/$(basename "$APP_PATH")" scripts/adhoc/ImageGallery.adhoc.entitlements scripts/adhoc/Extension.adhoc.entitlements
           cd build/Payload
-          zip -r "../$IPA_NAME" Payload/ -x "*.DS_Store"
+          zip -qry "../$IPA_NAME" Payload/ -x "*.DS_Store"
           echo "IPA created: $(du -sh ../$IPA_NAME)"
           echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
 

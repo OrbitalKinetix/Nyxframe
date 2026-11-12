@@ -60,3 +60,5 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [x] `NyxNeonGlow` no longer swaps view identity when `active` flips (if/else -> one tree, shadow opacity only). Focused `NyxField`s were rebuilt the moment they took focus (keyboard dropped, nothing could be typed); pressed primary buttons lost their tap
 - [x] `NyxField`: whole capsule is the touch target (tap anywhere focuses, haptic tick), enum focus state, show/hide password toggle that keeps focus + text, Go/Next return keys
 - [x] Primary button: full-capsule hit area + pressed dim
+- [x] Releases/CI IPAs are ad-hoc signed (`ios/scripts/adhoc-sign.sh`: frameworks/dylibs, then every .appex/Watch app, then the app; App Group `group.com.imagegallery` from `ios/scripts/adhoc/*.adhoc.entitlements`) and verified (`codesign --verify --strict` + App Group check) -- the build fails otherwise. 1.52.0 shipped as a bare unsigned zip; to be fixed in 1.52.1
+- [ ] The app does not use an App Group yet; if a widget/extension is added, read the group via an AppGroup.swift helper that accepts both `group.com.imagegallery` and the `.<TeamID>` suffixed ID

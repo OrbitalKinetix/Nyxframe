@@ -148,15 +148,17 @@ jobs:
       # Same unsigned-IPA packaging as the iOS build, so the result can be
       # signed and sideloaded onto an Apple TV (e.g. with Sideloadly or
       # Xcode's Devices window).
-      - name: Package IPA (unsigned)
+      - name: Package IPA (ad-hoc signed)
         working-directory: ios
         run: |
           MARKETING_VERSION=$(grep 'MARKETING_VERSION' project.yml | head -1 | sed 's/.*"\(.*\)".*/\1/')
-          IPA_NAME="NyxframeTV-v${MARKETING_VERSION}-unsigned.ipa"
+          IPA_NAME="NyxframeTV-v${MARKETING_VERSION}.ipa"
           mkdir -p build/Payload/Payload
           cp -R "$APP_PATH" build/Payload/Payload/
+          # Never a bare unsigned zip: ad-hoc sign with App Group entitlements (fails the job if any part is unsigned).
+          sh scripts/adhoc-sign.sh "build/Payload/Payload/$(basename "$APP_PATH")" scripts/adhoc/NyxframeTV.adhoc.entitlements scripts/adhoc/Extension.adhoc.entitlements
           cd build/Payload
-          zip -qr "../$IPA_NAME" Payload/ -x "*.DS_Store"
+          zip -qry "../$IPA_NAME" Payload/ -x "*.DS_Store"
           echo "IPA created: $(du -sh ../$IPA_NAME)"
           echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
 
