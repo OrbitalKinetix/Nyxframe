@@ -24,6 +24,7 @@ mod ratelimit;
 mod routes;
 mod serve;
 mod sniff;
+mod storage;
 mod telemetry;
 mod totp;
 mod upload;
@@ -269,6 +270,7 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
     let app = app::App::new(settings);
     // Fast-disk tier: new originals land here and are read from here first.
+    storage::init(&app.settings.uploads_dir, &app.settings.extra_roots);
     if !app.settings.hot_dir.is_empty() {
         let _ = std::fs::create_dir_all(format!("{}/staging", app.settings.hot_dir));
         media_files::set_hot_root(Some(app.settings.hot_dir.clone()));

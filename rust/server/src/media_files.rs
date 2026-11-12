@@ -155,7 +155,10 @@ pub fn legacy_upload_path(uploads_dir: &str, storage_path: &str) -> Option<Strin
         }
     }
     let p = format!("{}/{raw}", uploads_dir.trim_end_matches('/'));
-    exists(&p).then_some(p)
+    if exists(&p) {
+        return Some(p);
+    }
+    crate::storage::find(raw).filter(|f| Path::new(f).is_file())
 }
 
 pub struct Stored {
@@ -174,7 +177,7 @@ pub async fn save_to_disk(uploads_dir: &str, sha256: &str, ext: &str, source_pat
         }
         return Ok(Stored { storage_path: rel, duplicate: true });
     }
-    let root = hot_root().unwrap_or_else(|| uploads_dir.to_string());
+    let root = hot_root().unwrap_or_else(crate::storage::pick_root);
     let full_dir = format!("{root}/{rel_dir}");
     let full = format!("{root}/{rel}");
     tokio::fs::create_dir_all(&full_dir).await.map_err(|e| format!("Could not create storage dir: {e}"))?;

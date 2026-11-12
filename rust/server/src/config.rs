@@ -36,6 +36,8 @@ pub struct Settings {
     pub digest_send_hour: i64,
     pub uploads_dir: String,
     pub hot_dir: String,
+    /// More drives for stored media + big caches (see storage.rs).
+    pub extra_roots: Vec<String>,
     pub hot_max_gb: i64,
     pub hot_min_free_gb: i64,
     pub storage_backend: String,
@@ -107,6 +109,7 @@ impl Settings {
             digest_send_hour: env_i("GALLERY_DIGEST_SEND_HOUR", 15),
             uploads_dir: env_or("GALLERY_UPLOADS_DIR", "../uploads").trim_end_matches('/').to_string(),
             hot_dir: env_or("GALLERY_HOT_DIR", "").trim_end_matches('/').to_string(),
+            extra_roots: env_csv("GALLERY_EXTRA_ROOTS"),
             hot_max_gb: env_i("GALLERY_HOT_MAX_GB", 25).max(1),
             hot_min_free_gb: env_i("GALLERY_HOT_MIN_FREE_GB", 15).max(1),
             storage_backend: env_or("GALLERY_STORAGE_BACKEND", "database"),

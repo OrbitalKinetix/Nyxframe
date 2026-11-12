@@ -170,11 +170,13 @@ pub fn digest_seed(id: i64, item: &Value) -> String {
 }
 
 pub fn variant_dir(app: &App, id: i64, quality: &str, seed: &str) -> String {
-    format!("{}/_hls_cache/{id}_{quality}_{}", app.settings.uploads_dir, sha16(seed))
+    let _ = app;
+    crate::storage::place(&format!("_hls_cache/{id}_{quality}_{}", sha16(seed)))
 }
 
 pub fn quality_cache_path(app: &App, id: i64, quality: &str, seed: &str) -> String {
-    format!("{}/_video_cache/{id}_{quality}_{}.mp4", app.settings.uploads_dir, sha16(seed))
+    let _ = app;
+    crate::storage::place(&format!("_video_cache/{id}_{quality}_{}.mp4", sha16(seed)))
 }
 
 pub fn extras_dir(app: &App, id: i64, seed: &str) -> String {
@@ -236,7 +238,8 @@ pub fn upscale_or_same(quality: &str, info: &SourceInfo) -> bool {
 /// Original-bytes cache for DB-stored originals.
 pub fn original_cache_path(app: &App, id: i64, item: &Value) -> String {
     let seed = item.s("updated_at").or(item.s("created_at")).unwrap_or_else(|| id.to_string());
-    format!("{}/_original_cache/{}/{id}_{}.bin", app.settings.uploads_dir, shard(id), sha16(&seed))
+    let _ = app;
+    crate::storage::place(&format!("_original_cache/{}/{id}_{}.bin", shard(id), sha16(&seed)))
 }
 
 pub fn preview_cache_path(app: &App, id: i64, item: &Value, size: &str) -> String {
@@ -631,7 +634,9 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
         return None;
     }
     let slot = acquire_transcode_slot(app)?;
-    let _ = tokio::fs::create_dir_all(format!("{}/_video_cache", app.settings.uploads_dir)).await;
+    if let Some(parent) = Path::new(&cache).parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
     let _ = tokio::fs::write(&pending, crate::util::now().to_string()).await;
     let tmp = format!("{cache}.tmp.{}.mp4", rand::random_range(100000..999999));
     let dims = probe_dims(source).await;

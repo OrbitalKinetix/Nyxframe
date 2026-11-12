@@ -1723,6 +1723,7 @@ dependencies = [
  "hmac 0.12.1",
  "image",
  "lettre",
+ "libc",
  "maud",
  "mimalloc",
  "mime_guess",

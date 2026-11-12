@@ -4,6 +4,7 @@ version = "3.0.0"
 edition = "2024"
 
 [dependencies]
+libc = "0.2"
 resvg = { version = "0.45", default-features = false }
 axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
 tokio = { version = "1", features = ["full"] }

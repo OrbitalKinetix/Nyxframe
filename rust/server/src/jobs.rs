@@ -269,10 +269,11 @@ fn start_media_warmer(app: &AppRef) {
 
 // ---- cleanup / reaper ---------------------------------------------------------------------------------
 async fn stale_cleanup(app: AppRef) -> Option<Value> {
-    let up = app.settings.uploads_dir.clone();
+    let primary = app.settings.uploads_dir.clone();
     let res = tokio::task::spawn_blocking(move || {
         let (mut removed, mut freed) = (0u64, 0u64);
-        let mut sweep = |dir: String, pred: &dyn Fn(&str) -> bool| {
+        let sweep = |dir: String, pred: &dyn Fn(&str) -> bool| -> (u64, u64) {
+            let (mut removed, mut freed) = (0u64, 0u64);
             if let Ok(rd) = std::fs::read_dir(&dir) {
                 for e in rd.flatten() {
                     let n = e.file_name().to_string_lossy().to_string();
@@ -286,9 +287,23 @@ async fn stale_cleanup(app: AppRef) -> Option<Value> {
                     }
                 }
             }
+            (removed, freed)
         };
-        sweep(format!("{up}/_video_cache"), &|n| n.ends_with(".pending") || (n.contains(".src.") && n.ends_with(".bin")) || (n.contains(".tmp.") && n.ends_with(".mp4")));
-        sweep(format!("{up}/_upload_tmp"), &|n| n.ends_with(".src") || n.ends_with(".out"));
+        let (r, f) = sweep(format!("{primary}/_upload_tmp"), &|n| n.ends_with(".src") || n.ends_with(".out"));
+        (removed, freed) = (removed + r, freed + f);
+        for up in crate::storage::roots() {
+        let (r, f) = sweep(format!("{up}/_video_cache"), &|n| n.ends_with(".pending") || (n.contains(".src.") && n.ends_with(".bin")) || (n.contains(".tmp.") && n.ends_with(".mp4")));
+        (removed, freed) = (removed + r, freed + f);
+        // Half-finished rebalance copies.
+        if let Ok(rd) = std::fs::read_dir(format!("{up}/_hls_cache")) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().ends_with(".moving") && age_secs(&e.path()).is_some_and(|a| a > 3600) {
+                    freed += dir_size(&e.path());
+                    let _ = std::fs::remove_dir_all(e.path());
+                    removed += 1;
+                }
+            }
+        }
         if let Ok(rd) = std::fs::read_dir(format!("{up}/_hls_cache")) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
@@ -302,6 +317,7 @@ async fn stale_cleanup(app: AppRef) -> Option<Value> {
                 }
             }
         }
+        }
         (removed, freed)
     })
     .await
@@ -313,13 +329,17 @@ async fn stale_cleanup(app: AppRef) -> Option<Value> {
 }
 
 async fn reap_idle(app: AppRef) -> Option<Value> {
-    let root = format!("{}/_hls_cache", app.settings.uploads_dir);
+    let hls_roots = crate::storage::dirs("_hls_cache");
     let now = crate::util::now();
     let mut reaped = 0;
     let mut viewers: Option<bool> = None;
     let dirs: Vec<String> = crate::util::blocking(|| {
-        let rd = std::fs::read_dir(&root).ok()?;
-        Some(rd.flatten().filter(|e| e.path().join(".pid").exists()).map(|e| e.path().to_string_lossy().to_string()).collect())
+        let mut out = Vec::new();
+        for root in &hls_roots {
+            let Ok(rd) = std::fs::read_dir(root) else { continue };
+            out.extend(rd.flatten().filter(|e| e.path().join(".pid").exists()).map(|e| e.path().to_string_lossy().to_string()));
+        }
+        Some(out)
     })?;
     let read_num = |p: String| crate::util::blocking(|| std::fs::read_to_string(p)).ok().and_then(|s| s.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse::<f64>().ok());
     for dir in dirs {
@@ -367,7 +387,8 @@ async fn deleted_purge(app: AppRef) -> Option<Value> {
     let days = app.settings.deleted_media_retention_days.max(1);
     let rows = app.db.all("SELECT id, storage_path FROM media_items WHERE deleted_at IS NOT NULL AND deleted_at < now() - ($1 || ' days')::interval", &[days.to_string().into()]).await;
     let (mut rows_n, mut files, mut freed) = (0u64, 0u64, 0u64);
-    let roots: Vec<String> = [Some(app.settings.uploads_dir.clone()), mf::hot_root()].into_iter().flatten().collect();
+    let mut roots: Vec<String> = crate::storage::roots();
+    roots.extend(mf::hot_root());
     for r in rows {
         let id = r.i("id").unwrap_or(0);
         if app.db.exec("DELETE FROM media_items WHERE id=$1 AND deleted_at IS NOT NULL", &[id.into()]).await.unwrap_or(0) == 0 {
@@ -441,11 +462,14 @@ async fn orphan_sweep(app: AppRef) -> Option<Value> {
                 }
             }
         };
-        sweep(&format!("{up}/_video_cache"), &tkeys, true, false);
-        sweep(&format!("{up}/_hls_cache"), &tkeys, true, true);
-        if let Ok(rd) = std::fs::read_dir(format!("{up}/_original_cache")) {
-            for e in rd.flatten().filter(|e| e.path().is_dir()) {
-                sweep(&e.path().to_string_lossy(), &okeys, false, false);
+        let _ = &up;
+        for root in crate::storage::roots() {
+            sweep(&format!("{root}/_video_cache"), &tkeys, true, false);
+            sweep(&format!("{root}/_hls_cache"), &tkeys, true, true);
+            if let Ok(rd) = std::fs::read_dir(format!("{root}/_original_cache")) {
+                for e in rd.flatten().filter(|e| e.path().is_dir()) {
+                    sweep(&e.path().to_string_lossy(), &okeys, false, false);
+                }
             }
         }
         (removed, freed)
@@ -458,6 +482,102 @@ async fn orphan_sweep(app: AppRef) -> Option<Value> {
     println!("[nyxframe] cache orphan sweep: removed {removed} item(s), freed {freed} bytes");
     crate::routes::admin::audit(&app, None, "cache_orphan_sweep", "storage", None, Some(format!("removed={removed} bytes={freed}"))).await;
     Some(json!({ "removed": removed, "freed_bytes": freed }))
+}
+
+/// Storage pool balance (storage.rs): when a drive drops under LOW free,
+/// move its least-recently-watched finished HLS renditions to the drive
+/// with the most room until it is back over HIGH (max 30 GB per pass).
+/// Renditions being written (.pid / .pending) or watched in the last
+/// 10 minutes stay put. Originals never move.
+async fn rebalance(app: AppRef) -> Option<Value> {
+    const LOW: f64 = 0.15;
+    const HIGH: f64 = 0.20;
+    const MAX_PASS: u64 = 30 * 1024 * 1024 * 1024;
+    let _ = &app;
+    let res = tokio::task::spawn_blocking(move || {
+        crate::storage::invalidate();
+        let space = crate::storage::space();
+        if space.len() < 2 {
+            return None;
+        }
+        crate::storage::idle_io(true);
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                crate::storage::idle_io(false);
+            }
+        }
+        let _restore = Restore;
+        let (mut moved, mut bytes) = (0u64, 0u64);
+        for (src_root, avail, total) in &space {
+            if *total == 0 || (*avail as f64) / (*total as f64) >= LOW {
+                continue;
+            }
+            let need = ((*total as f64) * HIGH) as u64 - avail;
+            let Some((dst_root, dst_avail, _)) = space.iter().filter(|(r, _, _)| r != src_root).max_by_key(|(_, a, _)| *a).cloned() else { continue };
+            // Never push the destination under the pool's own floor.
+            let budget = need.min(MAX_PASS).min(dst_avail.saturating_sub(10 * 1024 * 1024 * 1024));
+            if budget == 0 {
+                continue;
+            }
+            let hls = format!("{src_root}/_hls_cache");
+            let now = crate::util::now();
+            let Ok(rd) = std::fs::read_dir(&hls) else { continue };
+            let mut cands: Vec<(i64, String, String)> = rd
+                .flatten()
+                .filter(|e| e.path().is_dir())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let p = e.path();
+                    if name.ends_with(".moving") || p.join(".pid").exists() || std::path::Path::new(&format!("{}.pending", p.display())).exists() {
+                        return None;
+                    }
+                    if !video::variant_ready(&p.to_string_lossy()) {
+                        return None;
+                    }
+                    let watched = std::fs::read_to_string(p.join(".last_watched"))
+                        .ok()
+                        .and_then(|t| t.trim().chars().take_while(|c| c.is_ascii_digit()).take(10).collect::<String>().parse::<i64>().ok())
+                        .or_else(|| std::fs::metadata(&p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64))
+                        .unwrap_or(0);
+                    (now - watched > 600).then(|| (watched, name, p.to_string_lossy().to_string()))
+                })
+                .collect();
+            cands.sort();
+            let mut done = 0u64;
+            for (_, name, path) in cands {
+                if done >= budget {
+                    break;
+                }
+                let dst = format!("{dst_root}/_hls_cache/{name}");
+                if std::path::Path::new(&dst).exists() {
+                    // Already copied earlier: just drop this copy.
+                    let s = dir_size(std::path::Path::new(&path));
+                    if std::fs::remove_dir_all(&path).is_ok() {
+                        done += s;
+                    }
+                    continue;
+                }
+                match crate::storage::move_dir(&path, &dst) {
+                    Ok(b) => {
+                        done += b;
+                        moved += 1;
+                    }
+                    Err(e) => {
+                        eprintln!("[nyxframe] storage rebalance: {name}: {e}");
+                        break;
+                    }
+                }
+            }
+            bytes += done;
+        }
+        (moved > 0).then_some((moved, bytes))
+    })
+    .await
+    .ok()
+    .flatten()?;
+    println!("[nyxframe] storage rebalance: moved {} rendition(s), {} bytes", res.0, res.1);
+    Some(json!({ "moved": res.0, "bytes": res.1 }))
 }
 
 async fn expiry_sweep(app: AppRef) -> Option<Value> {
@@ -571,6 +691,9 @@ pub fn start(app: &AppRef) {
     }
     if s.cache_orphan_sweep_enabled {
         spawn_loop(app, "cache_orphan_sweep", 600, 21600, orphan_sweep);
+    }
+    if !s.extra_roots.is_empty() {
+        spawn_loop(app, "storage_rebalance", 300, 1800, rebalance);
     }
     if s.media_expiry_sweep_enabled {
         spawn_loop(app, "media_expiry_sweep", 20, 300, expiry_sweep);

@@ -188,11 +188,11 @@ struct Orphans {
 
 async fn walk_caches(req: &Req) -> Result<Orphans, Reply> {
     let ids: HashSet<String> = req.app.db.query("SELECT id FROM media_items WHERE deleted_at IS NULL", &[]).await.map_err(crate::media::query_failed)?.iter().filter_map(|r| r.i("id")).map(|i| i.to_string()).collect();
-    let root = req.app.settings.uploads_dir.clone();
+    let roots = crate::storage::roots();
     tokio::task::spawn_blocking(move || {
         let mut o = Orphans { total_bytes: 0, total_files: 0, orphan_bytes: 0, files: vec![] };
         let now = std::time::SystemTime::now();
-        for d in ["_thumb_cache", "_video_cache", "_watermark_cache", "_original_cache"] {
+        for (root, d) in roots.iter().flat_map(|r| ["_thumb_cache", "_video_cache", "_watermark_cache", "_original_cache"].map(|d| (r.clone(), d))) {
             let mut stack = vec![std::path::PathBuf::from(format!("{root}/{d}"))];
             while let Some(dir) = stack.pop() {
                 let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -619,7 +619,8 @@ pub async fn user_summary(req: Req) -> R<Reply> {
 
 async fn purge_user_files(app: crate::app::AppRef, rows: Vec<Value>, user_id: i64) {
     let up = app.settings.uploads_dir.clone();
-    let roots: Vec<String> = [Some(up.clone()), crate::media_files::hot_root()].into_iter().flatten().collect();
+    let mut roots: Vec<String> = crate::storage::roots();
+    roots.extend(crate::media_files::hot_root());
     let mut removed = 0;
     let rm_prefix = |dir: String, prefix: String| {
         if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -650,11 +651,17 @@ async fn purge_user_files(app: crate::app::AppRef, rows: Vec<Value>, user_id: i6
         if id > 0 {
             let sh = crate::video::shard(id);
             let p = format!("{id}_");
-            for d in ["_hls_cache", "_video_cache", "_extras_cache", "_watermark_cache", "_thumb_cache"] {
+            for d in ["_extras_cache", "_watermark_cache", "_thumb_cache"] {
                 rm_prefix(format!("{up}/{d}"), p.clone());
             }
-            for d in [format!("_thumb_cache/{sh}"), format!("_preview_cache/{sh}"), format!("_original_cache/{sh}")] {
+            for d in [format!("_thumb_cache/{sh}"), format!("_preview_cache/{sh}")] {
                 rm_prefix(format!("{up}/{d}"), p.clone());
+            }
+            // Pooled caches can be on any drive.
+            for d in ["_hls_cache".to_string(), "_video_cache".to_string(), format!("_original_cache/{sh}")] {
+                for dir in crate::storage::dirs(&d) {
+                    rm_prefix(dir, p.clone());
+                }
             }
         }
         tokio::task::yield_now().await;
