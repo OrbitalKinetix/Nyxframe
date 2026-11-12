@@ -498,6 +498,7 @@
       go.disabled = true;
       const label = go.innerHTML;
       go.textContent = editing ? "Saving…" : "Reading the playlist…";
+      if (!editing) toast("Reading the playlist. Once it's added you can leave; the downloads run on the server.");
       try {
         if (editing) {
           await api(`/api/playlists/${editing.id}`, { method: "PATCH", json: body });
@@ -506,7 +507,7 @@
         } else {
           if (!f.url.value.trim()) throw new Error("Paste a YouTube playlist link.");
           const d = await api("/api/playlists", { json: { ...body, url: f.url.value.trim(), import_existing: f.import_existing.checked } });
-          toast(`“${d.title || "Playlist"}” added: ${d.videos} video${d.videos === 1 ? "" : "s"} found.`);
+          toast(`“${d.title || "Playlist"}” added: ${d.videos} video${d.videos === 1 ? "" : "s"} found. The server takes it from here, so you can leave this page.`);
           fill(null);
           if (d.playlist) open.add(d.playlist.id);
         }
@@ -867,9 +868,11 @@
         renderSlots(cur.map((v) => v || fresh.shift() || "").concat(fresh));
         if (!tags.length) addTags(a.tags || []);
         if (a.is_adult) form.elements.is_adult.checked = true;
-        const dups = d.possible_duplicates || [];
+        const dups = d.possible_duplicates || [], siteDups = d.possible_site_duplicates || [];
+        const row = (list) => `<div class="dup-row">${list.slice(0, 6).map((m) => `<a href="/media/${m.id}" target="_blank"><img src="${esc(m.thumb_url || "")}" alt=""></a>`).join("")}</div>`;
         out.innerHTML = `<p class="ok">${icon("check")} Filled in ${[a.title && "title", a.category_name && "category", (a.subcategory_names || []).length && "subcategories", (a.tags || []).length && `${a.tags.length} tags`].filter(Boolean).join(", ") || "nothing new"}.</p>` +
-          (dups.length ? `<div class="dup-warn"><b>Looks like ${dups.length} post${dups.length === 1 ? "" : "s"} you already have:</b><div class="dup-row">${dups.slice(0, 6).map((m) => `<a href="/media/${m.id}" target="_blank"><img src="${esc(m.thumb_url || "")}" alt=""></a>`).join("")}</div></div>` : "");
+          (dups.length ? `<div class="dup-warn"><b>Looks like ${dups.length} post${dups.length === 1 ? "" : "s"} you already have:</b>${row(dups)}</div>` : "") +
+          (siteDups.length ? `<div class="dup-warn"><b>Already on Nyxframe (${siteDups.length} similar post${siteDups.length === 1 ? "" : "s"}):</b>${row(siteDups)}</div>` : "");
       } catch (x) { out.innerHTML = `<p class="bad">${esc(x.message)}</p>`; }
       btn.disabled = false;
     });

@@ -134,6 +134,9 @@ struct PlaylistImportsView: View {
             .disabled(isSaving || placementProblem != nil || categories.first?.trimmingCharacters(in: .whitespaces).isEmpty != false || (editing == nil && url.trimmingCharacters(in: .whitespaces).isEmpty))
             if editing != nil {
                 Button("Cancel") { setEditing(nil) }.frame(maxWidth: .infinity)
+            } else {
+                Text(isSaving ? "Reading the playlist. Once it's added you can leave; the downloads run on the server." : "Every video is checked against the whole site first: one that's already on Nyxframe isn't posted again.")
+                    .font(.caption).foregroundStyle(Nyx.mist)
             }
         }
     }
@@ -207,7 +210,7 @@ struct PlaylistImportsView: View {
                 notice = "Saved. New videos use these settings."
             } else {
                 let added = try await NyxCoreBridge.shared.addPlaylistImport(url: url, settings: settings, importExisting: importExisting)
-                notice = "“\(added.playlist?.title ?? "Playlist")” added: \(added.videos) video\(added.videos == 1 ? "" : "s") found."
+                notice = "“\(added.playlist?.title ?? "Playlist")” added: \(added.videos) video\(added.videos == 1 ? "" : "s") found. The server takes it from here, so you can leave this screen."
             }
             Haptics.light()
             setEditing(nil)

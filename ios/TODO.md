@@ -70,3 +70,4 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [x] Upload: up to 6 extra categories (fields appear as you fill them), 10 subcategories; Edit sheet: 6 extra pickers, 10 subcategories
 - [x] Upload → Playlists tab (`PlaylistImportsView`): add a YouTube playlist with categories/subcategories/settings, list with counts, videos, check now, retry failed, edit, pause, remove. Calls in Rust (core/src/playlists.rs)
 - [ ] Check the Playlists tab on a device
+- [x] 1.54: Playlists tab says you can leave once the playlist is added; Analyze shows site-wide duplicates ("Already on Nyxframe")

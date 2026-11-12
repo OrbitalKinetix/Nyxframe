@@ -402,7 +402,7 @@ final class UploadViewModel: ObservableObject {
         do {
             let response = try await api.analyzeMedia(fileURL: file.fileURL, fileName: file.fileName, mimeType: file.mimeType, titleHint: details.title, descriptionHint: details.description, tagsHint: details.tags)
             guard index == current else { return }
-            possibleDuplicates = response.possibleDuplicates ?? []
+            possibleDuplicates = (response.possibleDuplicates ?? []) + (response.possibleSiteDuplicates ?? [])
             guard let analysis = response.analysis else { return }
             if details.title.isEmpty { details.title = analysis.title ?? "" }
             if details.description.isEmpty { details.description = analysis.description ?? "" }

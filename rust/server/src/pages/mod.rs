@@ -1212,6 +1212,7 @@ pub async fn upload_playlists(req: Req) -> R<Reply> {
                         (toggle("comments_enabled", "Comments", "Let people comment.", true))
                         (toggle("downloads_enabled", "Downloads", "Show the download button.", true))
                     }
+                    p.dim.small { "Every video is checked against the whole site first: one that's already on Nyxframe isn't posted again." }
                     div.err {}
                     div.row-actions {
                         button.btn.primary type="submit" #pl-go { (icon("plus")) "Start importing" }

@@ -27,6 +27,8 @@ struct MediaAnalysis: Decodable {
 struct MediaAnalyzeResponse: Decodable {
     var analysis: MediaAnalysis?
     var possibleDuplicates: [DuplicateMatch]?
+    /// Already on the site (other people's posts): similar images, or the same video file.
+    var possibleSiteDuplicates: [DuplicateMatch]?
 }
 struct MediaDetailResponse: Decodable {
     var media: MediaItem

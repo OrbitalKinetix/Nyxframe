@@ -227,7 +227,7 @@ struct UploadView: View {
                     }
 
                     if !viewModel.possibleDuplicates.isEmpty {
-                        UploadCardSection("Similar to posts you already have", "sparkle.magnifyingglass") {
+                        UploadCardSection("Already on Nyxframe", "sparkle.magnifyingglass") {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(viewModel.possibleDuplicates) { match in

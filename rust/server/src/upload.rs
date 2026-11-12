@@ -195,6 +195,27 @@ pub async fn possible_duplicates(req: &Req, user_id: i64, fp: Option<&mf::Finger
         .collect()
 }
 
+/// Posts that are exactly this upload: the same bytes (sha256) or the same
+/// YouTube video. (yours, everyone else's public ones), newest first.
+async fn exact_duplicates(req: &Req, user_id: i64, sha: &str, youtube: Option<&str>) -> (Vec<Value>, Vec<Value>) {
+    let rows = req
+        .app
+        .db
+        .all(
+            "SELECT id, title, user_id FROM media_items WHERE deleted_at IS NULL AND (content_sha256=$2 OR ($3::text IS NOT NULL AND youtube_video_id=$3)) \
+               AND (user_id=$1 OR visibility='public') ORDER BY id DESC LIMIT 6",
+            &[user_id.into(), sha.into(), youtube.map(str::to_string).into()],
+        )
+        .await;
+    let origin = req.origin();
+    let card = |r: &Value| {
+        let id = r.i("id").unwrap_or(0);
+        json!({ "id": id, "title": r["title"], "thumb_url": append_query(&format!("{origin}/api/media/{id}/thumb"), "w", "640"), "distance": 0, "exact": true })
+    };
+    let (own, others): (Vec<&Value>, Vec<&Value>) = rows.iter().partition(|r| r.i("user_id") == Some(user_id));
+    (own.into_iter().take(3).map(card).collect(), others.into_iter().take(3).map(card).collect())
+}
+
 async fn visual_search_run(req: &Req, ph: Option<String>, dh: Option<String>, viewer: Option<i64>, adult: bool, exclude: Option<i64>) -> Vec<Value> {
     let mut q = Sql::new();
     let v = q.bind(viewer.unwrap_or(0));
@@ -454,8 +475,18 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     let (sha, fp) = pre.await.unwrap_or((None, None));
     let Some(sha) = sha else { return err(500, "Could not store uploaded file: hash failed") };
     let moderation = moderate(&title, description.as_deref().unwrap_or(""), &tags, filename, mime, adult_input || analysis.as_ref().is_some_and(|a| a.is_adult));
-    let dups = possible_duplicates(req, uid_, fp.as_ref(), 3, false).await;
-    let site_dups = if form_bool(form.get("check_site_duplicates"), false) { possible_duplicates(req, uid_, fp.as_ref(), 3, true).await } else { vec![] };
+    let mut dups = possible_duplicates(req, uid_, fp.as_ref(), 3, false).await;
+    let check_site = form_bool(form.get("check_site_duplicates"), true);
+    let mut site_dups = if check_site { possible_duplicates(req, uid_, fp.as_ref(), 3, true).await } else { vec![] };
+    // Videos have no picture fingerprint: the same file, or the same
+    // YouTube video, is the duplicate.
+    if kind == "video" {
+        let (own, others) = exact_duplicates(req, uid_, &sha, youtube.as_deref()).await;
+        dups.splice(0..0, own);
+        if check_site {
+            site_dups.splice(0..0, others);
+        }
+    }
     stage(Stage::Stage("saving"));
     let stored = match mf::save_to_disk(&app.settings.uploads_dir, &sha, &ext, Some(&path), None).await {
         Ok(s) => s,
@@ -1166,11 +1197,20 @@ pub async fn analyze_media(request: Request) -> R<Reply> {
         ai::heuristic(&filename, mime, kind, &title_hint, &desc_hint, &tags_hint, size)
     };
     let fp = if kind == "image" { mf::image_fingerprint_from_path(&temp).await } else { None };
-    let dups = possible_duplicates(&req, uid(&user), fp.as_ref(), 3, false).await;
+    let mut dups = possible_duplicates(&req, uid(&user), fp.as_ref(), 3, false).await;
+    let mut site_dups = possible_duplicates(&req, uid(&user), fp.as_ref(), 3, true).await;
+    if kind == "video" {
+        let youtube = form.get("source_url").and_then(|u| youtube_id(u.trim()));
+        if let Some(sha) = mf::sha256_file(&temp).await {
+            let (own, others) = exact_duplicates(&req, uid(&user), &sha, youtube.as_deref()).await;
+            dups.splice(0..0, own);
+            site_dups.splice(0..0, others);
+        }
+    }
     drop(guard);
     let mut analysis = a.to_json();
     analysis.as_object_mut().map(|o| o.remove("suggested_filename_base"));
-    Ok(Reply::ok(json!({ "analysis": analysis, "media_kind": kind, "mime_type": mime, "original_filename": filename, "possible_duplicates": dups })))
+    Ok(Reply::ok(json!({ "analysis": analysis, "media_kind": kind, "mime_type": mime, "original_filename": filename, "possible_duplicates": dups, "possible_site_duplicates": site_dups })))
 }
 
 struct TempFile(String);

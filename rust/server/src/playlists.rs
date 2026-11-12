@@ -153,21 +153,10 @@ async fn list_playlist_as(id: &str, signed_in: bool) -> Result<(Option<String>, 
     Ok(parse_listing(&v))
 }
 
-/// List one playlist and add videos it hasn't seen. The first listing of a
-/// playlist set to "new videos only" marks what's already there as skipped.
-async fn sync(app: &AppRef, row: &Value) -> Result<usize, String> {
-    let id = row.i("id").unwrap_or(0);
-    let pid = row.s("playlist_id").unwrap_or_default();
-    let first = row.get("last_checked_at").is_none();
-    let skip_existing = first && row["import_existing"].as_bool() == Some(false);
-    let listed = list_playlist(&pid).await;
-    let (title, entries) = match listed {
-        Ok(l) => l,
-        Err(e) => {
-            let _ = app.db.exec("UPDATE playlist_imports SET last_checked_at=now(), last_error=$2, updated_at=now() WHERE id=$1", &[id.into(), e.as_str().into()]).await;
-            return Err(e);
-        }
-    };
+/// Add a listing's new videos to a playlist and mark it checked. With
+/// `skip_existing` (the first listing of a "new videos only" playlist) what
+/// is there now is marked skipped. Returns how many were queued.
+async fn store_listing(app: &AppRef, id: i64, title: Option<String>, entries: &[Entry], skip_existing: bool) -> Result<usize, String> {
     let known: std::collections::HashSet<String> = app.db.all("SELECT video_id FROM playlist_import_items WHERE import_id=$1", &[id.into()]).await.into_iter().filter_map(|r| r.s("video_id")).collect();
     let mut stmts: Vec<(&str, Vec<P>)> = Vec::new();
     for (pos, e) in entries.iter().enumerate() {
@@ -187,6 +176,47 @@ async fn sync(app: &AppRef, row: &Value) -> Result<usize, String> {
     }
     let _ = app.db.exec("UPDATE playlist_imports SET last_checked_at=now(), last_error=NULL, title=COALESCE($2, title), updated_at=now() WHERE id=$1", &[id.into(), title.into()]).await;
     Ok(added)
+}
+
+/// List one playlist again and queue videos it hasn't seen.
+async fn sync(app: &AppRef, row: &Value) -> Result<usize, String> {
+    let id = row.i("id").unwrap_or(0);
+    let pid = row.s("playlist_id").unwrap_or_default();
+    let skip_existing = row.get("last_checked_at").is_none() && row["import_existing"].as_bool() == Some(false);
+    match list_playlist(&pid).await {
+        Ok((title, entries)) => store_listing(app, id, title, &entries, skip_existing).await,
+        Err(e) => {
+            let _ = app.db.exec("UPDATE playlist_imports SET last_checked_at=now(), last_error=$2, updated_at=now() WHERE id=$1", &[id.into(), e.as_str().into()]).await;
+            Err(e)
+        }
+    }
+}
+
+/// A post already on the site for this YouTube video or file (`sha`):
+/// the uploader's own first, else anyone's. Deleted posts don't count.
+async fn existing_post(app: &AppRef, user_id: i64, video_id: &str, sha: Option<&str>) -> Option<Value> {
+    app.db
+        .opt(
+            "SELECT id, user_id, visibility FROM media_items WHERE deleted_at IS NULL AND (youtube_video_id=$2 OR ($3::text IS NOT NULL AND content_sha256=$3)) \
+             ORDER BY (user_id=$1) DESC, id LIMIT 1",
+            &[user_id.into(), video_id.into(), sha.map(str::to_string).into()],
+        )
+        .await
+}
+
+/// The duplicate check (always on for imports): a video already on
+/// Nyxframe is not posted again. The uploader's own copy counts as this
+/// video's post; someone else's is a skip that says so.
+async fn skip_if_duplicate(app: &AppRef, import_id: i64, vid: &str, user_id: i64, sha: Option<&str>) -> bool {
+    let Some(m) = existing_post(app, user_id, vid, sha).await else { return false };
+    let id = m.i("id");
+    if m.i("user_id") == Some(user_id) {
+        set_item(app, import_id, vid, "done", id, Some("Already on your channel.".into()), None).await;
+    } else {
+        let public = m.s("visibility").as_deref() == Some("public");
+        set_item(app, import_id, vid, "skipped", if public { id } else { None }, Some("Already on Nyxframe (posted by someone else).".into()), None).await;
+    }
+    true
 }
 
 /// Download a video into `dir`; returns (file path, title).
@@ -255,6 +285,7 @@ pub fn form_for(row: &Value, title: &str, video_id: &str) -> crate::upload::Form
     f.insert("downloads_enabled".into(), b("downloads_enabled", true));
     // The title comes from YouTube and the categories from the playlist.
     f.insert("auto_ai".into(), "false".into());
+    f.insert("check_site_duplicates".into(), "true".into());
     f.insert("notify".into(), if announce { "true" } else { "false" }.into());
     if let Some(main) = cats.first() {
         f.insert("category_name".into(), main.clone());
@@ -285,9 +316,8 @@ async fn set_item(app: &AppRef, import_id: i64, video_id: &str, status: &str, me
 async fn import_item(app: &AppRef, item: &Value) {
     let (import_id, vid) = (item.i("import_id").unwrap_or(0), item.s("video_id").unwrap_or_default());
     let user_id = item.i("user_id").unwrap_or(0);
-    // Already on their channel (an earlier import or a manual upload).
-    if let Some(m) = app.db.opt("SELECT id FROM media_items WHERE user_id=$1 AND youtube_video_id=$2 AND deleted_at IS NULL ORDER BY id LIMIT 1", &[user_id.into(), vid.as_str().into()]).await {
-        set_item(app, import_id, &vid, "done", m.i("id"), None, None).await;
+    // Duplicate check before downloading: the same YouTube video.
+    if skip_if_duplicate(app, import_id, &vid, user_id, None).await {
         return;
     }
     let Some((user, banned)) = app.get_user_ban(user_id).await else { return };
@@ -306,6 +336,12 @@ async fn import_item(app: &AppRef, item: &Value) {
             return retry_or_fail(app, import_id, &vid, attempts, e).await;
         }
     };
+    // And after: the same file under another source (a re-upload).
+    let sha = crate::media_files::sha256_file(&path).await;
+    if skip_if_duplicate(app, import_id, &vid, user_id, sha.as_deref()).await {
+        let _ = tokio::fs::remove_file(&path).await;
+        return;
+    }
     let title = yt_title.or_else(|| item.s("title")).unwrap_or_else(|| format!("YouTube video {vid}"));
     let form = form_for(item, &title, &vid);
     let size = crate::media_files::file_size(&path);
@@ -492,6 +528,11 @@ pub async fn list(req: Req) -> R<Reply> {
 }
 
 /// POST /api/playlists {url, category_names, subcategory_names, tags, visibility, is_adult, comments_enabled, downloads_enabled, import_existing}
+///
+/// Reads the playlist (so a wrong or private link is caught here) and saves
+/// it with its videos queued. That runs in its own task: once the request
+/// is in, closing the page can't cancel it, and the downloads after it are
+/// all server-side.
 pub async fn create(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let u = uid(&user);
@@ -505,14 +546,22 @@ pub async fn create(req: Req) -> R<Reply> {
     if req.app.db.opt("SELECT id FROM playlist_imports WHERE user_id=$1 AND playlist_id=$2", &[u.into(), pid.as_str().into()]).await.is_some() {
         return Err(Reply::err(409, "You already import this playlist."));
     }
-    // List it now so a wrong or private link is caught here.
+    let flags = (flag(&req, "is_adult", false), flag(&req, "comments_enabled", true), flag(&req, "downloads_enabled", true), flag(&req, "import_existing", true));
+    let app = req.app.clone();
+    let job = tokio::spawn(async move { add_playlist(app, u, pid, s, flags).await });
+    match job.await {
+        Ok(r) => r,
+        Err(_) => Err(Reply::err(500, "Could not save the playlist.")),
+    }
+}
+
+async fn add_playlist(app: AppRef, u: i64, pid: String, s: Settings, (is_adult, comments, downloads, import_existing): (bool, bool, bool, bool)) -> R<Reply> {
     let (title, entries) = list_playlist(&pid).await.map_err(|e| Reply::err(400, format!("Couldn't read that playlist: {e}")))?;
-    let row = req
-        .app
+    let id = app
         .db
         .one(
             "INSERT INTO playlist_imports (user_id, url, playlist_id, title, category_names, subcategory_names, tags, visibility, is_adult, comments_enabled, downloads_enabled, import_existing) \
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (user_id, playlist_id) DO NOTHING RETURNING id",
             &[
                 u.into(),
                 playlist_url(&pid).into(),
@@ -522,20 +571,22 @@ pub async fn create(req: Req) -> R<Reply> {
                 P::Json(json!(s.subcategories)),
                 s.tags.into(),
                 s.visibility.into(),
-                flag(&req, "is_adult", false).into(),
-                flag(&req, "comments_enabled", true).into(),
-                flag(&req, "downloads_enabled", true).into(),
-                flag(&req, "import_existing", true).into(),
+                is_adult.into(),
+                comments.into(),
+                downloads.into(),
+                import_existing.into(),
             ],
         )
         .await
         .map_err(|e| Reply::err(500, format!("Could not save the playlist: {e}")))?
         .and_then(|r| r.i("id"))
-        .ok_or_else(|| Reply::err(500, "Could not save the playlist."))?;
+        .ok_or_else(|| Reply::err(409, "You already import this playlist."))?;
+    // This listing is the first check: no second read of the playlist.
+    let queued = store_listing(&app, id, title.clone(), &entries, !import_existing).await.unwrap_or(0);
+    kick(&app);
     let videos = entries.iter().filter(|e| !e.unavailable).count();
-    kick(&req.app);
-    let playlist = req.app.db.opt(&format!("{SELECT} WHERE p.id=$1"), &[row.into()]).await;
-    Ok(Reply::json(201, json!({ "playlist": playlist, "videos": videos, "title": title })))
+    let playlist = app.db.opt(&format!("{SELECT} WHERE p.id=$1"), &[id.into()]).await;
+    Ok(Reply::json(201, json!({ "playlist": playlist, "videos": videos, "queued": queued, "title": title })))
 }
 
 /// PATCH /api/playlists/{id}: change its settings or pause it.
@@ -649,6 +700,10 @@ mod tests {
         assert_eq!(f["extra_category_names_json"], r#"["Live","Concerts"]"#);
         assert_eq!(f["subcategory_names_json"], r#"["Pop","2026"]"#);
         assert_eq!(f["source_url"], "https://www.youtube.com/watch?v=abcdefghijk");
+        // The source link is each video's own page, and it parses back to the video.
+        assert_eq!(crate::upload::youtube_id(&f["source_url"]).as_deref(), Some("abcdefghijk"));
+        assert_eq!(crate::routes::media_actions::normalize_source_url(Some(&json!(f["source_url"]))).unwrap().as_deref(), Some("https://www.youtube.com/watch?v=abcdefghijk"));
+        assert_eq!(f["check_site_duplicates"], "true");
         assert_eq!(f["comments_enabled"], "false");
         assert_eq!(f["downloads_enabled"], "true");
         assert_eq!(f["auto_ai"], "false");

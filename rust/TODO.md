@@ -107,3 +107,9 @@ Playlist imports (server/src/playlists.rs, /upload/playlists, /api/playlists*)
 - [x] Retries 30 min / 1 h / 2 h, then failed (Retry failed button); permanent errors (private, removed, too big) fail at once; already-posted videos (same youtube_video_id) link instead of re-downloading
 - [x] Backlog videos post quietly (no Discord / follower / saved-search notices, form `notify=false`); videos added later announce like any upload
 - [ ] Optional: per-user daily download cap if the queue gets large
+
+## 2026-11-12 follow-up: leave-safe imports, source links, duplicate check
+- [x] Adding a playlist runs in its own server task: once the request is in, closing the page/app can't cancel it; that first read is stored as the first check (no second listing)
+- [x] Source link per imported video = https://www.youtube.com/watch?v=<id> (test checks it parses back and passes normalize_source_url)
+- [x] Duplicate check always on for imports: same YouTube video or same file (sha256) already on the site -> not posted (own copy = linked "done", someone else's = "skipped")
+- [x] Uploads (web + app): videos now get exact duplicate matches (same sha256 / same YouTube id) in possible_duplicates / possible_site_duplicates, at Analyze and after upload; site check defaults on
