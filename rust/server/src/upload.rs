@@ -64,6 +64,28 @@ fn boot_path(app: &App) -> String {
 async fn write_json(path: &str, v: &Value) -> bool {
     crate::serve::write_atomic(path, v.to_string().as_bytes()).await
 }
+
+/// Serialized, ordered writes of one job's file. Stage updates are written
+/// from spawned tasks; without ordering a late "finishing" snapshot could land
+/// after the final "done" write and leave the client polling forever.
+#[derive(Clone, Default)]
+struct JobWriter {
+    seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    written: std::sync::Arc<tokio::sync::Mutex<u64>>,
+}
+impl JobWriter {
+    /// Call while holding the job lock so sequence order == snapshot order.
+    fn next(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    async fn write(&self, path: &str, seq: u64, snap: &Value) {
+        let mut last = self.written.lock().await;
+        if seq > *last {
+            write_json(path, snap).await;
+            *last = seq;
+        }
+    }
+}
 async fn read_json(path: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&tokio::fs::read(path).await.ok()?).ok().filter(Value::is_object)
 }
@@ -700,15 +722,16 @@ fn merge_fields(job: &mut Value, fields: Value) {
 async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Value) {
     let path = job_path(&app, &id);
     let job = std::sync::Arc::new(std::sync::Mutex::new(job));
+    let writer = JobWriter::default();
     let persist = |fields: Value| {
-        let snap = {
+        let (seq, snap) = {
             let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
             merge_fields(&mut j, fields);
-            j.clone()
+            (writer.next(), j.clone())
         };
-        let p = path.clone();
+        let (p, w) = (path.clone(), writer.clone());
         async move {
-            write_json(&p, &snap).await;
+            w.write(&p, seq, &snap).await;
         }
     };
     while ACTIVE_JOBS.load(Ordering::SeqCst) >= FINALIZE_MAX {
@@ -729,9 +752,9 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
         let t0 = std::time::Instant::now();
         let src = std::sync::Arc::new(std::sync::Mutex::new(None::<(String, u64)>));
         let (status, body) = {
-            let (job, path, src) = (job.clone(), path.clone(), src.clone());
+            let (job, path, src, writer) = (job.clone(), path.clone(), src.clone(), writer.clone());
             finalize(&req, &user, temp.clone(), size, &filename, &form, move |s| {
-                let snap = {
+                let (seq, snap) = {
                     let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
                     match s {
                         Stage::Stage(n) => merge_fields(&mut j, json!({ "status": "processing", "stage": n, "retrying": false })),
@@ -742,10 +765,10 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
                             *src.lock().unwrap_or_else(|e| e.into_inner()) = Some((p, z));
                         }
                     }
-                    j.clone()
+                    (writer.next(), j.clone())
                 };
-                let p = path.clone();
-                tokio::spawn(async move { write_json(&p, &snap).await });
+                let (p, w) = (path.clone(), writer.clone());
+                tokio::spawn(async move { w.write(&p, seq, &snap).await });
             })
             .await
         };
@@ -1096,7 +1119,22 @@ pub async fn job_status(req: Req) -> R<Reply> {
             Ok(Reply::ok(json!({ "status": "done", "media": m, "possible_duplicates": arr(&r["possible_duplicates"]), "possible_site_duplicates": arr(&r["possible_site_duplicates"]) })))
         }
         Some("error") => Ok(Reply::ok(json!({ "status": "error", "detail": job.s("detail").unwrap_or_else(|| "Upload failed.".into()), "retrying": job["retrying"].as_bool().unwrap_or(false), "attempts": job["attempts"] }))),
-        _ => Ok(Reply::ok(json!({ "status": "processing", "stage": job.s("stage").unwrap_or_else(|| "queued".into()), "queued": job.s("status").as_deref() == Some("queued") }))),
+        _ => {
+            // Safety net: "finishing" runs after the post row exists and takes
+            // seconds. Stale for minutes -> the job ended but its final write
+            // was lost; answer from the DB so the client's queue moves on.
+            let stale = crate::util::now() - job["heartbeat"].as_i64().unwrap_or(0) > 180;
+            if stale && job.s("stage").as_deref() == Some("finishing") {
+                if let Some(media_id) = job.i("media_id").filter(|m| *m > 0) {
+                    if let Some(mut m) = fetch_by_id(&req, media_id, Some(uid(&user))).await {
+                        let adult = req.app.viewer_adult_allowed(Some(uid(&user))).await;
+                        decode_media_row(&req, &mut m, adult);
+                        return Ok(Reply::ok(json!({ "status": "done", "media": m, "possible_duplicates": [], "possible_site_duplicates": [] })));
+                    }
+                }
+            }
+            Ok(Reply::ok(json!({ "status": "processing", "stage": job.s("stage").unwrap_or_else(|| "queued".into()), "queued": job.s("status").as_deref() == Some("queued") })))
+        }
     }
 }
 

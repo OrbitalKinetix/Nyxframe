@@ -1,6 +1,6 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-08.
+Updated 2026-11-11.
 
 ## Done
 - [x] `nyxframe-player::text` — description pieces (links, timestamps); the website's `rich_text` and the apps both use it
@@ -50,3 +50,15 @@ Core (apps)
 - [x] Frame steps use the real frame rate: AVPlayerItemTrack.currentVideoFrameRate, snapped by `player_estimate_fps` (the access log has no frame counts)
 - [ ] Server: move `_hls_cache` writes off the USB drive — on hold, user wants the cache to stay on that drive for now (2026-11-08)
 - [x] Firefox/Safari prefetch: site.js fetches a link on hover/touch with `Purpose: prefetch`; prefetch replies are `private, max-age=10` (anon page cache too), so the click is a cache hit (verified in Firefox: 0-byte navigation)
+
+## 2026-11-11 stuck upload queue fix
+Found: a 9-video upload batch stopped after video 1 of the batch (post 4491). The job
+finished fine (telemetry: chunked success), but its job file still said `stage: finishing`.
+Stage updates were written by fire-and-forget `tokio::spawn` tasks, so the "finishing"
+snapshot landed *after* the final "done" write and overwrote it; the client polled
+`/api/media/upload/jobs/:id` forever and never started the next file. The job file was
+patched to `done` by hand; the queue resumed and all 9 landed (posts 4491-4499).
+
+- [x] `JobWriter` in `upload.rs`: every job-file write gets a sequence number (taken under the job lock) and writes are serialized; an older snapshot can never replace a newer one
+- [x] `job_status` safety net: a job stuck at `finishing` with a post row and heartbeat older than 180 s answers `done` from the DB
+- [ ] Optional: end-to-end test that forces a slow stage write (e.g. delay injection) to prove the ordering under load
