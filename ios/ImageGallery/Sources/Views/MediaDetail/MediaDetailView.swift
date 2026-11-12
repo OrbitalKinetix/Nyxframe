@@ -124,9 +124,17 @@ struct MediaDetailView: View {
                 )
             }
         }
-        .onChange(of: viewModel.media?.id) { _ in
+        .onChange(of: viewModel.media?.id) { newId in
+            // load() sets the media right after the .task above already made
+            // a controller for it: keep that one. Replacing it here used to
+            // leave the first controller playing audio off screen while the
+            // new one (handed to the same, already-appeared player view)
+            // never started -- spinner + sound, then a duplicate stream.
+            guard let newId else { return }
+            if videoController?.mediaId == newId { return }
             videoQuality = PlaybackPreferences.quality
             hasCaptions = false
+            videoController?.shutdown()
             videoController = nil
             setUpVideoControllerIfNeeded()
             if let media = viewModel.media {
@@ -582,6 +590,9 @@ struct MediaDetailView: View {
                 onQualityChange: { changeQuality($0, media: media) },
                 onExpand: { showingFullScreen = true }
             )
+            // A different controller is a different player view, so its
+            // onAppear (which starts playback) always runs.
+            .id(ObjectIdentifier(player))
             .aspectRatio(16 / 9, contentMode: .fit)
             .background(Color.black)
         } else if let urlString = media.previewUrl?.nilIfEmpty ?? media.url, let url = URL(string: urlString) {

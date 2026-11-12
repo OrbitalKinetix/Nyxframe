@@ -57,7 +57,7 @@ final class VideoPlayerController: ObservableObject {
     /// prevent. So the caller passes the variant playlist here and the
     /// wait happens against the document that actually reports progress.
     private(set) var preflightURL: URL?
-    private let mediaId: Int
+    let mediaId: Int
     /// Reported with the playback telemetry on teardown. Previously
     /// hard-coded to nil here while web reported it on every session, so
     /// every iOS row in the telemetry table was missing the one dimension
@@ -150,8 +150,28 @@ final class VideoPlayerController: ObservableObject {
     }
 
     func startIfNeeded() {
-        guard player == nil, errorMessage == nil else { return }
+        guard !isShutDown, player == nil, errorMessage == nil else { return }
         startPlayback(autoplay: true)
+    }
+
+    /// Set once `shutdown()` ran: this controller must never start again.
+    private var isShutDown = false
+
+    /// Stops this controller for good: cancels a start still waiting on its
+    /// readiness probe (that task holds the controller, and would otherwise
+    /// attach and play audio nobody can see), pauses, and lets the player go.
+    /// Call before replacing a controller with another one.
+    func shutdown() {
+        isShutDown = true
+        preflightTask?.cancel()
+        preflightTask = nil
+        if player != nil { saveServerProgress(force: true) }
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        teardownPlayerObservers()
+        player = nil
+        NowPlayingCenter.shared.end(ownerId: ObjectIdentifier(self))
+        NotificationCenter.default.post(name: .nyxframeVideoPlaybackChanged, object: nil, userInfo: ["playing": false])
     }
 
     func pause() {
@@ -344,6 +364,8 @@ final class VideoPlayerController: ObservableObject {
             let markReady = probeReady
             await MainActor.run {
                 if markReady { Self.readyPlaylists.insert(probeURL) }
+                // Shut down (or restarted) while the probe was out.
+                guard !self.isShutDown, !Task.isCancelled else { return }
                 if let resolvedURL, resolvedURL != self.url {
                     self.url = resolvedURL
                 }

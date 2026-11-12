@@ -244,6 +244,9 @@ private struct FeedPage: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
+        // Never wider/taller than the page the feed gives it.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             if !item.likedByMe { onLike() }
@@ -253,19 +256,29 @@ private struct FeedPage: View {
         .onTapGesture { if item.isVideo { muted.toggle() } }
     }
 
-    @ViewBuilder private var poster: some View {
-        CachedAsyncImage(url: item.posterURL) { phase in
-            if case .success(let image) = phase {
-                ZStack {
-                    image.resizable().scaledToFill().blur(radius: 40).opacity(0.45).overlay(Nyx.skyTop.opacity(0.35))
-                    image.resizable().scaledToFit()
+    // The poster lives in an overlay on a size-neutral Color.clear: a
+    // scaledToFill image placed straight in the page's ZStack reports its
+    // overflowing size, which made the whole page (video, title, rail)
+    // wider than the screen.
+    private var poster: some View {
+        Color.clear
+            .overlay {
+                CachedAsyncImage(url: item.posterURL) { phase in
+                    if case .success(let image) = phase {
+                        ZStack {
+                            Color.clear
+                                .overlay { image.resizable().scaledToFill().blur(radius: 40).opacity(0.45) }
+                                .overlay(Nyx.skyTop.opacity(0.35))
+                                .clipped()
+                            image.resizable().scaledToFit()
+                        }
+                        .blur(radius: item.locked ? 40 : 0)
+                    } else {
+                        Color.black
+                    }
                 }
-                .blur(radius: item.locked ? 40 : 0)
-            } else {
-                Color.black
             }
-        }
-        .clipped()
+            .clipped()
     }
 
     private var overlay: some View {
@@ -318,7 +331,7 @@ private struct FeedPage: View {
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 116)
-        .frame(maxHeight: .infinity, alignment: .bottom)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 
     private func rail(_ symbol: String, count: Int64?, active: Bool, action: @escaping () -> Void) -> some View {
