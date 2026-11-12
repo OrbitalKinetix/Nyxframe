@@ -1,6 +1,18 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-11.
+Updated 2026-11-12.
+
+## Done — storage pool (2026-11-12)
+- [x] `server/src/storage.rs`: uploads dir + `GALLERY_EXTRA_ROOTS` (web-stack mounts the 500G terabyte store at
+      `/data/pool-terabyte`). Reads check every root; new uploads and HLS / `_video_cache` / `_original_cache`
+      entries go to the root with the most free space; a `.pending` marker pins a running transcode to its root
+- [x] Cleanup jobs (stale, idle reaper, orphan sweep, deleted purge, user purge, admin cache stats) cover all roots
+- [x] `storage_rebalance` job (every 30 min): a root under 15% free sheds least-recently-watched finished
+      renditions to the emptiest root until 20% free (max 30 GB/pass, idle IO priority). Originals never move
+
+## To do (storage)
+- [ ] Optional size cap / LRU for `_hls_cache` (today only orphaned keys are swept; rebalance only moves)
+- [ ] Admin storage page could show per-root free space (`storage::space()`)
 
 ## Done
 - [x] `nyxframe-player::text` — description pieces (links, timestamps); the website's `rich_text` and the apps both use it
