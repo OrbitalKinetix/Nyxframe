@@ -119,6 +119,15 @@
     refreshDots();
   })));
 
+  // ---- copy image link (watch page): a direct picture address for other sites ----
+  document.addEventListener("click", guard(async (e) => {
+    const b = e.target.closest("[data-copy-image]");
+    if (!b) return;
+    const link = new URL(b.dataset.copyImage, location.origin).href;
+    try { await navigator.clipboard.writeText(link); } catch (_) { prompt("Copy this image link:", link); return; }
+    toast("Image link copied. Paste it anywhere that takes an image URL.", "good");
+  }));
+
   // ---- follow / friends / block (any page) ----
   document.addEventListener("click", guard(async (e) => {
     const f = e.target.closest("[data-follow]");

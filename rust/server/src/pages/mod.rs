@@ -480,7 +480,49 @@ pub async fn home(req: Req) -> R<Reply> {
 }
 
 // ---- watch ---------------------------------------------------------------------------------------
+/// Something asking for a picture (an `<img>`, a CSS `url()`, an image
+/// field on another site) rather than a page: its Accept names images and
+/// not HTML.
+fn wants_image(req: &Req) -> bool {
+    let a = req.header("accept").unwrap_or("").to_ascii_lowercase();
+    a.contains("image/") && !a.contains("text/html")
+}
+
+/// The post as an image: a redirect to its full-size picture (an image's
+/// large preview, a video's poster). The link carries the post's access
+/// key, so only someone who may see the post gets one. Serves
+/// `/media/:id/image` and `/media/:id` when an image is asked for, so a
+/// page link works anywhere an image link does.
+pub async fn media_image(req: Req) -> R<Reply> {
+    let Some(id) = req.p("media_id").parse::<i64>().ok() else { return Err(Reply::err(404, "Media not found.")) };
+    let viewer = signed_in(&req).await.as_ref().map(uid);
+    let item = fetch_by_id(&req, id, viewer).await;
+    media::ensure_visible(&req, item.as_ref(), viewer).await?;
+    let mut item = item.unwrap();
+    let adult = req.app.viewer_adult_allowed(viewer).await;
+    decode_media_row(&req, &mut item, adult);
+    if item["locked"].as_bool() == Some(true) {
+        return Err(Reply::err(403, "This post is 18+: sign in to Nyxframe with a verified age, or use its \"Copy image link\" link."));
+    }
+    let to = image_link(&item).ok_or_else(|| Reply::err(404, "This post has no image."))?;
+    Ok(Reply::redirect(&to).status(302).header("Cache-Control", "private, max-age=300").header("Vary", "Accept, Cookie"))
+}
+
+/// A decoded post's full-size image URL (with its access key).
+pub(crate) fn image_link(item: &Value) -> Option<String> {
+    if item.s("media_kind").as_deref() == Some("image") {
+        let p = item.s("preview_url")?;
+        // GIFs link the file itself (animated); stills the large preview.
+        Some(if p.contains("/preview.webp") { format!("{p}&size=detail") } else { p })
+    } else {
+        item.s("thumb_url").map(|t| t.replacen("w=640", "w=1440", 1))
+    }
+}
+
 pub async fn watch(req: Req) -> R<Reply> {
+    if wants_image(&req) {
+        return media_image(req).await;
+    }
     let Some(id) = req.p("media_id").parse::<i64>().ok() else { return not_found(&req).await };
     let user = signed_in(&req).await;
     let viewer = user.as_ref().map(uid);
@@ -577,6 +619,9 @@ pub async fn watch(req: Req) -> R<Reply> {
                     button.btn.on[tobool(item.get("bookmarked_by_me"))] data-toggle="bookmark" data-id=(id) { (icon("bookmark")) "Save" }
                     div.menu.collect { button.btn data-collect=(id) { (icon("folder")) "Collect" } div.panel {} }
                     @if tobool(item.get("downloads_enabled")) && !locked { a.btn href=(item.s("download_url").unwrap_or_default()) { (icon("download")) "Download" } }
+                    @if !locked { @if let Some(link) = image_link(&item) {
+                        button.iconbtn data-copy-image=(link) title="Copy image link (for backgrounds, banners and avatars on other sites)" aria-label="Copy image link" { (icon("link")) }
+                    } }
                     @if viewer.is_some() && viewer == item.i("user_id") {
                         a.btn href=(format!("/studio?edit={id}")) { (icon("edit")) "Edit" }
                         button.iconbtn data-delete-post=(id) title="Delete" aria-label="Delete" { (icon("trash")) }

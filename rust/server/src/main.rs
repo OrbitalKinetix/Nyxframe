@@ -217,6 +217,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/sitemap.xml", get(feeds::sitemap))
         .route("/", get(pages::home_c))
         .route("/media/{media_id}", get(pages::watch))
+        .route("/media/{media_id}/image", get(pages::media_image))
         .route("/browse", get(pages::browse_c))
         .route("/category/{category_id}", get(pages::category_c))
         .route("/search", get(pages::search_c))
