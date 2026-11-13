@@ -21,6 +21,11 @@ Updated 2026-11-12.
       upload form "From source link" button (+ auto on pasting a link); Studio edit "From source link" button.
       API: `POST /api/media/source-thumbnail {url}` (image bytes), `POST /api/media/:id/thumbnail/source`
 
+## Done — page links as image links (2026-11-12)
+- [x] `/media/:id` answers image requests (Accept has image/ and not text/html) with a 302 to the full-size picture
+      (image: preview size=detail; video: poster w=1440; GIF: the file), carrying the post's access key. Same at
+      `/media/:id/image`. Watch page has a "Copy image link" button. 18+ / private rules unchanged (403 / 404)
+
 ## To do (order keeper / source thumbnails)
 - [ ] Apps (iOS/tvOS): "From source link" thumbnail button (server already applies it after upload)
 - [ ] Some sites block curl outright (Reddit 403); a curl-impersonate build would get past those
