@@ -452,6 +452,7 @@ body:has(.chat) footer { display: none; }
 .table.simple .tr.urow { grid-template-columns: 40px 2fr 1fr 80px 90px 90px 90px; }
 .table.simple code { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edit-thumb { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
+.edit-thumb .row-actions { flex-wrap: wrap; gap: 6px; margin: 0; }
 .edit-thumb img { width: 160px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; background: var(--bg2); }
 details.history { margin: 6px 0 4px; }
 details.history summary { cursor: pointer; color: var(--muted); font-size: 14px; }
@@ -1256,7 +1257,16 @@ details.ext-desc > div { margin-top: 8px; white-space: pre-wrap; color: var(--te
 }
 
 /* Upload tabs + playlist imports */
-.up-tabs { max-width: 420px; }
+.up-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 640px; margin-bottom: 22px; }
+.up-mode { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 11px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg2); color: var(--muted); text-decoration: none; transition: border-color .15s, background .15s, color .15s; }
+.up-mode:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.up-mode.on { color: var(--text); background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 22px -12px var(--accent); }
+.up-mode-ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.up-mode-ico svg { width: 18px; height: 18px; }
+.up-mode-txt { display: grid; min-width: 0; line-height: 1.25; }
+.up-mode-txt b { font-size: 14px; }
+.up-mode-txt small { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 520px) { .up-mode { padding: 9px 10px; gap: 9px; } .up-mode-ico { width: 30px; height: 30px; } .up-mode-txt small { white-space: normal; } }
 .tabs a { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px; border-radius: 999px; color: var(--muted); font-weight: 600; text-decoration: none; }
 .tabs a.on { background: var(--panel); color: var(--text); }
 .tabs a:hover { color: var(--text); }

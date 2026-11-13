@@ -917,6 +917,28 @@
     $("#thumb-capture").onclick = guard(async () => { const v = $("video", preview); if (!v || !v.videoWidth) throw new Error("Let the preview load first."); showThumb(await toJpeg(v, v.videoWidth, v.videoHeight)); });
     $("#thumb-file").onchange = guard(async (e) => { const f = e.target.files[0]; if (!f) return; const bmp = await createImageBitmap(f); showThumb(await toJpeg(bmp, bmp.width, bmp.height)); e.target.value = ""; });
     $("#thumb-clear").onclick = () => showThumb(null);
+    // The source link page's own thumbnail (the server fetches it; age-gated sites too).
+    const sourceThumb = async (quiet) => {
+      const url = (form.elements.source_url.value || "").trim();
+      if (!url) { if (!quiet) throw new Error("Add a source link first."); return; }
+      const btn = $("#thumb-source");
+      btn.disabled = true; btn.classList.add("busy");
+      try {
+        const r = await fetch("/api/media/source-thumbnail", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+        if (!r.ok) { let d = null; try { d = await r.json(); } catch (_) {} throw new Error((d && d.detail) || `Couldn't get a thumbnail (${r.status}).`); }
+        const blob = await r.blob();
+        if (quiet && (form.elements.source_url.value || "").trim() !== url) return;
+        showThumb(blob);
+        toast("Thumbnail taken from the source link.", "good");
+      } catch (e) { if (!quiet) throw e; }
+      finally { btn.disabled = false; btn.classList.remove("busy"); }
+    };
+    $("#thumb-source").onclick = guard(() => sourceThumb(false));
+    // Pasting a link on a video with an automatic thumbnail fills it in.
+    form.elements.source_url.addEventListener("change", () => {
+      if (!batch || $("#thumb-chooser").hidden || thumbs[batch.current()]) return;
+      sourceThumb(true);
+    });
 
     // ---- AI analyze (the file on screen) ----
     $("#analyze").onclick = guard(async () => {
@@ -1238,6 +1260,19 @@
       const d = await api(`/api/media/${editing.id}/thumbnail`, { body: fd });
       if (d.media && d.media.thumb_url) $("#edit-thumb").src = d.media.thumb_url;
       toast("Thumbnail updated.", "good");
+    }));
+    $("#edit-thumb-source").addEventListener("click", guard(async (e) => {
+      if (!editing) return;
+      const url = (form.elements.source_url.value || "").trim();
+      if (!url) throw new Error("Add a source link first.");
+      if (url !== (editing.source_url || "")) throw new Error("Save the new source link first.");
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const d = await api(`/api/media/${editing.id}/thumbnail/source`, { method: "POST" });
+        if (d.media && d.media.thumb_url) $("#edit-thumb").src = d.media.thumb_url;
+        toast("Thumbnail taken from the source link.", "good");
+      } finally { btn.disabled = false; }
     }));
     $("#edit-delete").addEventListener("click", guard(async () => {
       if (!editing || !confirm("Delete this post? You can restore it later.")) return;

@@ -664,6 +664,13 @@ pub async fn update_media(req: Req) -> R<Reply> {
     let mut row = perform_update(&req, id, u, &req.json).await.map_err(|(s, d)| Reply::err(s, d))?;
     if req.json.get("source_url").is_some() {
         crate::external_comments::queue(&req.app, id, row.s("source_url").as_deref().and_then(crate::upload::youtube_id));
+        // A new source link on a video without a picked thumbnail: use the link's.
+        if row.s("source_url").is_some() && row.s("custom_thumb_path").is_none() && row.s("media_kind").as_deref() == Some("video") {
+            let app = req.app.clone();
+            tokio::spawn(async move {
+                crate::source_thumb::apply_if_missing(&app, id).await;
+            });
+        }
     }
     let adult = req.app.viewer_adult_allowed(Some(u)).await;
     decode_media_row(&req, &mut row, adult);

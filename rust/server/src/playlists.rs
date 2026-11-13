@@ -313,11 +313,16 @@ pub fn clean_imported_title(title: &str, remove: &[String]) -> String {
 /// is there now is marked skipped; the filters skip the rest they don't
 /// let through. Returns how many were queued.
 async fn store_listing(app: &AppRef, id: i64, title: Option<String>, entries: &[Entry], skip_existing: bool, filters: &Filters) -> Result<usize, String> {
-    let known: std::collections::HashSet<String> = app.db.all("SELECT video_id FROM playlist_import_items WHERE import_id=$1", &[id.into()]).await.into_iter().filter_map(|r| r.s("video_id")).collect();
+    let known: HashMap<String, Option<i64>> = app.db.all("SELECT video_id, position FROM playlist_import_items WHERE import_id=$1", &[id.into()]).await.into_iter().filter_map(|r| Some((r.s("video_id")?, r.i("position")))).collect();
     let mut stmts: Vec<(&str, Vec<P>)> = Vec::new();
     let mut added = 0;
     for (pos, e) in entries.iter().enumerate() {
-        if known.contains(&e.id) {
+        if let Some(old) = known.get(&e.id) {
+            // Keep each video's place current (the order keeper reads it;
+            // a channel's newest video is always first).
+            if *old != Some(pos as i64) {
+                stmts.push(("UPDATE playlist_import_items SET position=$3 WHERE import_id=$1 AND video_id=$2", vec![id.into(), e.id.as_str().into(), (pos as i64).into()]));
+            }
             continue;
         }
         let filtered = filters.reason(e.title.as_deref().unwrap_or(""), e.duration, e.short);
@@ -739,7 +744,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
                 "SELECT i.import_id, i.video_id, i.title, i.attempts, i.duration, (i.created_at > p.created_at + interval '10 minutes') AS is_new, to_jsonb(p) AS p \
                  FROM playlist_import_items i JOIN playlist_imports p ON p.id = i.import_id \
                  WHERE p.{ACTIVE} AND i.status='pending' AND (i.retry_at IS NULL OR i.retry_at <= now()) \
-                 ORDER BY i.priority DESC, i.attempts, i.created_at, i.position LIMIT $1"
+                 ORDER BY i.priority DESC, i.attempts, i.created_at, CASE WHEN p.source_kind = 'channel' THEN -i.position ELSE i.position END LIMIT $1"
             ),
             &[DOWNLOADS_PER_PASS.into()],
         )

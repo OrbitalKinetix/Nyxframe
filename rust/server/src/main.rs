@@ -24,8 +24,10 @@ mod ratelimit;
 mod routes;
 mod serve;
 mod sniff;
+mod source_thumb;
 mod storage;
 mod telemetry;
+mod tidy;
 mod totp;
 mod upload;
 mod user_settings;
@@ -147,6 +149,8 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/me/media/picker", get(serve::media_picker))
         .route("/api/media/download-batch", post(serve::download_batch))
         .route("/api/media/upload/thumbnail", post(serve::stage_thumbnail))
+        .route("/api/media/source-thumbnail", post(serve::source_thumbnail_preview))
+        .route("/api/media/{media_id}/thumbnail/source", post(serve::thumbnail_from_source))
         .route("/api/media/{media_id}/thumbnail", post(serve::set_thumbnail).delete(serve::clear_thumbnail))
         .route("/api/media/{media_id}/thumb", get(serve::thumb))
         .route("/api/media/{media_id}/thumb.webp", get(serve::thumb))

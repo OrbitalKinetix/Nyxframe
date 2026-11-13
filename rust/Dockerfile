@@ -21,7 +21,7 @@ FROM alpine:3.20
 # videos need both (n-challenge + GVS PO token). Bun 1.3.14 is the newest
 # version yt-dlp supports (it warns on 1.4). The token server is the
 # bgutil provider already running on the host (:4416, host network).
-RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip ca-certificates tzdata python3 libstdc++ libgcc \
+RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip curl ca-certificates tzdata python3 libstdc++ libgcc \
  && python3 -m venv /opt/ytdlp \
  && /opt/ytdlp/bin/pip install --no-cache-dir -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider \
  && ln -s /opt/ytdlp/bin/yt-dlp /usr/local/bin/yt-dlp \

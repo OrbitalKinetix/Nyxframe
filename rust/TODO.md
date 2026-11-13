@@ -2,6 +2,29 @@
 
 Updated 2026-11-12.
 
+## Done — order keeper, source thumbnails, browse/upload polish (2026-11-12)
+- [x] Browse: category cards A to Z (`lower(name)`)
+- [x] Upload: the Files / Playlists switch is now two cards ("From your device" / "From YouTube") with sized icons
+      (the old `.tabs a` had no svg size, so the icons blew up into two huge buttons)
+- [x] `server/src/tidy.rs` order keeper (`order_keeper` job, every 10 min): series read in order everywhere.
+      Series = each playlist/channel import (YouTube order; direction checked against episode numbers in titles)
+      + same-uploader posts whose titles differ only by a part number (Part/Pt/Ep/Episode/Chapter/Vol/Day/#N,
+      S1E2, 3/5, "3 of 5"; grouped by the name before the number; all parts within 7 days; numbers unique).
+      Out-of-order series get their own post times handed back out in order (same set of times, so nothing jumps
+      the "New" list); collections holding parts get the same for `added_at`. First run fixed 88 posts in 4 series
+- [x] Playlist listings refresh each video's `position` every check; channel backlogs download oldest first
+- [x] `server/src/source_thumb.rs`: a video's source link gives its thumbnail. curl (added to the image) with
+      age-gate cookies, then the shared signed-in cookie jar; og:image / twitter:image / JSON-LD thumbnailUrl /
+      image_src / `<video poster>`; yt-dlp metadata as fallback; YouTube uses the existing ytimg path.
+      SSRF guard: every hop must resolve to a public IP, curl pinned with `--resolve`, redirects followed by hand
+- [x] Applied automatically after upload (when no thumbnail was picked) and when a video's source link changes;
+      upload form "From source link" button (+ auto on pasting a link); Studio edit "From source link" button.
+      API: `POST /api/media/source-thumbnail {url}` (image bytes), `POST /api/media/:id/thumbnail/source`
+
+## To do (order keeper / source thumbnails)
+- [ ] Apps (iOS/tvOS): "From source link" thumbnail button (server already applies it after upload)
+- [ ] Some sites block curl outright (Reddit 403); a curl-impersonate build would get past those
+
 ## Done — storage pool (2026-11-12)
 - [x] `server/src/storage.rs`: uploads dir + `GALLERY_EXTRA_ROOTS` (web-stack mounts the 500G terabyte store at
       `/data/pool-terabyte`). Reads check every root; new uploads and HLS / `_video_cache` / `_original_cache`

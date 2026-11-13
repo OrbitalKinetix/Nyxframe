@@ -677,6 +677,8 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "weekly_digest", 30, 21600, digest);
     spawn_loop(app, "external_comments", 90, 900, crate::external_comments::sweep);
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
+    // Puts series (playlist imports, "Part 1/2/3" posts) back in order.
+    spawn_loop(app, "order_keeper", 45, 600, crate::tidy::sweep);
     if s.media_warmer_enabled {
         start_media_warmer(app);
     }

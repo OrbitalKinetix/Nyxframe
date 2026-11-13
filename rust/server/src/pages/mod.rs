@@ -152,6 +152,7 @@ pub(crate) fn icon(name: &str) -> Markup {
         "bookmark" => "M6 4h12v16l-6-4-6 4z",
         "download" => "M12 4v11m0 0-4-4m4 4 4-4M5 20h14",
         "upload" => "M12 20V9m0 0-4 4m4-4 4 4M5 4h14",
+        "link" => "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
         "home" => "M4 11 12 4l8 7v9h-5v-6H9v6H4z",
         "grid" => "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
         "library" => "M5 4v16M10 4v16M15 5l4 15",
@@ -759,7 +760,7 @@ pub async fn browse(req: Req) -> R<Reply> {
         .cached(
             &format!(
                 "SELECT c.id, c.name, COUNT(m.id) AS n, MAX(m.id) FILTER (WHERE m.is_adult=false AND m.visibility='public') AS cover FROM categories c \
-                 JOIN {} cl ON cl.category_id=c.id JOIN media_items m ON m.id=cl.media_id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY n DESC",
+                 JOIN {} cl ON cl.category_id=c.id JOIN media_items m ON m.id=cl.media_id AND m.deleted_at IS NULL GROUP BY c.id ORDER BY lower(c.name), c.id",
                 crate::media::CATEGORY_LINKS
             ),
             std::time::Duration::from_secs(60),
@@ -768,7 +769,7 @@ pub async fn browse(req: Req) -> R<Reply> {
     let (rows, offset, limit) = listing(&req, user.as_ref(), MediaFilter::from_query(&req)).await;
     let body = html! {
         main.page {
-            div.page-head { div.grow { h1 { "Browse" } p { "Every category, newest first." } } }
+            div.page-head { div.grow { h1 { "Browse" } p { "Every category, A to Z. Posts below are newest first." } } }
             div.tiles style="margin-bottom:34px" {
                 @for c in &cats {
                     a.tile href=(format!("/category/{}", c.i("id").unwrap_or(0))) {
@@ -1083,12 +1084,13 @@ pub async fn upload(req: Req) -> R<Reply> {
                     }
                     div.file-info #file-info hidden {}
                     div.thumb-chooser #thumb-chooser hidden {
-                        div.set-head { span.set-ico { (icon("camera")) } div { h3 { "Thumbnail" } p { "Pause the preview where you like and capture it, or use an image." } } }
+                        div.set-head { span.set-ico { (icon("camera")) } div { h3 { "Thumbnail" } p { "Pause the preview where you like and capture it, use an image, or take it from the source link." } } }
                         div.thumb-row {
                             div.thumb-box #thumb-box { span.dim { "Automatic" } }
                             div.thumb-acts {
                                 button.btn.sm type="button" #thumb-capture { (icon("camera")) "Use current frame" }
                                 label.btn.sm { (icon("upload")) "Upload image" input type="file" accept="image/*" #thumb-file hidden; }
+                                button.btn.sm type="button" #thumb-source title="Use the thumbnail from the page in Source link (works with age-gated sites too)" { (icon("link")) "From source link" }
                                 button.link type="button" #thumb-clear hidden { "Back to automatic" }
                             }
                         }
@@ -1172,10 +1174,16 @@ pub async fn upload(req: Req) -> R<Reply> {
 
 /// The tabs over both upload pages.
 fn upload_tabs(on: &str) -> Markup {
+    let tab = |key: &str, href: &str, ico: &str, title: &str, sub: &str| html! {
+        a.up-mode.on[on == key] href=(href) aria-current=[(on == key).then_some("page")] {
+            span.up-mode-ico { (icon(ico)) }
+            span.up-mode-txt { b { (title) } small { (sub) } }
+        }
+    };
     html! {
-        nav.tabs.up-tabs aria-label="Upload" {
-            a.on[on == "files"] href="/upload" aria-current=[(on == "files").then_some("page")] { (icon("upload")) "Files" }
-            a.on[on == "playlists"] href="/upload/playlists" aria-current=[(on == "playlists").then_some("page")] { (icon("library")) "Playlists" }
+        nav.up-modes aria-label="Upload" {
+            (tab("files", "/upload", "upload", "From your device", "Videos and images, one or many"))
+            (tab("playlists", "/upload/playlists", "library", "From YouTube", "Playlists and channels, kept in sync"))
         }
     }
 }

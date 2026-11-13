@@ -146,7 +146,7 @@ pub async fn studio(req: Req) -> R<Reply> {
             dialog.drawer #edit-dialog {
                 form method="dialog" #edit-form {
                     div.drawer-head { h2 { "Edit post" } button.iconbtn value="cancel" formnovalidate aria-label="Close" { (icon("x")) } }
-                    div.edit-thumb { img #edit-thumb alt=""; label.btn.sm { (icon("camera")) "Custom thumbnail" input type="file" accept="image/*" #edit-thumb-file hidden; } }
+                    div.edit-thumb { img #edit-thumb alt=""; div.row-actions { label.btn.sm { (icon("camera")) "Custom thumbnail" input type="file" accept="image/*" #edit-thumb-file hidden; } button.btn.sm type="button" #edit-thumb-source title="Use the thumbnail from the page in Source link" { (icon("link")) "From source link" } } }
                     div.field { label { "Title" } input name="title" maxlength="160"; }
                     div.field { label { "Description" } textarea name="description" rows="4" maxlength="2000" {} }
                     div.field { label { "Tags (comma separated)" } input name="tags"; }

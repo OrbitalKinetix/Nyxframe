@@ -316,6 +316,10 @@ pub async fn prewarm_video_thumb(app: &crate::app::AppRef, id: i64, item: &Value
         make_youtube_master(app, id, &y).await;
         return;
     }
+    // A source link (any site, age-gated too): its own thumbnail.
+    if item.s("source_url").is_some_and(|s| !s.trim().is_empty()) && crate::source_thumb::apply_if_missing(app, id).await {
+        return;
+    }
     spawn_video_master(app, id, item.clone(), true);
 }
 
@@ -812,7 +816,7 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
 }
 
 // ---- custom video thumbnails ------------------------------------------------------------------------
-fn custom_thumb_ext(content: &[u8]) -> Result<&'static str, String> {
+pub(crate) fn custom_thumb_ext(content: &[u8]) -> Result<&'static str, String> {
     if content.is_empty() {
         return Err("Choose an image for the thumbnail.".into());
     }
@@ -901,6 +905,38 @@ pub async fn set_thumbnail(req: Req) -> R<Reply> {
 pub async fn clear_thumbnail(req: Req) -> R<Reply> {
     let (user, id) = owned_video(&req).await?;
     set_custom_thumb(&req.app, id, None, "").await.map_err(|e| Reply::err(500, e))?;
+    media_out(&req, &user, id).await
+}
+
+/// POST /api/media/source-thumbnail {url}: the thumbnail a source link's
+/// page shows, as image bytes (the upload form previews it, then stages it
+/// like any chosen image).
+pub async fn source_thumbnail_preview(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    req.app.rate_check(&format!("source_thumb:{}", uid(&user)), 60, 3600).await?;
+    let url = req.js("url").unwrap_or_default();
+    if url.trim().is_empty() {
+        return Err(Reply::err(400, "Add a source link first."));
+    }
+    let (bytes, ext) = crate::source_thumb::fetch(&req.app, &url).await.map_err(|e| Reply::err(422, e))?;
+    let ctype = match ext {
+        ".png" => "image/png",
+        ".webp" => "image/webp",
+        ".gif" => "image/gif",
+        _ => "image/jpeg",
+    };
+    Ok(Reply::bytes(200, bytes, ctype).header("Cache-Control", "private, no-store"))
+}
+
+/// POST /api/media/:id/thumbnail/source: use the post's source link
+/// thumbnail (replaces a custom one).
+pub async fn thumbnail_from_source(req: Req) -> R<Reply> {
+    let (user, id) = owned_video(&req).await?;
+    req.app.rate_check(&format!("source_thumb:{}", uid(&user)), 60, 3600).await?;
+    let link = req.app.db.opt("SELECT source_url FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("source_url")).filter(|s| !s.trim().is_empty());
+    let link = link.ok_or_else(|| Reply::err(400, "This post has no source link."))?;
+    let (bytes, ext) = crate::source_thumb::fetch(&req.app, &link).await.map_err(|e| Reply::err(422, e))?;
+    set_custom_thumb(&req.app, id, Some(&bytes), ext).await.map_err(|e| Reply::err(500, e))?;
     media_out(&req, &user, id).await
 }
 
