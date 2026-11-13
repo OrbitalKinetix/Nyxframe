@@ -26,6 +26,13 @@ Updated 2026-11-12.
       (image: preview size=detail; video: poster w=1440; GIF: the file), carrying the post's access key. Same at
       `/media/:id/image`. Watch page has a "Copy image link" button. 18+ / private rules unchanged (403 / 404)
 
+## Done — playlist category edits reach posted videos (2026-11-12)
+- [x] Editing a playlist's categories / subcategories applies the change to every post tied to it (videos it
+      posted + your own posts it matched as "Already on your channel"), also for finished and saved playlists.
+      Only the difference is applied (`playlists::placement_diff`): added slots are added, removed ones removed,
+      a new main moves posts still on the old main; categories/subcategories added to one post by hand stay.
+      PATCH reply has `applied` (posts changed); the edit toast says how many. Live-tested on playlist 3 (add + revert)
+
 ## To do (order keeper / source thumbnails)
 - [ ] Apps (iOS/tvOS): "From source link" thumbnail button (server already applies it after upload)
 - [ ] Some sites block curl outright (Reddit 403); a curl-impersonate build would get past those

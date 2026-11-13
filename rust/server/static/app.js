@@ -526,8 +526,8 @@
       if (!editing) toast("Reading the playlist. Once it's added you can leave; the downloads run on the server.");
       try {
         if (editing) {
-          await api(`/api/playlists/${editing.id}`, { method: "PATCH", json: body });
-          toast("Saved. New videos use these settings.");
+          const d = await api(`/api/playlists/${editing.id}`, { method: "PATCH", json: body });
+          toast(d && d.applied ? `Saved. Categories updated on ${d.applied} video${d.applied === 1 ? "" : "s"} already posted.` : "Saved. New videos use these settings.");
           setEditing(null);
         } else {
           if (!f.url.value.trim()) throw new Error("Paste a YouTube playlist link.");

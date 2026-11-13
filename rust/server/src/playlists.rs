@@ -1008,6 +1008,7 @@ pub async fn update(req: Req) -> R<Reply> {
     let row = owned(&req, uid(&user)).await?;
     let id = row.i("id").unwrap_or(0);
     let db = &req.app.db;
+    let mut applied = 0usize;
     let settings_keys = ["category_names", "subcategory_names", "tags", "visibility", "check_every_minutes", "min_seconds", "max_seconds", "skip_shorts", "include_words", "exclude_words", "title_remove", "add_to_collection", "notify_owner", "is_adult", "comments_enabled", "downloads_enabled"];
     if settings_keys.iter().any(|k| req.json.get(*k).is_some()) {
         let s = read_settings(&req, Some(&row))?;
@@ -1040,6 +1041,15 @@ pub async fn update(req: Req) -> R<Reply> {
         if *f != Filters::of(&row) {
             refilter(&req.app, id, f).await;
         }
+        // New / removed categories and subcategories reach the videos this
+        // playlist already posted (and your own posts it matched).
+        let old = (names(row.get("category_names")), names(row.get("subcategory_names")));
+        if !same_list(&old.0, &s.categories) || !same_list(&old.1, &s.subcategories) {
+            applied = apply_placement(&req.app, id, uid(&user), &old, (&s.categories, &s.subcategories)).await;
+            if applied > 0 {
+                db.clear_cached();
+            }
+        }
     }
     if let Some(Value::Bool(false)) = req.json.get("archived") {
         let active = db.opt("SELECT COUNT(*) AS n FROM playlist_imports WHERE user_id=$1 AND archived_at IS NULL", &[uid(&user).into()]).await.and_then(|r| r.i("n")).unwrap_or(0);
@@ -1058,7 +1068,134 @@ pub async fn update(req: Req) -> R<Reply> {
             kick(&req.app);
         }
     }
-    Ok(Reply::ok(json!({ "playlist": one(&req.app, id).await })))
+    Ok(Reply::ok(json!({ "playlist": one(&req.app, id).await, "applied": applied })))
+}
+
+fn same_list(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| nyxframe_forms::same_name(x, y))
+}
+
+/// What a post's placement becomes when its playlist's lists go from `old`
+/// to `new` (names). Only the difference is applied, so a category or
+/// subcategory added to one post by hand stays. `cur` = (main id, extra
+/// ids, [(sub id, sub name)]). Category ids by playlist name come in
+/// `old_ids` / `new_ids` (main first). Returns (main, extras, sub names to
+/// keep, sub names to add); `None` subs = leave them alone.
+pub fn placement_diff(
+    cur: (Option<i64>, &[i64], &[(i64, String)]),
+    old_ids: &[i64],
+    new_ids: &[i64],
+    old_subs: &[String],
+    new_subs: &[String],
+) -> (Option<i64>, Vec<i64>, Option<(Vec<i64>, Vec<String>)>) {
+    let (cur_main, cur_extras, cur_subs) = cur;
+    // Main: follows the playlist's main if the post still has the old one.
+    let main = match (old_ids.first(), new_ids.first()) {
+        (old_main, Some(new_main)) if old_main != Some(new_main) && (cur_main == old_main.copied() || cur_main.is_none()) => Some(*new_main),
+        _ => cur_main,
+    };
+    let removed: Vec<i64> = old_ids.iter().filter(|i| !new_ids.contains(i)).copied().collect();
+    let mut extras: Vec<i64> = cur_extras.iter().filter(|i| !removed.contains(i) && Some(**i) != main).copied().collect();
+    // Every category the playlist lists now (a main it moved off of stays
+    // only if it's still listed).
+    for i in new_ids {
+        if Some(*i) != main && !extras.contains(i) {
+            extras.push(*i);
+        }
+    }
+    extras.truncate(crate::media::MAX_EXTRA_CATEGORIES);
+    let subs = if main != cur_main {
+        // Subcategories live under the main category: the new main gets the playlist's.
+        Some((vec![], new_subs.to_vec()))
+    } else if !same_list(old_subs, new_subs) {
+        let gone = |n: &str| old_subs.iter().any(|o| nyxframe_forms::same_name(o, n)) && !new_subs.iter().any(|x| nyxframe_forms::same_name(x, n));
+        let keep: Vec<i64> = cur_subs.iter().filter(|(_, n)| !gone(n)).map(|(i, _)| *i).collect();
+        let add: Vec<String> = new_subs.iter().filter(|n| !cur_subs.iter().any(|(_, c)| nyxframe_forms::same_name(c, n))).cloned().collect();
+        Some((keep, add))
+    } else {
+        None
+    };
+    (main, extras, subs)
+}
+
+/// Apply a playlist's changed categories / subcategories to every post it
+/// is tied to (posted by it, or your own post it found already on the
+/// site). Returns how many posts changed.
+async fn apply_placement(app: &AppRef, import_id: i64, user_id: i64, old: &(Vec<String>, Vec<String>), new: (&[String], &[String])) -> usize {
+    let db = &app.db;
+    let lookup = |n: String| async move {
+        let slug = crate::util::slugify(&n);
+        db.opt("SELECT id FROM categories WHERE name=$1 OR slug=$2", &[n.into(), slug.into()]).await.and_then(|r| r.i("id"))
+    };
+    let mut old_ids = Vec::new();
+    for n in &old.0 {
+        if let Some(i) = lookup(n.clone()).await {
+            old_ids.push(i);
+        }
+    }
+    let mut new_ids = Vec::new();
+    for n in new.0 {
+        if let Some(i) = crate::media::find_or_create_category(db, n, "video", user_id).await {
+            if !new_ids.contains(&i) {
+                new_ids.push(i);
+            }
+        }
+    }
+    let posts = db
+        .all(
+            "SELECT m.id, m.category_id FROM playlist_import_items i JOIN media_items m ON m.id = i.media_id \
+             WHERE i.import_id=$1 AND i.status='done' AND m.user_id=$2 AND m.deleted_at IS NULL",
+            &[import_id.into(), user_id.into()],
+        )
+        .await;
+    if posts.is_empty() {
+        return 0;
+    }
+    let ids: Vec<i64> = posts.iter().filter_map(|r| r.i("id")).collect();
+    let extra_rows = db.all("SELECT media_id, category_id FROM media_item_categories WHERE media_id = ANY($1) ORDER BY media_id, position", &[P::IntArray(ids.clone())]).await;
+    let sub_rows = db
+        .all("SELECT ms.media_id, ms.subcategory_id, s.name FROM media_item_subcategories ms JOIN subcategories s ON s.id = ms.subcategory_id WHERE ms.media_id = ANY($1) ORDER BY ms.media_id, ms.position", &[P::IntArray(ids)])
+        .await;
+    let mut changed = 0;
+    for p in &posts {
+        let mid = p.i("id").unwrap_or(0);
+        let cur_main = p.i("category_id");
+        let cur_extras: Vec<i64> = extra_rows.iter().filter(|r| r.i("media_id") == Some(mid)).filter_map(|r| r.i("category_id")).collect();
+        let cur_subs: Vec<(i64, String)> = sub_rows.iter().filter(|r| r.i("media_id") == Some(mid)).filter_map(|r| Some((r.i("subcategory_id")?, r.s("name").unwrap_or_default()))).collect();
+        let (main, extras, subs) = placement_diff((cur_main, &cur_extras, &cur_subs), &old_ids, &new_ids, &old.1, new.1);
+        let mut did = false;
+        if main != cur_main {
+            if let Some(m) = main {
+                let _ = db.exec("UPDATE media_items SET category_id=$2 WHERE id=$1", &[mid.into(), m.into()]).await;
+                did = true;
+            }
+        }
+        if extras != cur_extras {
+            crate::media::write_extra_categories(db, mid, &extras).await;
+            did = true;
+        }
+        if let (Some((keep, add)), Some(m)) = (subs, main) {
+            let mut want = keep;
+            if let Ok(made) = crate::media::resolve_subcategory_ids(db, m, vec![], add, user_id).await {
+                for i in made {
+                    if !want.contains(&i) {
+                        want.push(i);
+                    }
+                }
+            }
+            want.truncate(crate::media::MAX_SUBCATEGORIES);
+            let cur: Vec<i64> = cur_subs.iter().map(|s| s.0).collect();
+            if want != cur {
+                crate::media::write_subcategories(db, mid, &want).await;
+                did = true;
+            }
+        }
+        if did {
+            changed += 1;
+        }
+    }
+    println!("[nyxframe] playlist {import_id}: new categories applied to {changed} of {} posts", posts.len());
+    changed
 }
 
 /// DELETE /api/playlists/{id}: stop importing. The playlist stays saved
@@ -1257,6 +1394,27 @@ mod tests {
         assert_eq!(form_for(&row, "t", "abcdefghijk")["notify"], "true");
         assert!(age_gated("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users."));
         assert!(!age_gated("Private video. Sign in if you've been granted access") && !age_gated("Video unavailable"));
+    }
+
+    #[test]
+    fn placement_follows_the_playlist() {
+        let subs = vec![(50, "Season 1".to_string()), (51, "Mine".to_string())];
+        // Adding a second category: added as an extra, main and subs untouched.
+        let (m, e, s) = placement_diff((Some(1), &[], &subs), &[1], &[1, 2], &["Season 1".into()], &["Season 1".into()]);
+        assert_eq!((m, e, s), (Some(1), vec![2], None));
+        // A hand-added extra (9) stays; a removed playlist category (2) goes.
+        let (m, e, _) = placement_diff((Some(1), &[9, 2], &subs), &[1, 2], &[1, 3], &[], &[]);
+        assert_eq!((m, e), (Some(1), vec![9, 3]));
+        // New main: the post moves to it, the old main is dropped (not listed any more).
+        let (m, e, s) = placement_diff((Some(1), &[2], &subs), &[1, 2], &[4, 2], &["Season 1".into()], &["Season 1".into()]);
+        assert_eq!((m, e), (Some(4), vec![2]));
+        assert_eq!(s, Some((vec![], vec!["Season 1".to_string()])));
+        // A post whose main was changed by hand keeps it; the playlist's main becomes an extra.
+        let (m, e, _) = placement_diff((Some(7), &[], &subs), &[1], &[4], &[], &[]);
+        assert_eq!((m, e), (Some(7), vec![4]));
+        // Subcategory added and one removed; a hand-added one ("Mine") stays.
+        let (_, _, s) = placement_diff((Some(1), &[], &subs), &[1], &[1], &["Season 1".into()], &["Season 2".into()]);
+        assert_eq!(s, Some((vec![51], vec!["Season 2".to_string()])));
     }
 
     #[test]
