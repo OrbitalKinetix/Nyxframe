@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 pub type AppRef = Arc<App>;
 
 pub const SESSION_COOKIE: &str = "image_gallery_session";
-pub const SITE_OWNER_EMAIL: &str = "uxzheavenlyyei@icloud.com";
+/// Site owner account emails (verified accounts only). The first is the
+/// current owner address; the older one keeps the existing account working.
+pub const SITE_OWNER_EMAILS: &[&str] = &["voxellickinetix@icloud.com", "uxzheavenlyyei@icloud.com"];
 const API_KEY_PREFIX: &str = "gk_";
 
 pub const USER_PUBLIC_COLUMNS: &str = "id, username, display_name, bio, website_url, location_label, profile_headline, \
@@ -207,7 +209,8 @@ pub fn decode_user(mut row: Value) -> Value {
 }
 
 pub fn is_site_owner(user: &Value) -> bool {
-    !user["email_verified_at"].is_null() && user.s("email").unwrap_or_default().to_lowercase() == SITE_OWNER_EMAIL
+    let email = user.s("email").unwrap_or_default().to_lowercase();
+    !user["email_verified_at"].is_null() && SITE_OWNER_EMAILS.contains(&email.as_str())
 }
 
 /// accent_contrast_text / accent_gradient on user_settings.
