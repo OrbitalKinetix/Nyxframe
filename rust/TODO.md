@@ -22,8 +22,15 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
       across the two USB drives
 - [x] Both failed items re-queued
 
+- [x] Transcode cutoff: the fixed 4 GB `TRANSCODE_SIZE_LIMIT` is now `video::transcode_limit` =
+      `GALLERY_TRANSCODE_MAX_BYTES` (default = the upload limit, 16 GB), so big videos get the full HLS ladder
+- [x] Long encodes: running HLS / quality-MP4 encodes re-stamp their `.pending` and slot files every 5 min
+      (`video::wait_keepalive`). Before, an encode over 30 min lost its GPU slot (a 3rd encode could start) and
+      stale_cleanup deleted its half-made rendition after 1 h, mid-encode
+- [x] Removed 2 stale Oct 31 temp copies of PizzaProject (`media/0f/…mp4.tmp.*`, ~2 GB) from FASTSSD
+
 ## To do (big files)
-- [ ] `video::TRANSCODE_SIZE_LIMIT` is 4 GB: videos over it only play as "original" (no HLS ladder). Raise if wanted
+- [ ] stale_cleanup / prune never look for `media/<hh>/*.tmp.*` leftovers of failed stores (found 2 by hand)
 - [ ] Web chunked uploads still stage on FASTSSD (needs 2x size + 2 GB free there); could stage big ones on the large root
 - [ ] `playlists::needs_account` matches "age" anywhere in an error (e.g. a path with "image-gallery"); tighten
 

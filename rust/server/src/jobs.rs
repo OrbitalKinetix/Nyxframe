@@ -231,7 +231,7 @@ fn start_media_warmer(app: &AppRef) {
                         todo.push("original");
                     }
                     let info = video::source_info(&app, id, &item).await;
-                    if size > 0 && size <= video::TRANSCODE_SIZE_LIMIT {
+                    if size > 0 && size <= video::transcode_limit(&app) {
                         // Only rungs smaller than the source; the rest are served by "original".
                         // 1440p (4K uploads only) is made when someone asks for it.
                         todo.extend(["480p", "720p", "1080p", "360p", "144p"].into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));

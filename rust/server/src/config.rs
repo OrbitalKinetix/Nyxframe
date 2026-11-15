@@ -46,6 +46,8 @@ pub struct Settings {
     pub hot_min_free_gb: i64,
     pub storage_backend: String,
     pub max_upload_bytes: i64,
+    /// Biggest video that gets HLS renditions (video::transcode_limit).
+    pub transcode_max_bytes: i64,
     pub upload_rate_limit_per_hour: i64,
     pub analyze_rate_limit_per_hour: i64,
     pub media_page_limit: i64,
@@ -120,6 +122,7 @@ impl Settings {
             hot_min_free_gb: env_i("GALLERY_HOT_MIN_FREE_GB", 15).max(1),
             storage_backend: env_or("GALLERY_STORAGE_BACKEND", "database"),
             max_upload_bytes: env_i("GALLERY_MAX_UPLOAD_BYTES", 3 * 1024 * 1024 * 1024),
+            transcode_max_bytes: env_i("GALLERY_TRANSCODE_MAX_BYTES", env_i("GALLERY_MAX_UPLOAD_BYTES", 3 * 1024 * 1024 * 1024)),
             upload_rate_limit_per_hour: env_i("GALLERY_UPLOAD_RATE_LIMIT_PER_HOUR", 60).max(1),
             analyze_rate_limit_per_hour: env_i("GALLERY_ANALYZE_RATE_LIMIT_PER_HOUR", 120).max(1),
             media_page_limit: env_i("GALLERY_MEDIA_PAGE_LIMIT", 100).clamp(1, 200),

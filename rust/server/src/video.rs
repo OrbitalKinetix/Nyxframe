@@ -13,7 +13,42 @@ use tokio::process::Command;
 
 pub const HLS_SEGMENT_SECONDS: u32 = 6;
 pub const PENDING_STALE_SECS: i64 = 30 * 60;
-pub const TRANSCODE_SIZE_LIMIT: i64 = 4 * 1024 * 1024 * 1024;
+/// How often a running encode re-stamps its `.pending` marker and slot
+/// claims. Long encodes (multi-hour videos) outlive `PENDING_STALE_SECS`
+/// and stale_cleanup's 1 h limit; without this their slot was handed out
+/// again and their half-made rendition deleted mid-encode.
+const KEEPALIVE_SECS: u64 = 300;
+
+/// Biggest source that gets an HLS ladder / quality MP4s
+/// (`GALLERY_TRANSCODE_MAX_BYTES`, default the upload limit); bigger ones
+/// play as "original" only.
+pub fn transcode_limit(app: &App) -> i64 {
+    app.settings.transcode_max_bytes
+}
+
+/// Wait for an encode, re-stamping `markers` (that still exist) every
+/// `KEEPALIVE_SECS` so a long encode never looks stale.
+async fn wait_keepalive(child: &mut tokio::process::Child, markers: &[String]) -> std::io::Result<std::process::ExitStatus> {
+    wait_keepalive_every(child, markers, std::time::Duration::from_secs(KEEPALIVE_SECS)).await
+}
+
+async fn wait_keepalive_every(child: &mut tokio::process::Child, markers: &[String], every: std::time::Duration) -> std::io::Result<std::process::ExitStatus> {
+    let mut tick = tokio::time::interval(every);
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            s = child.wait() => return s,
+            _ = tick.tick() => {
+                let now = crate::util::now().to_string();
+                for m in markers {
+                    if exists(m) {
+                        let _ = tokio::fs::write(m, &now).await;
+                    }
+                }
+            }
+        }
+    }
+}
 pub const MAX_CONCURRENT: usize = 2;
 /// Concurrent "original" stream copies (cheap remuxes, no GPU). Kept low:
 /// the media drive sits behind a USB card-reader bridge (one command at a
@@ -470,7 +505,7 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     if quality != "original" && profile(quality).is_none() {
         return Err(HlsErr::Unavailable);
     }
-    if quality != "original" && item.i("file_size").unwrap_or(0) > TRANSCODE_SIZE_LIMIT {
+    if quality != "original" && item.i("file_size").unwrap_or(0) > transcode_limit(app) {
         return Err(HlsErr::Unavailable);
     }
     let seed = digest_seed(id, item);
@@ -589,7 +624,8 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
             }
             let (src, pending, pid_file, cap, warm, dir2) = (src.clone(), pending.clone(), pid_file.clone(), cap_slot.clone(), warm_slot.clone(), dir.clone());
             tokio::spawn(async move {
-                let status = child.wait().await;
+                let markers: Vec<String> = [Some(pending.clone()), Some(cap.clone()), warm.clone()].into_iter().flatten().collect();
+                let status = wait_keepalive(&mut child, &markers).await;
                 let mut done = vec![Some(src), Some(pending), Some(cap), Some(pid_file), warm];
                 if variant_ready(&dir2) {
                     done.push(Some(format!("{dir2}/{PREV_PLAYLIST}")));
@@ -662,7 +698,7 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
     match c.spawn() {
         Ok(mut child) => {
             tokio::spawn(async move {
-                let ok = child.wait().await.map(|s| s.success()).unwrap_or(false);
+                let ok = wait_keepalive(&mut child, &[pending.clone(), slot.clone()]).await.map(|s| s.success()).unwrap_or(false);
                 if ok {
                     let _ = tokio::fs::rename(&tmp, &cache).await;
                 }
@@ -727,6 +763,27 @@ fn forget_heartbeat(dir: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn long_encodes_keep_their_markers_fresh() {
+        let dir = std::env::temp_dir().join(format!("nyx-keepalive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pending, slot, gone) = (dir.join("v.pending"), dir.join("slot_1"), dir.join("removed"));
+        std::fs::write(&pending, "100").unwrap();
+        std::fs::write(&slot, "100").unwrap();
+        let markers: Vec<String> = [&pending, &slot, &gone].iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let mut child = tokio::process::Command::new("sleep").arg("0.5").spawn().unwrap();
+        let st = wait_keepalive_every(&mut child, &markers, std::time::Duration::from_millis(100)).await.unwrap();
+        assert!(st.success());
+        let now = crate::util::now();
+        for p in [&pending, &slot] {
+            let t: i64 = std::fs::read_to_string(p).unwrap().trim().parse().unwrap();
+            assert!(now - t < 5, "{} not re-stamped", p.display());
+        }
+        // A marker someone else removed is not brought back.
+        assert!(!gone.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn keep_partial_keeps_segments_and_longest_playlist() {
