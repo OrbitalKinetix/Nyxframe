@@ -29,8 +29,28 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
       stale_cleanup deleted its half-made rendition after 1 h, mid-encode
 - [x] Removed 2 stale Oct 31 temp copies of PizzaProject (`media/0f/…mp4.tmp.*`, ~2 GB) from FASTSSD
 
+## Done — storage doctor (2026-11-15)
+- [x] `server/src/cleanup.rs`: one pass that checks every file on every pool root against Postgres. Checks:
+      temp/partial leftovers anywhere (24 h), unreferenced originals + custom thumbs (7 days -> `<drive>/_quarantine/`,
+      deleted 30 days later, restored if a post points at them again), originals on two drives (big -> large root),
+      posts with missing files (report only), caches of deleted posts/users (thumb, preview, avatars, extras,
+      watermark; imported comments only once the row is gone), unfinished renditions idle 7 days, renditions on two
+      drives, slot claims not renewed for 1 h, empty shard folders
+- [x] Safety: DB read fails / no posts -> no original or cache checks; more orphans than max(20, 5% of referenced)
+      -> nothing moved; quarantine is a same-drive rename
+- [x] Runs: job `storage_doctor` every 6 h (first 30 min after start; `GALLERY_STORAGE_DOCTOR=false` to disable),
+      Admin > Storage "Storage doctor" panel (Check only / Clean up now, per-check details),
+      `GET /api/admin/cleanup`, `POST /api/admin/cleanup/run {dry_run}`, CLI `nyxframe cleanup [--dry-run]`
+      (`docker exec -e GALLERY_DISABLE_JOBS=1 nyxframe nyxframe cleanup --dry-run`). Report: `<uploads>/_cleanup_report.json`
+- [x] First pass (dry run checked by hand first): 83 found / 83 fixed — 9 unreferenced originals (1.4 GB, Oct 22-31,
+      no row / media_files / path match) quarantined until 2026-12-15, 63 cache files of deleted posts, 3 dead
+      renditions (170 MB), 1 temp file, 7 empty folders. 184 MB freed
+
+## To do (storage doctor)
+- [ ] Admin UI: list + restore button for quarantined files (today: move back by hand, or re-point a post)
+- [ ] Pass takes ~90 s cold on the USB drives (most of it the leftovers walk over _thumb_cache/_preview_cache)
+
 ## To do (big files)
-- [ ] stale_cleanup / prune never look for `media/<hh>/*.tmp.*` leftovers of failed stores (found 2 by hand)
 - [ ] Web chunked uploads still stage on FASTSSD (needs 2x size + 2 GB free there); could stage big ones on the large root
 - [ ] `playlists::needs_account` matches "age" anywhere in an error (e.g. a path with "image-gallery"); tighten
 

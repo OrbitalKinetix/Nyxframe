@@ -253,6 +253,23 @@ pub async fn purge_orphans(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "removed": removed, "freed_bytes": freed })))
 }
 
+/// The storage doctor's last report (cleanup.rs).
+pub async fn cleanup_report(req: Req) -> R<Reply> {
+    req.require_site_owner().await?;
+    Ok(Reply::ok(json!({ "report": crate::cleanup::last(&req.app).await, "running": crate::cleanup::is_running() })))
+}
+
+/// Run the storage doctor now (`{"dry_run": true}` only reports).
+pub async fn cleanup_run(req: Req) -> R<Reply> {
+    let owner = req.require_site_owner().await?;
+    let dry = req.jb("dry_run");
+    let Some(report) = crate::cleanup::run(&req.app, dry).await else { return Err(Reply::err(409, "A cleanup pass is already running.")) };
+    if !dry {
+        audit(&req.app, Some(uid(&owner)), "storage_doctor_run", "storage", None, Some(format!("fixed={} freed={}", report["fixed"], report["freed_bytes"]))).await;
+    }
+    Ok(Reply::ok(json!({ "report": report })))
+}
+
 // ---- tags / settings / incidents ------------------------------------------------------------------------
 pub async fn tag_usage(req: Req) -> R<Reply> {
     req.require_site_owner().await?;

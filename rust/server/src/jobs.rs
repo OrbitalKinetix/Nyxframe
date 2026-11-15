@@ -51,11 +51,11 @@ fn env_num(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
-fn age_secs(p: &std::path::Path) -> Option<u64> {
+pub fn age_secs(p: &std::path::Path) -> Option<u64> {
     std::fs::metadata(p).ok()?.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok()).map(|d| d.as_secs())
 }
 
-fn dir_size(p: &std::path::Path) -> u64 {
+pub fn dir_size(p: &std::path::Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![p.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -82,7 +82,7 @@ where
     tokio::spawn(async move {
         tokio::time::sleep(secs(first_delay)).await;
         // Sweeps that walk or write the media drive wait out disk stalls.
-        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports");
+        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor");
         loop {
             if disk_heavy && io_stalled() {
                 tokio::time::sleep(secs(60)).await;
@@ -749,6 +749,10 @@ pub fn start(app: &AppRef) {
     }
     if !s.extra_roots.is_empty() {
         spawn_loop(app, "storage_rebalance", 300, 1800, rebalance);
+    }
+    // Checks every file on every drive against the database (cleanup.rs).
+    if std::env::var("GALLERY_STORAGE_DOCTOR").map(|v| !matches!(v.to_lowercase().as_str(), "false" | "0" | "no")).unwrap_or(true) {
+        spawn_loop(app, "storage_doctor", 1800, 21600, crate::cleanup::scheduled);
     }
     if s.media_expiry_sweep_enabled {
         spawn_loop(app, "media_expiry_sweep", 20, 300, expiry_sweep);

@@ -1579,6 +1579,35 @@
         $("#admin-storage").innerHTML = `<div class="kpis"><div class="kpi"><span>Originals</span><b>${bytes(d.total_bytes)}</b></div><div class="kpi"><span>Posts</span><b>${compact(d.total_items)}</b></div><div class="kpi"><span>Caches</span><b>${bytes(d.cache_total_bytes)}</b></div><div class="kpi"><span>Orphaned</span><b>${bytes(d.orphan_bytes)}</b></div></div>${d.orphan_count ? `<button class="btn" id="purge-orphans">Delete ${d.orphan_count} orphaned files</button>` : ""}<h3>Largest accounts</h3>` + table(["Account", "Posts", "Size"], (d.by_user || []).map((u) => `<div class="tr"><a href="/users/${esc(u.username)}">${esc(u.display_name)}</a><span class="num">${u.item_count}</span><span class="num">${bytes(u.total_bytes)}</span></div>`));
         const p = $("#purge-orphans");
         if (p) p.onclick = guard(async () => { if (!confirm("Delete orphaned cache files?")) return; const r = await api("/api/admin/storage/purge-orphans", { json: {} }); toast(`Freed ${bytes(r.freed_bytes)}.`, "good"); loaders.storage(); });
+        // Storage doctor (server/src/cleanup.rs): every file on every drive vs the database.
+        const doc = document.createElement("div");
+        doc.id = "storage-doctor";
+        $("#admin-storage").prepend(doc);
+        const renderDoctor = (r, running) => {
+          const head = `<h3>Storage doctor</h3><p class="dim">Checks every file on both drives against the database every 6 hours: temp leftovers, unreferenced originals (quarantined 30 days, never deleted outright), copies on two drives, missing files, caches of deleted posts, dead renditions, stuck encode slots, empty folders.</p><div class="row"><button class="btn sm" id="doctor-dry">Check only</button><button class="btn sm" id="doctor-run">Clean up now</button>${running ? '<span class="dim">A pass is running…</span>' : ""}</div>`;
+          if (!r) { doc.innerHTML = head + '<div class="empty small">No pass has run yet.</div>'; return; }
+          const when = new Date(r.ran_at * 1000).toISOString();
+          const kp = `<div class="kpis"><div class="kpi"><span>${r.dry_run ? "Dry run" : "Last pass"}</span><b>${ago(when) || "just now"}</b></div><div class="kpi"><span>Found</span><b>${compact(r.found)}</b></div><div class="kpi"><span>Fixed</span><b>${compact(r.fixed)}</b></div><div class="kpi"><span>Freed</span><b>${bytes(r.freed_bytes || 0)}</b></div><div class="kpi"><span>Missing files</span><b>${compact(r.missing || 0)}</b></div></div>`;
+          const err = r.db_error ? `<p class="pill bad">Database: ${esc(r.db_error)}</p>` : "";
+          const rows = (r.checks || []).map((c) => {
+            const more = (c.notes || []).concat(c.samples || []);
+            return `<div class="tr"><span>${esc(c.label)}${more.length ? `<details><summary class="dim">details</summary><pre class="small">${esc(more.join("\n"))}</pre></details>` : ""}</span><span class="num">${c.found}</span><span class="num">${c.fixed}</span><span class="num">${bytes(c.bytes || 0)}</span></div>`;
+          });
+          doc.innerHTML = head + kp + err + table(["Check", "Found", "Fixed", "Size"], rows);
+        };
+        const wireDoctor = () => {
+          const go = (dry) => guard(async () => {
+            if (!dry && !confirm("Clean up now? Unreferenced originals are quarantined, not deleted.")) return;
+            doc.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+            const r = await api("/api/admin/cleanup/run", { json: { dry_run: dry } });
+            renderDoctor(r.report, false); wireDoctor();
+            toast(dry ? `Found ${r.report.found} item(s).` : `Fixed ${r.report.fixed}, freed ${bytes(r.report.freed_bytes || 0)}.`, "good");
+          });
+          $("#doctor-dry").onclick = go(true);
+          $("#doctor-run").onclick = go(false);
+        };
+        const dr = await api("/api/admin/cleanup");
+        renderDoctor(dr.report, dr.running); wireDoctor();
       },
       audit: async () => {
         const d = await api("/api/admin/audit-log?limit=100");

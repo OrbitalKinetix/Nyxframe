@@ -8,6 +8,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod ai;
 mod app;
 mod auth;
+mod cleanup;
 mod external_comments;
 mod config;
 mod db;
@@ -199,6 +200,8 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/flagged-media/{media_id}/resolve", post(adm::resolve_flagged))
         .route("/api/admin/storage", get(adm::storage))
         .route("/api/admin/storage/purge-orphans", post(adm::purge_orphans))
+        .route("/api/admin/cleanup", get(adm::cleanup_report))
+        .route("/api/admin/cleanup/run", post(adm::cleanup_run))
         .route("/api/admin/incidents", post(adm::create_incident))
         .route("/api/admin/incidents/{incident_id}/resolve", post(adm::resolve_incident))
         .route("/api/admin/tags/{tag}/usage", get(adm::tag_usage))
@@ -280,6 +283,16 @@ async fn main() -> anyhow::Result<()> {
     if !app.settings.hot_dir.is_empty() {
         let _ = std::fs::create_dir_all(format!("{}/staging", app.settings.hot_dir));
         media_files::set_hot_root(Some(app.settings.hot_dir.clone()));
+    }
+    // `nyxframe cleanup [--dry-run]`: one storage-doctor pass, report on stdout.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("cleanup") {
+        let dry = args.iter().any(|a| a == "--dry-run" || a == "-n");
+        match cleanup::run(&app, dry).await {
+            Some(r) => println!("{}", serde_json::to_string_pretty(&r)?),
+            None => eprintln!("a cleanup pass is already running"),
+        }
+        return Ok(());
     }
     upload::configure(&app).await;
     if std::env::var("GALLERY_DISABLE_JOBS").is_err() {

@@ -1301,3 +1301,9 @@ details.ext-desc > div { margin-top: 8px; white-space: pre-wrap; color: var(--te
 .pl-card.saved { opacity: .8; }
 .pl-vacts { display: inline-flex; gap: 10px; margin-left: auto; }
 .pl-vacts .link { font-size: 12px; }
+
+/* Admin > Storage: storage doctor findings */
+#storage-doctor { margin-bottom: 28px; }
+#storage-doctor .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 14px; }
+#storage-doctor details summary { cursor: pointer; font-size: 12px; }
+#storage-doctor details pre { max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 6px 0 0; color: var(--muted); }
