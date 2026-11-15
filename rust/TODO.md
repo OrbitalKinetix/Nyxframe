@@ -1,6 +1,31 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-12.
+Updated 2026-11-15.
+
+## Done — failed playlist imports + big files on the terabyte (2026-11-15)
+Two of 200 imported videos had failed:
+- Palu n' Sora "Series 1 Commentary" (6 h): the 1080p file is 2.78 GB, over the 2 GB cap -> "larger than the upload
+  limit, or the download came back empty" (one try, marked permanent).
+- SeeReax RE7 "FACING MY FEARS" (age-restricted -> signed-in -> YouTube gives only a 540-piece HLS stream): YouTube
+  now and then answers one piece with no data ("Did not get any data blocks"), yt-dlp then crashes on the missing
+  `.part-FragN`. Every retry deleted the part file and started over, so all 4 tries died late. Reproduced at
+  piece 537; resuming the part file finished it in under a minute.
+Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `config.rs`):
+- [x] Lost HLS piece -> resume right away (up to 3 re-runs, `--continue`); part files are kept between tries (cleared
+      on final failure, or after 24 h unused). Part-file names tagged per format / sign-in so a resume never mixes streams
+- [x] Size: "The video is 2.59 GB, larger than the upload limit (2.00 GB)." vs "The download came back empty."
+      (yt-dlp `before_dl` size print); over the limit at 1080p -> one 720p try
+- [x] Upload cap 16 GB (.env). Originals over `GALLERY_LARGE_FILE_BYTES` (2 GB) are stored on
+      `GALLERY_LARGE_FILE_ROOT` (default the last extra root = `/data/pool-terabyte`, `storage::root_for_size`);
+      `storage_rebalance` moves existing big originals there (`storage::move_file`, idle IO, 30 GB/pass)
+- [x] Playlist downloads land on the large root (`<root>/_playlist_downloads`), so files are renamed, not copied
+      across the two USB drives
+- [x] Both failed items re-queued
+
+## To do (big files)
+- [ ] `video::TRANSCODE_SIZE_LIMIT` is 4 GB: videos over it only play as "original" (no HLS ladder). Raise if wanted
+- [ ] Web chunked uploads still stage on FASTSSD (needs 2x size + 2 GB free there); could stage big ones on the large root
+- [ ] `playlists::needs_account` matches "age" anywhere in an error (e.g. a path with "image-gallery"); tighten
 
 ## Done — order keeper, source thumbnails, browse/upload polish (2026-11-12)
 - [x] Browse: category cards A to Z (`lower(name)`)

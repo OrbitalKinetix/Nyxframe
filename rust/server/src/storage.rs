@@ -8,7 +8,12 @@
 //! * `place(rel)` = where `rel` already lives (or its `.pending` marker,
 //!   so a running transcode is never duplicated), else `pick_root()/rel`.
 //! * `rebalance()` (jobs.rs) moves the least-recently-watched HLS
-//!   renditions off a root that is running low. Originals are never moved.
+//!   renditions off a root that is running low, and moves originals over
+//!   the large-file size (`GALLERY_LARGE_FILE_BYTES`, 2 GB) to the large
+//!   root. No other originals move.
+//! * `root_for_size(n)` = where a new original of `n` bytes goes: the large
+//!   root (`GALLERY_LARGE_FILE_ROOT`, default the last extra root = the
+//!   terabyte store) when it is over the large-file size, else `pick_root()`.
 //!
 //! Every path stays `<root>/<same relative path>`, so the database keeps
 //! storing relative paths and nothing else needs to know about the pool.
@@ -19,6 +24,8 @@ use std::time::{Duration, Instant};
 
 static ROOTS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static FREE: Mutex<Option<(Instant, Vec<(String, u64, u64)>)>> = Mutex::new(None);
+/// (large-file size, large root). Root empty = no separate large root.
+static LARGE: RwLock<(u64, String)> = RwLock::new((u64::MAX, String::new()));
 
 /// Never place new files on a root with less than this free.
 const MIN_FREE: u64 = 5 * 1024 * 1024 * 1024;
@@ -45,6 +52,46 @@ pub fn init(primary: &str, extra: &[String]) {
     println!("[nyxframe] storage pool: {}", v.join(", "));
     *ROOTS.write().unwrap_or_else(|e| e.into_inner()) = v;
     *FREE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Big originals (over `threshold` bytes) go to `root`; empty `root` = the
+/// last extra root. Call after `init`. A single-root pool has no large root.
+pub fn init_large(threshold: u64, root: &str) {
+    let rs = roots();
+    let root = root.trim_end_matches('/');
+    let r = if !root.is_empty() {
+        if !rs.iter().any(|x| x == root) {
+            eprintln!("[nyxframe] storage: large-file root {root} is not in the pool; big files use the usual pick");
+        }
+        rs.iter().find(|x| *x == root).cloned().unwrap_or_default()
+    } else if rs.len() > 1 {
+        rs.last().cloned().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if !r.is_empty() {
+        println!("[nyxframe] storage: originals over {threshold} bytes go to {r}");
+    }
+    *LARGE.write().unwrap_or_else(|e| e.into_inner()) = (threshold, r);
+}
+
+/// (large-file size, large root or None).
+pub fn large() -> (u64, Option<String>) {
+    let g = LARGE.read().unwrap_or_else(|e| e.into_inner());
+    (g.0, (!g.1.is_empty()).then(|| g.1.clone()))
+}
+
+/// Root for a new original of `size` bytes: the large root for big files
+/// (while it has room for the file plus the pool floor), else `pick_root()`.
+pub fn root_for_size(size: u64) -> String {
+    let (threshold, root) = large();
+    if let Some(r) = root.filter(|_| size > threshold) {
+        let avail = space().into_iter().find(|(x, _, _)| *x == r).map(|(_, a, _)| a).unwrap_or(0);
+        if avail >= size.saturating_add(MIN_FREE) {
+            return r;
+        }
+    }
+    pick_root()
 }
 
 /// All roots, uploads dir first.
@@ -173,6 +220,36 @@ pub fn move_dir(src: &str, dst: &str) -> std::io::Result<u64> {
     Ok(bytes)
 }
 
+/// Move one file to `dst` (copy to `dst.moving`, fsync, rename, then
+/// remove the source). Open readers keep the old inode; new lookups find
+/// the source until the rename lands, then the copy.
+pub fn move_file(src: &str, dst: &str) -> std::io::Result<u64> {
+    if let Some(parent) = Path::new(dst).parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = format!("{dst}.moving");
+    let res = (|| {
+        let bytes = std::fs::copy(src, &tmp)?;
+        std::fs::File::open(&tmp)?.sync_all()?;
+        if bytes != std::fs::metadata(src)?.len() {
+            return Err(std::io::Error::other("size changed while copying"));
+        }
+        std::fs::rename(&tmp, dst)?;
+        Ok(bytes)
+    })();
+    match res {
+        Ok(bytes) => {
+            std::fs::remove_file(src)?;
+            invalidate();
+            Ok(bytes)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +275,22 @@ mod tests {
         move_dir(a.join("_hls_cache/1_480p_k").to_str().unwrap(), dst.to_str().unwrap()).unwrap();
         assert!(dst.join("seg_00000.ts").exists());
         assert_eq!(find("_hls_cache/1_480p_k").as_deref(), dst.to_str());
+        // Big originals go to the large root (the last extra root by default).
+        init_large(10, "");
+        assert_eq!(large().1.as_deref(), b.to_str());
+        assert_eq!(root_for_size(5), pick_root());
+        // A test tmpfs may be under MIN_FREE: then the usual pick is used.
+        let big = root_for_size(11);
+        assert!(big == b.to_str().unwrap() || big == pick_root());
+        init_large(10, "/not/in/pool");
+        assert!(large().1.is_none());
+        // move_file leaves one copy at the destination.
+        std::fs::create_dir_all(a.join("media/ab")).unwrap();
+        std::fs::write(a.join("media/ab/f.mp4"), "video").unwrap();
+        let fdst = b.join("media/ab/f.mp4");
+        assert_eq!(move_file(a.join("media/ab/f.mp4").to_str().unwrap(), fdst.to_str().unwrap()).unwrap(), 5);
+        assert!(!a.join("media/ab/f.mp4").exists());
+        assert_eq!(find("media/ab/f.mp4").as_deref(), fdst.to_str());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -41,6 +41,13 @@ const SHORT_SECONDS: f64 = 60.0;
 /// H.264 + AAC first (YouTube has it up to 1080p): the stream copy then
 /// plays everywhere without a re-encode. Anything else only as a fallback.
 const FORMAT: &str = "bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=1080]/bv*[height<=1080]+ba/b";
+/// Second pick when the 1080p file is over the upload limit.
+const FORMAT_720: &str = "bv*[vcodec^=avc1][height<=720]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=720]/bv*[height<=720]+ba/b";
+/// yt-dlp's answer when YouTube hands back an empty piece of an HLS video:
+/// "Did not get any data blocks", then a crash on the missing
+/// `.part-FragN` file. Re-running resumes from the `.ytdl` state and
+/// fetches the piece again (checked 2026-11-15).
+const RESUMES: usize = 3;
 /// YouTube clients that download age-restricted videos with an account.
 const SIGNED_IN_CLIENTS: &str = "youtube:player_client=tv,web_safari,web";
 /// Marks a skip made by the filters (so changing them can undo it).
@@ -440,16 +447,65 @@ fn age_gated(e: &str) -> bool {
 /// for age-restricted videos (checked 2026-11-12), so the signed-out
 /// attempt's "confirm your age" answer is what marks a video 18+.
 async fn download(dir: &str, import_id: i64, video_id: &str, max_bytes: i64) -> Result<Downloaded, String> {
-    match download_as(dir, import_id, video_id, max_bytes, false).await {
-        Err(e) if needs_account(&e) && has_cookies() => {
-            let gated = age_gated(&e);
-            download_as(dir, import_id, video_id, max_bytes, true).await.map(|d| Downloaded { adult: d.adult || gated, ..d })
+    match download_fmt(dir, import_id, video_id, max_bytes, FORMAT).await {
+        // Over the limit at 1080p: 720p usually fits.
+        Err(e) if too_large(&e) => {
+            println!("[nyxframe] playlist {import_id} video {video_id}: {e}; trying 720p");
+            download_fmt(dir, import_id, video_id, max_bytes, FORMAT_720).await
         }
         r => r,
     }
 }
 
-async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool) -> Result<Downloaded, String> {
+async fn download_fmt(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, format: &str) -> Result<Downloaded, String> {
+    match download_as(dir, import_id, video_id, max_bytes, false, format).await {
+        Err(e) if !too_large(&e) && !fragment_error(&e) && needs_account(&e) && has_cookies() => {
+            let gated = age_gated(&e);
+            download_as(dir, import_id, video_id, max_bytes, true, format).await.map(|d| Downloaded { adult: d.adult || gated, ..d })
+        }
+        r => r,
+    }
+}
+
+/// File-name tag per format pick and sign-in state, so a resumed part file
+/// always continues the same stream (a byte-offset resume of another
+/// format would corrupt it). Every tag keeps the `pl<import>_<video>.`
+/// prefix that `remove_leftovers` matches.
+fn variant_tag(signed_in: bool, format: &str) -> String {
+    format!("{}{}", if format == FORMAT_720 { "720." } else { "" }, if signed_in { "si." } else { "" })
+}
+
+/// The error `download_as` gives for a file over the limit.
+fn too_large(e: &str) -> bool {
+    e.contains("larger than the upload limit")
+}
+
+/// A lost piece of an HLS download (see `RESUMES`).
+fn fragment_error(e: &str) -> bool {
+    let l = e.to_lowercase();
+    l.contains(".part-frag") || l.contains("did not get any data blocks") || l.contains("fragment not found")
+}
+
+fn gb(n: i64) -> String {
+    format!("{:.2} GB", n as f64 / 1_073_741_824.0)
+}
+
+/// One yt-dlp run, plus up to `RESUMES` re-runs that pick up a download
+/// a lost HLS piece stopped.
+async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool, format: &str) -> Result<Downloaded, String> {
+    let mut tries = 0;
+    loop {
+        match download_once(dir, import_id, video_id, max_bytes, signed_in, format).await {
+            Err(e) if fragment_error(&e) && tries < RESUMES => {
+                tries += 1;
+                println!("[nyxframe] playlist {import_id} video {video_id}: {e} (resuming, {tries}/{RESUMES})");
+            }
+            r => return r,
+        }
+    }
+}
+
+async fn download_once(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool, format: &str) -> Result<Downloaded, String> {
     let _ = tokio::fs::create_dir_all(dir).await;
     let (mut c, cookies) = ytdlp(signed_in).await;
     if signed_in {
@@ -458,11 +514,12 @@ async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, 
         // and web download fine (checked 2026-11-12).
         c.args(["--extractor-args", SIGNED_IN_CLIENTS]);
     }
-    c.args(["--no-playlist", "--no-simulate", "--retries", "3", "--concurrent-fragments", "2", "-f", FORMAT, "--merge-output-format", "mp4", "--max-filesize"])
+    // --continue (yt-dlp's default) resumes a part file a failed try left.
+    c.args(["--no-playlist", "--no-simulate", "--continue", "--retries", "3", "--fragment-retries", "10", "--concurrent-fragments", "2", "-f", format, "--merge-output-format", "mp4", "--max-filesize"])
         .arg(max_bytes.to_string())
         .arg("-o")
-        .arg(format!("{dir}/pl{import_id}_{video_id}.%(ext)s"))
-        .args(["--print", "after_move:filepath", "--print", "after_move:age_limit", "--print", "after_move:title"])
+        .arg(format!("{dir}/pl{import_id}_{video_id}.{}%(ext)s", variant_tag(signed_in, format)))
+        .args(["--print", "before_dl:nyxsize=%(filesize,filesize_approx)s", "--print", "after_move:nyxpath=%(filepath)s", "--print", "after_move:nyxage=%(age_limit)s", "--print", "after_move:nyxtitle=%(title)s"])
         .arg("--")
         .arg(video_id);
     let out = match c.spawn() {
@@ -476,15 +533,21 @@ async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, 
     if !out.status.success() {
         return Err(ytdlp_error(&out.stderr));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let path = lines.next().map(str::to_string).filter(|p| crate::media_files::file_size(p) > 0);
-    let adult = lines.next().and_then(|a| a.parse::<i64>().ok()).is_some_and(|a| a >= 18);
-    let title = lines.next().map(nyxframe_forms::clean_title).filter(|t| !t.is_empty());
-    match path {
-        Some(path) => Ok(Downloaded { path, title, adult }),
+    parse_output(&String::from_utf8_lossy(&out.stdout), max_bytes)
+}
+
+/// Read the `nyx*=` lines `download_once` asks yt-dlp to print.
+fn parse_output(text: &str, max_bytes: i64) -> Result<Downloaded, String> {
+    let field = |k: &str| text.lines().rev().map(str::trim).find_map(|l| l.strip_prefix(k)).map(str::trim).filter(|v| !v.is_empty() && *v != "NA");
+    let size = field("nyxsize=").and_then(|v| v.parse::<f64>().ok()).map(|v| v as i64);
+    let path = field("nyxpath=").map(str::to_string).filter(|p| crate::media_files::file_size(p) > 0);
+    let adult = field("nyxage=").and_then(|a| a.parse::<i64>().ok()).is_some_and(|a| a >= 18);
+    let title = field("nyxtitle=").map(nyxframe_forms::clean_title).filter(|t| !t.is_empty());
+    match (path, size) {
+        (Some(path), _) => Ok(Downloaded { path, title, adult }),
         // --max-filesize skips without an error.
-        None => Err("The video is larger than the upload limit, or the download came back empty.".into()),
+        (None, Some(n)) if n > max_bytes => Err(format!("The video is {}, larger than the upload limit ({}).", gb(n), gb(max_bytes))),
+        (None, _) => Err("The download came back empty.".into()),
     }
 }
 
@@ -593,14 +656,17 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     }
     let attempts = item.i("attempts").unwrap_or(0) + 1;
     let _ = app.db.exec("UPDATE playlist_import_items SET status='downloading', attempts=$3, updated_at=now() WHERE import_id=$1 AND video_id=$2", &[import_id.into(), vid.as_str().into(), attempts.into()]).await;
-    let dir = format!("{}/_playlist_downloads", crate::serve::staging_dir(app));
+    let dir = downloads_dir(app);
     let t0 = std::time::Instant::now();
     let Downloaded { path, title: yt_title, adult } = match download(&dir, import_id, &vid, app.settings.max_upload_bytes).await {
         Ok(d) => d,
         Err(e) => {
-            // A part file left by a stopped download.
-            remove_leftovers(&dir, &format!("pl{import_id}_{vid}.")).await;
-            return retry_or_fail(app, import_id, &vid, attempts, e).await;
+            let outcome = retry_or_fail(app, import_id, &vid, attempts, e).await;
+            // A retry resumes the part file; a final failure drops it.
+            if outcome == Outcome::Failed {
+                remove_leftovers(&dir, &format!("pl{import_id}_{vid}."), 0).await;
+            }
+            return outcome;
         }
     };
     // And after: the same file under another source (a re-upload).
@@ -671,10 +737,25 @@ async fn retry_or_fail(app: &AppRef, import_id: i64, vid: &str, attempts: i64, e
     }
 }
 
-async fn remove_leftovers(dir: &str, prefix: &str) {
+/// Where videos download to: the large root (the terabyte store) when the
+/// pool has one, so big files are renamed into place on the same drive
+/// instead of copied across USB drives; else the staging dir.
+fn downloads_dir(app: &crate::app::App) -> String {
+    let root = crate::storage::large().1.unwrap_or_else(|| crate::serve::staging_dir(app));
+    format!("{root}/_playlist_downloads")
+}
+
+/// Delete files in `dir` starting with `prefix` that are older than
+/// `min_age_secs` (0 = all).
+async fn remove_leftovers(dir: &str, prefix: &str, min_age_secs: u64) {
     if let Ok(mut rd) = tokio::fs::read_dir(dir).await {
+        let now = std::time::SystemTime::now();
         while let Ok(Some(e)) = rd.next_entry().await {
-            if e.file_name().to_string_lossy().starts_with(prefix) {
+            if !e.file_name().to_string_lossy().starts_with(prefix) {
+                continue;
+            }
+            let age = e.metadata().await.ok().and_then(|m| m.modified().ok()).and_then(|m| now.duration_since(m).ok()).map_or(u64::MAX, |d| d.as_secs());
+            if age >= min_age_secs {
                 let _ = tokio::fs::remove_file(e.path()).await;
             }
         }
@@ -717,8 +798,11 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     let first = !BOOTED.swap(true, Ordering::SeqCst);
     let stuck = if first { "status='downloading'" } else { "status='downloading' AND updated_at < now() - interval '2 hours'" };
     let _ = app.db.exec(&format!("UPDATE playlist_import_items SET status='pending' WHERE {stuck}"), &[]).await;
+    // Part files are kept between tries (the next try resumes them);
+    // ones nobody came back for in a day go. Also the old staging location.
+    remove_leftovers(&downloads_dir(&app), "pl", 86400).await;
     if first {
-        remove_leftovers(&format!("{}/_playlist_downloads", crate::serve::staging_dir(&app)), "pl").await;
+        remove_leftovers(&format!("{}/_playlist_downloads", crate::serve::staging_dir(&app)), "pl", 86400).await;
     }
     let due = app
         .db
@@ -1415,6 +1499,28 @@ mod tests {
         // Subcategory added and one removed; a hand-added one ("Mine") stays.
         let (_, _, s) = placement_diff((Some(1), &[], &subs), &[1], &[1], &["Season 1".into()], &["Season 2".into()]);
         assert_eq!(s, Some((vec![51], vec!["Season 2".to_string()])));
+    }
+
+    #[test]
+    fn download_output_and_errors() {
+        let ok_path = std::env::temp_dir().join(format!("nyx-pl-test-{}.mp4", std::process::id()));
+        std::fs::write(&ok_path, "x").unwrap();
+        let out = format!("nyxsize=2776012757\nnyxpath={}\nnyxage=18\nnyxtitle=Some Video\n", ok_path.display());
+        let d = parse_output(&out, 1 << 40).unwrap();
+        assert!(d.adult);
+        assert_eq!(d.title.as_deref(), Some("Some Video"));
+        let _ = std::fs::remove_file(&ok_path);
+        // Skipped by --max-filesize: only the size line.
+        let e = parse_output("nyxsize=2776012757\n", 2147483648).err().unwrap();
+        assert!(too_large(&e) && permanent(&e), "{e}");
+        assert!(e.contains("2.59 GB") && e.contains("2.00 GB"), "{e}");
+        assert_eq!(parse_output("nyxsize=NA\n", 2147483648).err().unwrap(), "The download came back empty.");
+        assert!(fragment_error("Unable to download video: [Errno 2] No such file or directory: '/data/x/_playlist_downloads/pl12_-WXJX2ci6VM.mp4.part-Frag379'"));
+        assert!(fragment_error("Did not get any data blocks"));
+        assert!(!fragment_error("HTTP Error 403: Forbidden"));
+        assert_ne!(variant_tag(false, FORMAT), variant_tag(true, FORMAT));
+        assert_ne!(variant_tag(false, FORMAT), variant_tag(false, FORMAT_720));
+        assert_eq!(variant_tag(false, FORMAT), "");
     }
 
     #[test]

@@ -177,7 +177,13 @@ pub async fn save_to_disk(uploads_dir: &str, sha256: &str, ext: &str, source_pat
         }
         return Ok(Stored { storage_path: rel, duplicate: true });
     }
-    let root = hot_root().unwrap_or_else(crate::storage::pick_root);
+    // Big originals (over GALLERY_LARGE_FILE_BYTES) go to the large root
+    // (the terabyte store); the rest to the hot tier or the emptiest drive.
+    let size = match source_path {
+        Some(src) => tokio::fs::metadata(src).await.map(|m| m.len()).unwrap_or(0),
+        None => content.map_or(0, |c| c.len() as u64),
+    };
+    let root = if size > crate::storage::large().0 { crate::storage::root_for_size(size) } else { hot_root().unwrap_or_else(|| crate::storage::root_for_size(size)) };
     let full_dir = format!("{root}/{rel_dir}");
     let full = format!("{root}/{rel}");
     tokio::fs::create_dir_all(&full_dir).await.map_err(|e| format!("Could not create storage dir: {e}"))?;

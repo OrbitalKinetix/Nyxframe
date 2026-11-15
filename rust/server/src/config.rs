@@ -38,6 +38,10 @@ pub struct Settings {
     pub hot_dir: String,
     /// More drives for stored media + big caches (see storage.rs).
     pub extra_roots: Vec<String>,
+    /// Originals bigger than this go to `large_file_root` (see storage.rs).
+    pub large_file_bytes: i64,
+    /// Root for big originals; empty = the last extra root (the terabyte store).
+    pub large_file_root: String,
     pub hot_max_gb: i64,
     pub hot_min_free_gb: i64,
     pub storage_backend: String,
@@ -110,6 +114,8 @@ impl Settings {
             uploads_dir: env_or("GALLERY_UPLOADS_DIR", "../uploads").trim_end_matches('/').to_string(),
             hot_dir: env_or("GALLERY_HOT_DIR", "").trim_end_matches('/').to_string(),
             extra_roots: env_csv("GALLERY_EXTRA_ROOTS"),
+            large_file_bytes: env_i("GALLERY_LARGE_FILE_BYTES", 2 * 1024 * 1024 * 1024).max(1),
+            large_file_root: env_or("GALLERY_LARGE_FILE_ROOT", "").trim_end_matches('/').to_string(),
             hot_max_gb: env_i("GALLERY_HOT_MAX_GB", 25).max(1),
             hot_min_free_gb: env_i("GALLERY_HOT_MIN_FREE_GB", 15).max(1),
             storage_backend: env_or("GALLERY_STORAGE_BACKEND", "database"),

@@ -484,11 +484,63 @@ async fn orphan_sweep(app: AppRef) -> Option<Value> {
     Some(json!({ "removed": removed, "freed_bytes": freed }))
 }
 
+/// Originals over the large-file size that live on another root move to
+/// the large root (at most `budget` bytes a pass, keeping the large root
+/// over the pool floor). Runs on a blocking thread with idle IO priority.
+fn move_large_originals(space: &[(String, u64, u64)], budget: u64) -> (u64, u64) {
+    let (threshold, Some(large)) = crate::storage::large() else { return (0, 0) };
+    let Some(mut room) = space.iter().find(|(r, _, _)| *r == large).map(|(_, a, _)| a.saturating_sub(10 * 1024 * 1024 * 1024)) else { return (0, 0) };
+    let (mut moved, mut bytes) = (0u64, 0u64);
+    for (root, _, _) in space.iter().filter(|(r, _, _)| *r != large) {
+        let Ok(shards) = std::fs::read_dir(format!("{root}/media")) else { continue };
+        for shard in shards.flatten().filter(|e| e.path().is_dir()) {
+            let Ok(files) = std::fs::read_dir(shard.path()) else { continue };
+            for f in files.flatten() {
+                let name = f.file_name().to_string_lossy().to_string();
+                if name.contains(".tmp.") || name.ends_with(".moving") {
+                    continue;
+                }
+                let Ok(meta) = f.metadata() else { continue };
+                let size = meta.len();
+                if !meta.is_file() || size <= threshold {
+                    continue;
+                }
+                if bytes + size > budget || size > room {
+                    return (moved, bytes);
+                }
+                let rel = format!("media/{}/{name}", shard.file_name().to_string_lossy());
+                let dst = format!("{large}/{rel}");
+                let src = f.path().to_string_lossy().to_string();
+                if std::path::Path::new(&dst).exists() {
+                    // Same content already there (files are named by sha256).
+                    let _ = std::fs::remove_file(&src);
+                    continue;
+                }
+                match crate::storage::move_file(&src, &dst) {
+                    Ok(b) => {
+                        println!("[nyxframe] storage: moved large original {rel} ({b} bytes) to {large}");
+                        moved += 1;
+                        bytes += b;
+                        room = room.saturating_sub(b);
+                    }
+                    Err(e) => {
+                        eprintln!("[nyxframe] storage: moving large original {rel}: {e}");
+                        return (moved, bytes);
+                    }
+                }
+            }
+        }
+    }
+    (moved, bytes)
+}
+
 /// Storage pool balance (storage.rs): when a drive drops under LOW free,
 /// move its least-recently-watched finished HLS renditions to the drive
 /// with the most room until it is back over HIGH (max 30 GB per pass).
 /// Renditions being written (.pid / .pending) or watched in the last
-/// 10 minutes stay put. Originals never move.
+/// 10 minutes stay put. Originals over the large-file size that sit on
+/// another drive move to the large root (storage::large); no other
+/// originals move.
 async fn rebalance(app: AppRef) -> Option<Value> {
     const LOW: f64 = 0.15;
     const HIGH: f64 = 0.20;
@@ -509,6 +561,7 @@ async fn rebalance(app: AppRef) -> Option<Value> {
         }
         let _restore = Restore;
         let (mut moved, mut bytes) = (0u64, 0u64);
+        let (big_moved, big_bytes) = move_large_originals(&space, MAX_PASS);
         for (src_root, avail, total) in &space {
             if *total == 0 || (*avail as f64) / (*total as f64) >= LOW {
                 continue;
@@ -571,13 +624,13 @@ async fn rebalance(app: AppRef) -> Option<Value> {
             }
             bytes += done;
         }
-        (moved > 0).then_some((moved, bytes))
+        (moved > 0 || big_moved > 0).then_some((moved, bytes, big_moved, big_bytes))
     })
     .await
     .ok()
     .flatten()?;
-    println!("[nyxframe] storage rebalance: moved {} rendition(s), {} bytes", res.0, res.1);
-    Some(json!({ "moved": res.0, "bytes": res.1 }))
+    println!("[nyxframe] storage rebalance: moved {} rendition(s), {} bytes; {} large original(s), {} bytes", res.0, res.1, res.2, res.3);
+    Some(json!({ "moved": res.0, "bytes": res.1, "large_originals": res.2, "large_original_bytes": res.3 }))
 }
 
 async fn expiry_sweep(app: AppRef) -> Option<Value> {

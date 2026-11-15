@@ -276,6 +276,7 @@ async fn main() -> anyhow::Result<()> {
     let app = app::App::new(settings);
     // Fast-disk tier: new originals land here and are read from here first.
     storage::init(&app.settings.uploads_dir, &app.settings.extra_roots);
+    storage::init_large(app.settings.large_file_bytes as u64, &app.settings.large_file_root);
     if !app.settings.hot_dir.is_empty() {
         let _ = std::fs::create_dir_all(format!("{}/staging", app.settings.hot_dir));
         media_files::set_hot_root(Some(app.settings.hot_dir.clone()));
