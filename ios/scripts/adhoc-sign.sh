@@ -21,13 +21,15 @@ EXT_ENT="${3:-$2}"
 
 sign() { codesign --force --sign - --timestamp=none --generate-entitlement-der "$@"; }
 
-# Per-extension entitlements file when the repo has one next to the
-# extension's sources (<Name>.entitlements anywhere under ios/), else the
-# shared extension file.
+# Per-extension ad-hoc entitlements (scripts/adhoc/<Name>.adhoc.entitlements)
+# when there is one, else the shared extension file. Only files in
+# scripts/adhoc are used: the targets' own .entitlements can carry push,
+# HealthKit, CarPlay and other paid entitlements that make a free-Apple-ID
+# install fail, so an ad-hoc IPA embeds App Groups only.
 ent_for() {
   name=$(basename "$1"); name="${name%.*}"
-  found=$(find "$(dirname "$0")/.." -name "$name.entitlements" -not -path "*/build/*" 2>/dev/null | head -1)
-  echo "${found:-$EXT_ENT}"
+  own="$(dirname "$0")/adhoc/$name.adhoc.entitlements"
+  if [ -f "$own" ]; then echo "$own"; else echo "$EXT_ENT"; fi
 }
 
 sign_bundle_inner() {

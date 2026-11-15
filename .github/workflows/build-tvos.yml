@@ -165,7 +165,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NyxframeTV-unsigned-ipa
+          name: NyxframeTV-ipa
           path: ios/build/${{ env.IPA_NAME }}
           retention-days: 14
 
