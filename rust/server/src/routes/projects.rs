@@ -135,9 +135,9 @@ pub async fn altstore(req: Req) -> R<Reply> {
             "version": version, "date": date, "downloadURL": download, "size": size,
             "localizedDescription": match &build { Some(b) => format!("Build {b}"), None => format!("Version {version}") },
         });
-        if let Some(b) = &build {
-            v["buildVersion"] = Value::String(b.clone());
-        }
+        // No `buildVersion`: the mirror's build number is the CI run number, not the IPA's
+        // CFBundleVersion, and SideStore refuses to install when the two differ
+        // ("does not match the build number specified by the source").
         if let Some(os) = min_os {
             v["minOSVersion"] = Value::String(os.to_string());
         }
