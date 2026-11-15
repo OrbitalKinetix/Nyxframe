@@ -16,6 +16,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Continue building after errors
+        # No fail-fast: xcodebuild keeps compiling after the first error so one
+        # run reports every error (read them all from the log / xcodebuild-log).
+        run: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+
       - name: Select Xcode
         run: |
           XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)

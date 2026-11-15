@@ -31,6 +31,10 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
+      - name: Continue building after errors
+        # No fail-fast: xcodebuild keeps compiling after the first error so one
+        # run reports every error (read them all from the log / xcodebuild-log).
+        run: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
 
       - name: Extract version from tag
         id: version
@@ -186,7 +190,7 @@ jobs:
           fi
           if grep -q "error:" /tmp/xcodebuild.log; then
             echo "--- Compiler errors ---"
-            grep "error:" /tmp/xcodebuild.log | head -30
+            grep "error:" /tmp/xcodebuild.log | sort -u
           fi
           APP=$(find build/ImageGallery.xcarchive -name "*.app" | head -1)
           if [ -z "$APP" ]; then
@@ -295,7 +299,7 @@ jobs:
           TV_APP=$(find build/NyxframeTV.xcarchive -name "*.app" | head -1)
           if [ -z "$TV_APP" ] || [ ! -f "$TV_APP/Assets.car" ]; then
             echo "::warning::tvOS archive failed -- releasing without the Apple TV IPA"
-            grep "error:" /tmp/xcodebuild-tvos.log | head -30 || tail -30 /tmp/xcodebuild-tvos.log
+            grep "error:" /tmp/xcodebuild-tvos.log | sort -u || tail -30 /tmp/xcodebuild-tvos.log
             exit 1
           fi
           TV_IPA="NyxframeTV-${VERSION}.ipa"

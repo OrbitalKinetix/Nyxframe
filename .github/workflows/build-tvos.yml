@@ -33,6 +33,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Continue building after errors
+        # No fail-fast: xcodebuild keeps compiling after the first error so one
+        # run reports every error (read them all from the log / xcodebuild-log).
+        run: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
 
       - name: Select Xcode
         run: |
@@ -127,7 +131,7 @@ jobs:
             SKIP_INSTALL=NO 2>&1 | tee /tmp/xcodebuild-tvos.log | tail -20
           if grep -q "error:" /tmp/xcodebuild-tvos.log; then
             echo "--- Compiler errors ---"
-            grep "error:" /tmp/xcodebuild-tvos.log | head -40
+            grep "error:" /tmp/xcodebuild-tvos.log | sort -u
             exit 1
           fi
           APP=$(find build/NyxframeTV.xcarchive -name "*.app" | head -1)

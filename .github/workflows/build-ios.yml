@@ -27,6 +27,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Continue building after errors
+        # No fail-fast: xcodebuild keeps compiling after the first error so one
+        # run reports every error (read them all from the log / xcodebuild-log).
+        run: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
 
       - name: Select Xcode
         run: |
@@ -80,7 +84,7 @@ jobs:
             2>&1 | tee /tmp/xcodebuild-tests.log | tail -20
           if grep -q "error:" /tmp/xcodebuild-tests.log; then
             echo "--- Compiler errors (tests) ---"
-            grep "error:" /tmp/xcodebuild-tests.log | head -30
+            grep "error:" /tmp/xcodebuild-tests.log | sort -u
             exit 1
           fi
 
@@ -100,7 +104,7 @@ jobs:
             SKIP_INSTALL=NO 2>&1 | tee /tmp/xcodebuild.log | tail -20
           if grep -q "error:" /tmp/xcodebuild.log; then
             echo "--- Compiler errors ---"
-            grep "error:" /tmp/xcodebuild.log | head -30
+            grep "error:" /tmp/xcodebuild.log | sort -u
           fi
           APP=$(find build/ImageGallery.xcarchive -name "*.app" | head -1)
           if [ -z "$APP" ]; then
