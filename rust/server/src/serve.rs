@@ -421,12 +421,16 @@ async fn file_response(req: Req, id: i64, download: bool, quality: Option<String
         return file_reply(&req, &src, &mime, &[("Content-Disposition", attachment(&name)), ("Cache-Control", "private, max-age=0, no-cache".into())], false).await;
     }
     let q = video::normalize_quality(quality.as_deref());
+    // Shared caches may keep only plain public posts; private, unlisted,
+    // 18+ and expiring ones stay in the viewer's own cache.
+    let shareable = item.s("visibility").as_deref() == Some("public") && !tobool(item.get("is_adult")) && item["expires_at"].is_null();
+    let cc = if shareable { "public, max-age=86400" } else { "private, max-age=86400" };
     if item.s("media_kind").as_deref() == Some("video") && q != "original" {
         if let Some(t) = video::ensure_quality_cache(&app, id, &item, &q, &src).await {
-            return file_reply(&req, &t, "video/mp4", &[("Cache-Control", "public, max-age=86400".into()), ("X-Video-Quality", q), ("X-Video-Codec", "h264/aac".into())], true).await;
+            return file_reply(&req, &t, "video/mp4", &[("Cache-Control", cc.into()), ("X-Video-Quality", q), ("X-Video-Codec", "h264/aac".into())], true).await;
         }
     }
-    file_reply(&req, &src, &mime, &[("Cache-Control", "public, max-age=86400".into())], true).await
+    file_reply(&req, &src, &mime, &[("Cache-Control", cc.into())], true).await
 }
 
 /// serve_media_bytes_response's order: private, downloads-disabled, then 18+.

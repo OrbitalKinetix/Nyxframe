@@ -269,7 +269,7 @@ pub async fn fetch_by_id(req: &Req, media_id: i64, viewer: Option<i64>) -> Optio
     let vt = q.bind(vtext);
     let id = q.bind(media_id);
     let sql = format!(
-        "{}, m.youtube_video_id, m.custom_thumb_path, m.deleted_at, m.publish_at {FROM_JOINS} WHERE m.id = {id}",
+        "{}, m.youtube_video_id, m.custom_thumb_path, m.deleted_at, m.publish_at, m.expires_at {FROM_JOINS} WHERE m.id = {id}",
         select_cols(&vt)
     );
     let mut row = req.app.db.opt(&sql, &q.params).await?;

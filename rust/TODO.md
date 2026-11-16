@@ -2,6 +2,11 @@
 
 Updated 2026-11-15.
 
+## Done (2026-11-15) — security pass (see ~/Projects/SECURITY-AUDIT.md)
+- `http::client_ip`: from trusted proxies use `CF-Connecting-IP`, else the LAST X-Forwarded-For hop
+  (the first hop is client-controlled, which let anyone dodge per-IP limits like register 10/h).
+- Original/quality file responses: `Cache-Control: private` unless the post is public, not 18+, not expiring.
+
 ## Done — failed playlist imports + big files on the terabyte (2026-11-15)
 Two of 200 imported videos had failed:
 - Palu n' Sora "Series 1 Commentary" (6 h): the 1080p file is 2.78 GB, over the 2 GB cap -> "larger than the upload

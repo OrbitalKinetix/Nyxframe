@@ -89,13 +89,20 @@ fn ip_in_cidr(ip: &IpAddr, cidr: &str) -> bool {
     }
 }
 
-/// X-Forwarded-For is honored only from a trusted proxy peer.
+/// Forwarding headers are honored only from a trusted proxy peer. Behind
+/// Cloudflare, `CF-Connecting-IP` is the visitor (Cloudflare overwrites it);
+/// otherwise the LAST X-Forwarded-For hop, the one our proxy appended. The
+/// first hop is whatever the client sent, so it never counts.
 pub fn client_ip(app: &App, headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     let Some(peer) = peer else { return "unknown".into() };
     let ip = peer.ip().to_canonical();
     if app.settings.trusted_proxy_cidrs.iter().any(|c| ip_in_cidr(&ip, c)) {
-        if let Some(x) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).map(str::trim).filter(|v| !v.is_empty()) {
-            return x.to_string();
+        let valid = |v: &str| v.trim().parse::<std::net::IpAddr>().ok().map(|a| a.to_canonical().to_string());
+        if let Some(x) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()).and_then(valid) {
+            return x;
+        }
+        if let Some(x) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').map(str::trim).find(|s| !s.is_empty())).and_then(valid) {
+            return x;
         }
     }
     ip.to_string()
