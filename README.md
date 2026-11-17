@@ -4,9 +4,9 @@ A self-hosted site for watching and sharing videos and art, with native iPhone a
 
 Everything runs on Rust:
 
-- **`rust/server`** (crate `nyxframe`): the web server. It serves the JSON API, the website (server-rendered with maud, plus `static/site.js` and `static/app.js`), streaming (HLS with VAAPI encodes), uploads, background jobs, RSS and web push. Postgres holds all data.
+- **`rust/server`** (crate `nyxframe`): the web server. It serves the JSON API, the website (server-rendered with maud), streaming (HLS with VAAPI encodes), uploads, background jobs, RSS and web push. Postgres holds all data.
 - **`rust/core`** (crate `nyxframe-core`): the app core shared by the iOS and tvOS apps through UniFFI (Swift module `NyxframeCore`). It owns sign-in state and every network call the apps make.
-- **`rust/nocturne-web`**: the browser side of the Nocturne features (player add-ons, watch parties, Night Gallery, share menu, constellation map) in Rust, built to WebAssembly with `nocturne-web/build.sh`.
+- **`rust/web`** (crate `nyxframe-web`): the website's whole browser side in Rust — every page's behaviour, the video player (Media Source streaming), uploads, settings, admin, watch parties, Night Gallery — built to WebAssembly with `web/build.sh` (output `server/static/web/`, embedded in the server). The only hand-written JavaScript left is the push service worker.
 - **`ios/`**: the SwiftUI apps (`ImageGallery` for iPhone, `NyxframeTV` for Apple TV). CI builds the Rust core into an XCFramework with `ios/scripts/build-core.sh` before building the apps.
 
 ## Website

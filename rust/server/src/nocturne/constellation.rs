@@ -5,7 +5,7 @@
 //! the sky doesn't reshuffle on every visit) and drawn as SVG by the server.
 
 use crate::http::{R, Reply, Req};
-use crate::pages::{Head, assets, signed_in};
+use crate::pages::{Head, layout, signed_in};
 use maud::html;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -373,7 +373,7 @@ pub async fn page(req: Req) -> R<Reply> {
         }
     };
     let head = Head { title: "Constellation map".into(), description: Some("Every tag on Nyxframe as a star map.".into()), image: None };
-    Ok(crate::pages::layout_with(&req, user.as_ref(), "", head, Some(assets::nocturne_boot()), body))
+    Ok(layout(&req, user.as_ref(), "", head, body))
 }
 
 #[cfg(test)]

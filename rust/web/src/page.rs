@@ -2,7 +2,7 @@
 //! constellation map's interactions, and Studio's look-alike deletes.
 
 use crate::dom::*;
-use crate::player::{CURRENT, open_clipper};
+use crate::addons::{CURRENT, open_clipper};
 use serde_json::json;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;

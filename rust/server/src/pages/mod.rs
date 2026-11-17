@@ -1,6 +1,6 @@
 //! The website (cinema layout), rendered by the server with maud. Pages call
-//! the same query functions and handlers as the JSON API; static/site.js and
-//! static/app.js add the interactive parts on top.
+//! the same query functions and handlers as the JSON API; the Rust browser
+//! module (rust/web, WebAssembly) adds the interactive parts on top.
 
 pub mod admin;
 pub mod assets;
@@ -99,7 +99,7 @@ pub async fn search_c(req: Req) -> R<Reply> {
     anon_cached(req, 20, search).await
 }
 
-/// Page data for app.js, embedded as JSON (escaped so it can't close the tag).
+/// Page data for the browser module, embedded as JSON (escaped so it can't close the tag).
 pub fn boot(v: &Value) -> Markup {
     let raw = v.to_string().replace("</", "<\\/");
     html! { script #boot type="application/json" { (maud::PreEscaped(raw)) } }
@@ -246,7 +246,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                 link rel="preload" as="font" type="font/woff2" crossorigin href=(assets::url("inter.woff2"));
                 link rel="stylesheet" href=(assets::url("site.css"));
                 // Instant navigation: Chromium fetches a page when the pointer
-                // rests on its link (site.js does the same for other browsers).
+                // rests on its link (the browser module does the same for other browsers).
                 script type="speculationrules" { (maud::PreEscaped(SPECULATION_RULES)) }
                 @if !look.vars.is_empty() { style #look { (maud::PreEscaped(format!(":root{{{}}}", look.declarations()))) } }
                 @if let Some(c) = &own_css { style #own-css { (maud::PreEscaped(c)) } }
@@ -313,13 +313,12 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                     a href="/night-gallery" data-no-prefetch { "Night Gallery" }
                     a href="/feed.xml" { "RSS" }
                 }
-                script src=(assets::url("site.js")) defer {}
-                script src=(assets::url("app.js")) defer {}
+                (assets::web_boot())
             }
         }
     };
     // A prefetched page may be reused for 10 s: Chromium keeps speculation
-    // prefetches in its own cache, but Firefox/Safari (site.js hover
+    // prefetches in its own cache, but Firefox/Safari (the module's hover
     // prefetch) only get the click from the HTTP cache.
     Reply::html(page.into_string()).header("Cache-Control", page_cache_control(req))
 }
@@ -633,7 +632,6 @@ pub async fn watch(req: Req) -> R<Reply> {
                     div #nyx-player data-config=(cfg.to_string()) {
                         @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; }
                     }
-                    script type="module" { (maud::PreEscaped(format!("import {{ NyxPlayer }} from '{}'; const el = document.getElementById('nyx-player'); window.nyxPlayer = new NyxPlayer(el, JSON.parse(el.dataset.config));", assets::url("nyx-player.js")))) }
                 } @else {
                     img #stage-image src=(item.s("preview_url").map(|p| crate::util::append_query(&p, "size", "detail")).unwrap_or_default()) alt=(title_of(&item)) data-full=[item.s("url")] title="Click to view full size";
                 }
@@ -785,7 +783,7 @@ pub async fn watch(req: Req) -> R<Reply> {
         }
     };
     let head = Head { title: title_of(&item), description: item.s("description").map(|d| cut(&d, 200)).or(Some(format!("Shared by @{} on Nyxframe", s(&item, "username")))), image: if locked { None } else { poster } };
-    let extra = maud::html! { (crate::nocturne::embed::head_tags(&req.origin(), &item, embeddable && !locked)) (assets::nocturne_boot()) };
+    let extra = crate::nocturne::embed::head_tags(&req.origin(), &item, embeddable && !locked);
     Ok(layout_with(&req, user.as_ref(), "", head, Some(extra), body))
 }
 

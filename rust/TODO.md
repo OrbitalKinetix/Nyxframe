@@ -21,7 +21,8 @@ Ten new features, every line of new code in Rust (server: `server/src/nocturne/`
 - [ ] Palette search could match any palette colour (today `/search?color=` matches the dominant colour)
 - [ ] Party rooms are in memory: a server restart ends them (fine for now; persist if parties get used a lot)
 - [ ] Clip cutting is CPU (libx264); move to the VAAPI slots if clips get popular
-- [ ] Port the remaining legacy JS (site.js, app.js, nyx-player.js) to Rust/WASM (CLAUDE.md: Rust-exclusive); nyx-player.js only got the small hooks that build the Rust `Player`
+- [x] Ported the legacy JS (site.js, app.js, nyx-player.js) and the player-web / site-web crates to the `web` crate
+      (2026-11-16, see web/TODO.md). Only the push service worker is still JS (browsers require it)
 
 ## Done (2026-11-15) — security pass (see ~/Projects/SECURITY-AUDIT.md)
 - `http::client_ip`: from trusted proxies use `CF-Connecting-IP`, else the LAST X-Forwarded-For hop

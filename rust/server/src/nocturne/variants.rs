@@ -9,7 +9,7 @@
 
 use crate::db::J;
 use crate::http::{R, Reply, Req};
-use crate::pages::{Head, signed_in, title_of};
+use crate::pages::{Head, layout, signed_in, title_of};
 use crate::util::tobool;
 use maud::html;
 use serde_json::{Value, json};
@@ -216,7 +216,7 @@ pub async fn page(req: Req) -> R<Reply> {
             }
         }
     };
-    Ok(crate::pages::layout_with(&req, Some(&user), "/studio", Head::t("Look-alikes"), Some(crate::pages::assets::nocturne_boot()), body))
+    Ok(layout(&req, Some(&user), "/studio", Head::t("Look-alikes"), body))
 }
 
 #[cfg(test)]

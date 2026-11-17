@@ -1,6 +1,6 @@
 //! Settings: profile, account and security, privacy, notifications,
 //! playback, integrations and developer tools. Each card is its own form;
-//! app.js sends it to the matching /api/me endpoint.
+//! the browser module sends it to the matching /api/me endpoint.
 
 use super::{Head, api, boot, icon, layout, s, signed_in};
 use crate::db::J;

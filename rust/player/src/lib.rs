@@ -1,7 +1,7 @@
 //! Nyxframe's video player engine.
 //!
 //! Everything a player decides, in one place, shared by the website
-//! (compiled to WebAssembly in `player-web`) and the iOS/tvOS apps (through
+//! (compiled to WebAssembly in `web`) and the iOS/tvOS apps (through
 //! `nyxframe-core`):
 //!
 //! - [`m3u8`]: master and media playlists (including ones still growing

@@ -1,5 +1,5 @@
 //! Admin console (site owner only). The overview is rendered here; the other
-//! tabs load from the /api/admin endpoints in app.js.
+//! tabs load from the /api/admin endpoints in the browser module (rust/web).
 
 use super::{Head, api, boot, compact, icon, layout, not_found, signed_in};
 use crate::app::is_site_owner;

@@ -1,5 +1,5 @@
 //! Upload-form rules, shared by the server (which enforces them) and the
-//! website (compiled to WebAssembly in `site-web`, so the form can apply
+//! website (compiled to WebAssembly in `web`, so the form can apply
 //! the same rules while someone types).
 //!
 //! - [`title_from_filename`]: a clean title prefill from a file's name.

@@ -26,7 +26,9 @@ jobs:
 
       - name: Build and test the server and the app core
         working-directory: rust
-        run: cargo test -q -p nyxframe -p nyxframe-core -p nyxframe-player
+        run: cargo test -q --no-fail-fast -p nyxframe -p nyxframe-core -p nyxframe-player -p nyxframe-forms -p nyxframe-web
 
-      - name: Check the site scripts parse
-        run: for f in rust/server/static/*.js rust/server/static/public/*.js rust/server/static/player/*.js; do node --check "$f"; done
+      # The site's browser side is Rust (rust/web); the only hand-written
+      # script left is the push service worker.
+      - name: Check the service worker parses
+        run: node --check rust/server/static/public/service-worker.js

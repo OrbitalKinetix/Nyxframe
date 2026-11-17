@@ -38,20 +38,77 @@ pub fn qall_in(root: &Element, sel: &str) -> Vec<Element> {
 
 /// Adds a listener for the page's lifetime.
 pub fn on(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnMut(Event) + 'static) {
-    let c = Closure::<dyn FnMut(Event)>::new(f);
-    let _ = t.as_ref().add_event_listener_with_callback(ev, c.as_ref().unchecked_ref());
+    on_dyn(t.as_ref(), ev, Box::new(f), false);
+}
+
+// The helpers box first and register through one non-generic function, so
+// the module doesn't carry a copy of the registration code per listener.
+fn on_dyn(t: &EventTarget, ev: &str, f: Box<dyn FnMut(Event)>, capture: bool) {
+    let c = Closure::wrap(f);
+    let _ = t.add_event_listener_with_callback_and_bool(ev, c.as_ref().unchecked_ref(), capture);
     c.forget();
+}
+
+fn listen_opts(t: &EventTarget, ev: &str, f: Box<dyn FnMut(Event)>, opts: &js_sys::Object) {
+    let c = Closure::wrap(f);
+    let add = js_sys::Reflect::get(t, &"addEventListener".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    if let Some(add) = add {
+        let _ = add.call3(t, &ev.into(), c.as_ref(), opts);
+    }
+    c.forget();
+}
+
+/// A capture-phase listener for the page's lifetime.
+pub fn on_capture(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnMut(Event) + 'static) {
+    on_dyn(t.as_ref(), ev, Box::new(f), true);
+}
+
+/// A passive listener (scroll/touch) for the page's lifetime.
+pub fn on_passive(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnMut(Event) + 'static) {
+    let o = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&o, &"passive".into(), &JsValue::TRUE);
+    listen_opts(t.as_ref(), ev, Box::new(f), &o);
+}
+
+/// A listener that runs once.
+pub fn once(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnOnce(Event) + 'static) {
+    let o = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&o, &"once".into(), &JsValue::TRUE);
+    let mut f = Some(f);
+    listen_opts(t.as_ref(), ev, Box::new(move |e| {
+        if let Some(f) = f.take() {
+            f(e);
+        }
+    }), &o);
 }
 
 /// Runs `f` every `ms` milliseconds for the page's lifetime.
 pub fn every(ms: i32, f: impl FnMut() + 'static) {
-    let c = Closure::<dyn FnMut()>::new(f);
-    let _ = win().set_interval_with_callback_and_timeout_and_arguments_0(c.as_ref().unchecked_ref(), ms);
+    every_handle(ms, f);
+}
+
+/// Runs `f` every `ms` ms; returns the handle for [`stop_every`].
+pub fn every_handle(ms: i32, f: impl FnMut() + 'static) -> i32 {
+    every_dyn(ms, Box::new(f))
+}
+
+fn every_dyn(ms: i32, f: Box<dyn FnMut()>) -> i32 {
+    let c = Closure::wrap(f);
+    let h = win().set_interval_with_callback_and_timeout_and_arguments_0(c.as_ref().unchecked_ref(), ms).unwrap_or(0);
     c.forget();
+    h
+}
+
+pub fn stop_every(handle: i32) {
+    win().clear_interval_with_handle(handle);
 }
 
 /// Runs `f` once after `ms`; returns the handle for [`cancel`].
 pub fn after(ms: i32, f: impl FnOnce() + 'static) -> i32 {
+    after_dyn(ms, Box::new(f))
+}
+
+fn after_dyn(ms: i32, f: Box<dyn FnOnce()>) -> i32 {
     let c = Closure::once_into_js(f);
     win().set_timeout_with_callback_and_timeout_and_arguments_0(c.unchecked_ref(), ms).unwrap_or(0)
 }
@@ -61,6 +118,10 @@ pub fn cancel(handle: i32) {
 }
 
 pub fn spawn(f: impl Future<Output = ()> + 'static) {
+    spawn_dyn(Box::pin(f));
+}
+
+fn spawn_dyn(f: std::pin::Pin<Box<dyn Future<Output = ()>>>) {
     wasm_bindgen_futures::spawn_local(f);
 }
 

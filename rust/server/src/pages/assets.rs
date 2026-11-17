@@ -41,36 +41,26 @@ static ASSETS: LazyLock<HashMap<&'static str, Asset>> = LazyLock::new(|| {
     let css = format!("{fonts}{}", include_str!("../../static/site.css"));
     add("site.css", css.into_bytes(), "text/css; charset=utf-8");
 
-    // Nocturne features: browser side in Rust (crate nocturne-web).
-    let noct_wasm = add("nyxframe_nocturne_web_bg.wasm", include_bytes!("../../static/nocturne/nyxframe_nocturne_web_bg.wasm").to_vec(), "application/wasm");
-    let noct_js = add("nyxframe_nocturne_web.js", include_bytes!("../../static/nocturne/nyxframe_nocturne_web.js").to_vec(), JS);
-    NOCTURNE.set((noct_js.clone(), noct_wasm.clone())).ok();
-    let wasm = add("nyxframe_player_web_bg.wasm", include_bytes!("../../static/player/nyxframe_player_web_bg.wasm").to_vec(), "application/wasm");
-    let engine = add("nyxframe_player_web.js", include_bytes!("../../static/player/nyxframe_player_web.js").to_vec(), JS);
-    let player = include_str!("../../static/player/nyx-player.js").replace("__ENGINE_JS__", &engine).replace("__ENGINE_WASM__", &wasm).replace("__NOCTURNE_JS__", &noct_js).replace("__NOCTURNE_WASM__", &noct_wasm);
-    let player = add("nyx-player.js", player.into_bytes(), JS);
-    let forms_wasm = add("nyxframe_site_web_bg.wasm", include_bytes!("../../static/site/nyxframe_site_web_bg.wasm").to_vec(), "application/wasm");
-    let forms_js = add("nyxframe_site_web.js", include_bytes!("../../static/site/nyxframe_site_web.js").to_vec(), JS);
-    let fill = |src: &str| src.replace("__PLAYER_JS__", &player).replace("__FORMS_JS__", &forms_js).replace("__FORMS_WASM__", &forms_wasm);
-    let site_js = fill(include_str!("../../static/site.js"));
-    add("site.js", site_js.into_bytes(), JS);
-    let app_js = fill(include_str!("../../static/app.js"));
-    add("app.js", app_js.into_bytes(), JS);
+    // The whole browser side: Rust compiled to WebAssembly (crate
+    // nyxframe-web) and wasm-bindgen's loader for it.
+    let web_wasm = add("nyxframe_web_bg.wasm", include_bytes!("../../static/web/nyxframe_web_bg.wasm").to_vec(), "application/wasm");
+    let web_js = add("nyxframe_web.js", include_bytes!("../../static/web/nyxframe_web.js").to_vec(), JS);
+    WEB.set((web_js, web_wasm)).ok();
     m
 });
 
-static NOCTURNE: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+static WEB: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
 
-/// The one-line loader that starts the Nocturne WebAssembly module on a
-/// page (wasm-bindgen's generated JS instantiates it; everything else is
-/// Rust: `rust/nocturne-web`).
-pub fn nocturne_boot() -> maud::Markup {
+/// The page's one script: loads the Rust module (`rust/web`) and starts it.
+/// The module and its wasm are preloaded so they download alongside the CSS.
+pub fn web_boot() -> maud::Markup {
     LazyLock::force(&ASSETS);
-    let (js, wasm) = NOCTURNE.get().cloned().unwrap_or_default();
-    // One shared start-up promise: the page and the player must never
-    // instantiate the module twice (two instances would split its object
-    // table and break whichever started first).
-    maud::html! { script type="module" { (maud::PreEscaped(format!("(window.__nyxNocturne ??= import('{js}').then(async (m) => {{ await m.default({{ module_or_path: '{wasm}' }}); return m; }})).then((m) => m.boot());"))) } }
+    let (js, wasm) = WEB.get().cloned().unwrap_or_default();
+    maud::html! {
+        link rel="modulepreload" href=(js);
+        link rel="preload" as="fetch" type="application/wasm" crossorigin href=(wasm);
+        script type="module" { (maud::PreEscaped(format!("import init, {{ boot }} from '{js}'; init({{ module_or_path: '{wasm}' }}).then(boot);"))) }
+    }
 }
 
 // ---- icons ----------------------------------------------------------------------------------------

@@ -11,7 +11,7 @@ use crate::http::{R, Reply, Req};
 use crate::pages::{assets, title_of};
 use crate::routes::browse::{MediaFilter, query_media};
 use crate::util::tobool;
-use maud::{DOCTYPE, PreEscaped, html};
+use maud::{DOCTYPE, html};
 use serde_json::{Value, json};
 
 /// Most pictures in one deck.
@@ -241,7 +241,7 @@ pub async fn page(req: Req) -> R<Reply> {
                 link rel="icon" href=(assets::url("favicon.svg")) type="image/svg+xml";
                 link rel="stylesheet" href=(assets::url("site.css"));
             }
-            body.nightgallery data-query=(qs) data-back=(back) data-player=(assets::url("nyx-player.js")) {
+            body.nightgallery data-query=(qs) data-back=(back) {
                 div.ng-stage {}
                 div.ng-caption { span.ng-kicker {} b.ng-title {} span.ng-who {} }
                 div.ng-clock { b.ng-time {} span.ng-date {} span.ng-moon {} }
@@ -257,8 +257,7 @@ pub async fn page(req: Req) -> R<Reply> {
                     button.ng-btn data-ng="full" title="Full screen (F)" { "⛶" }
                 }
                 div.ng-empty hidden { p { "Nothing to show here yet." } a href=(back) { "Go back" } }
-                (assets::nocturne_boot())
-                script type="module" { (PreEscaped(format!("import('{}').then((m) => m.startMusic()).catch(() => {{}});", assets::url("nyx-player.js")))) }
+                (assets::web_boot())
             }
         }
     };

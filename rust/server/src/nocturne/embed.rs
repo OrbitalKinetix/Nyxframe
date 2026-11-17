@@ -10,7 +10,7 @@ use crate::http::{R, Reply, Req};
 use crate::media::fetch_by_id;
 use crate::pages::{assets, s, title_of};
 use crate::util::tobool;
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Markup, html};
 use serde_json::{Value, json};
 
 /// Public, published, not 18+, not deleted.
@@ -39,7 +39,7 @@ fn shell(title: &str, body: Markup) -> String {
                 title { (title) " · Nyxframe" }
                 link rel="stylesheet" href=(assets::url("site.css"));
             }
-            body.embed { (body) }
+            body.embed { (body) (assets::web_boot()) }
         }
     }
     .into_string()
@@ -65,7 +65,6 @@ pub async fn page(req: Req) -> R<Reply> {
             @let poster = item.s("thumb_url").map(|t| crate::pages::big(&t, "1440"));
             @let cfg = json!({ "id": id, "qs": "", "poster": poster, "start": start, "title": title, "creator": who, "direct": item.s("url"), "directPlay": tobool(item.get("direct_play")), "signedIn": false, "embed": true });
             div #nyx-player data-config=(cfg.to_string()) { @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; } }
-            script type="module" { (PreEscaped(format!("import {{ NyxPlayer }} from '{}'; const el = document.getElementById('nyx-player'); window.nyxPlayer = new NyxPlayer(el, JSON.parse(el.dataset.config));", assets::url("nyx-player.js")))) }
         } @else {
             img.embed-img src=(item.s("preview_url").map(|p| crate::util::append_query(&p, "size", "detail")).unwrap_or_default()) alt=(title);
         }

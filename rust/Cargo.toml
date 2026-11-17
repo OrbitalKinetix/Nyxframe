@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["server", "core", "player", "player-web", "forms", "site-web", "nocturne-web"]
+members = ["server", "core", "player", "forms", "web"]
 
 [profile.release]
 opt-level = 3
@@ -10,5 +10,5 @@ strip = true
 
 
 # The browser module: small beats fast (it only drives the page).
-[profile.release.package.nyxframe-nocturne-web]
-opt-level = "s"
+[profile.release.package.nyxframe-web]
+opt-level = "z"

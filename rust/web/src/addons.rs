@@ -1,7 +1,7 @@
-//! The player add-ons: replay heatmap (records this session and draws the
-//! site-wide map), comment moments on the seek bar, the scene strip, clip
-//! links (looping a range) and the clip maker. The website's player builds
-//! one `Player` and hands it the playback extras; everything else is here.
+//! The player's Nocturne add-ons: replay heatmap (records this session and
+//! draws the site-wide map), comment moments on the seek bar, the scene
+//! strip, clip links (looping a range) and the clip maker. `ui.rs` attaches
+//! them and hands over the playback extras.
 
 use crate::dom::*;
 use nyxframe_player::{clip, heat, policy};
@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
-use wasm_bindgen::prelude::*;
 use web_sys::{Element, HtmlElement, HtmlInputElement, HtmlVideoElement};
 
 const ICON_SCISSORS: &str = "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.1 7.5 20 18M8.1 16.5 20 6";
@@ -69,144 +68,134 @@ fn pops_on() -> bool {
     store_get("nyx.player.pops").as_deref() == Some("true")
 }
 
-#[wasm_bindgen]
-pub struct Player {
-    s: Rc<State>,
-}
-
-#[wasm_bindgen]
-impl Player {
-    /// `config` is the player's JSON options (id, qs, clip, downloads, embed).
-    #[wasm_bindgen(constructor)]
-    pub fn new(root: HtmlElement, video: HtmlVideoElement, config: &str) -> Player {
-        let cfg: Value = serde_json::from_str(config).unwrap_or_default();
-        let clip = cfg["clip"].as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?)));
-        let s = Rc::new(State {
-            root,
-            video,
-            id: cfg["id"].as_i64().unwrap_or(0),
-            qs: cfg["qs"].as_str().unwrap_or("").to_string(),
-            downloads: cfg["downloads"].as_bool().unwrap_or(false),
-            inner: RefCell::new(Inner { clip, ..Default::default() }),
-        });
-        let root_el: &Element = s.root.as_ref();
-        if let Some(bar) = qin(root_el, ".nyxp-bar") {
-            let _ = bar.insert_adjacent_html("afterbegin", r#"<svg class="nyxp-heat" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true" hidden><path/></svg>"#);
-            let _ = bar.insert_adjacent_html("beforeend", r#"<div class="nyxp-moments"></div>"#);
-            if let Some(span) = qin(&bar, ".nyxp-hover > span") {
-                let _ = span.insert_adjacent_html("beforebegin", r#"<b class="nyxp-mtext"></b>"#);
-            }
-            let st = s.clone();
-            on(&bar, "pointermove", move |e| hover(&st, &e));
-        }
-        let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-pops" aria-live="polite"></div><div class="nyxp-clipper" hidden></div>"#);
-        let st = s.clone();
-        on(&s.video, "timeupdate", move |_| tick(&st));
-        for ev in ["durationchange", "loadedmetadata"] {
-            let st = s.clone();
-            on(&s.video, ev, move |_| paint(&st));
-        }
-        if cfg["embed"].as_bool() == Some(true) {
-            // Embeds count a view on their first play (the page itself doesn't).
-            let id = s.id;
-            let done = Rc::new(std::cell::Cell::new(false));
-            on(&s.video, "play", move |_| {
-                if !done.replace(true) {
-                    spawn(async move {
-                        let _ = fetch_json("POST", &format!("/api/media/{id}/view"), None, false).await;
-                    });
-                }
-            });
+/// Adds the Nocturne parts to the page's player (built by `ui.rs`).
+pub fn attach(root: &HtmlElement, video: &HtmlVideoElement, cfg: &Value) -> Rc<State> {
+    let clip = cfg["clip"].as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?)));
+    let s = Rc::new(State {
+        root: root.clone(),
+        video: video.clone(),
+        id: cfg["id"].as_i64().unwrap_or(0),
+        qs: cfg["qs"].as_str().unwrap_or("").to_string(),
+        downloads: cfg["downloads"].as_bool().unwrap_or(false),
+        inner: RefCell::new(Inner { clip, ..Default::default() }),
+    });
+    let root_el: &Element = s.root.as_ref();
+    if let Some(bar) = qin(root_el, ".nyxp-bar") {
+        let _ = bar.insert_adjacent_html("afterbegin", r#"<svg class="nyxp-heat" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true" hidden><path/></svg>"#);
+        let _ = bar.insert_adjacent_html("beforeend", r#"<div class="nyxp-moments"></div>"#);
+        if let Some(span) = qin(&bar, ".nyxp-hover > span") {
+            let _ = span.insert_adjacent_html("beforebegin", r#"<b class="nyxp-mtext"></b>"#);
         }
         let st = s.clone();
-        on(&win(), "pagehide", move |_| send_heat(&st));
+        on(&bar, "pointermove", move |e| hover(&st, &e));
+    }
+    let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-pops" aria-live="polite"></div><div class="nyxp-clipper" hidden></div>"#);
+    let st = s.clone();
+    on(&s.video, "timeupdate", move |_| tick(&st));
+    for ev in ["durationchange", "loadedmetadata"] {
         let st = s.clone();
-        every(90_000, move || send_heat(&st));
-        if let Some((a, b)) = clip {
-            let st = s.clone();
-            let note = make("div", "nyxp-pop keep");
-            note.set_inner_html(&format!("Playing the clip {}–{} <button type=\"button\">Watch it all</button>", policy::format_time(a), policy::format_time(b)));
-            if let Some(btn) = qin(&note, "button") {
-                let n2 = note.clone();
-                on(&btn, "click", move |e| {
-                    e.stop_propagation();
-                    st.inner.borrow_mut().clip = None;
-                    paint_clip(&st);
-                    n2.remove();
+        on(&s.video, ev, move |_| paint(&st));
+    }
+    if cfg["embed"].as_bool() == Some(true) {
+        // Embeds count a view on their first play (the page itself doesn't).
+        let id = s.id;
+        let done = Rc::new(std::cell::Cell::new(false));
+        on(&s.video, "play", move |_| {
+            if !done.replace(true) {
+                spawn(async move {
+                    let _ = fetch_json("POST", &format!("/api/media/{id}/view"), None, false).await;
                 });
             }
-            if let Some(p) = qin(root_el, ".nyxp-pops") {
-                let _ = p.append_child(&note);
+        });
+    }
+    let st = s.clone();
+    on(&win(), "pagehide", move |_| send_heat(&st));
+    let st = s.clone();
+    every(90_000, move || send_heat(&st));
+    if let Some((a, b)) = clip {
+        let st = s.clone();
+        let note = make("div", "nyxp-pop keep");
+        note.set_inner_html(&format!("Playing the clip {}–{} <button type=\"button\">Watch it all</button>", policy::format_time(a), policy::format_time(b)));
+        if let Some(btn) = qin(&note, "button") {
+            let n2 = note.clone();
+            on(&btn, "click", move |e| {
+                e.stop_propagation();
+                st.inner.borrow_mut().clip = None;
+                paint_clip(&st);
+                n2.remove();
+            });
+        }
+        if let Some(p) = qin(root_el, ".nyxp-pops") {
+            let _ = p.append_child(&note);
+        }
+        let n3 = note.clone();
+        after(9000, move || n3.remove());
+    }
+    CURRENT.with(|c| *c.borrow_mut() = Some(s.clone()));
+    s
+}
+
+/// The playback extras (`heat`, `moments`, `scenes`, `sprite`).
+pub fn extras(s: &Rc<State>, x: &Value) {
+    {
+        let mut i = s.inner.borrow_mut();
+        i.heat = x["heat"]["values"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect());
+        i.moments = x["moments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| Moment {
+                start: m["start"].as_f64().unwrap_or(0.0),
+                count: m["count"].as_u64().unwrap_or(1) as usize,
+                text: m["samples"][0]["text"].as_str().unwrap_or("").to_string(),
+                author: m["samples"][0]["author"].as_str().unwrap_or("").to_string(),
+            })
+            .collect();
+        i.sheet = x["sprite"]["sheet_url"].as_str().unwrap_or("").to_string();
+        i.scenes = x["scenes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| Scene { start: c["start"].as_f64().unwrap_or(0.0), x: c["x"].as_f64().unwrap_or(0.0), y: c["y"].as_f64().unwrap_or(0.0), w: c["w"].as_f64().unwrap_or(0.0), h: c["h"].as_f64().unwrap_or(0.0) })
+            .collect();
+    }
+    paint(s);
+}
+
+/// Entries for the player's settings menu.
+pub fn menu_html(s: &State) -> String {
+    let moments = !s.inner.borrow().moments.is_empty();
+    let mut h = String::from(r#"<div class="nyxp-mhead">Share</div><button data-t="noct-clip"><span>Make a clip…</span></button>"#);
+    if moments {
+        h.push_str(&format!(r#"<button data-t="noct-pops" class="nyxp-tog {}"><span>Show comment moments</span><i></i></button>"#, if pops_on() { "on" } else { "" }));
+    }
+    h
+}
+
+/// A menu entry was picked; true if it was one of ours.
+pub fn menu_action(s: &Rc<State>, name: &str) -> bool {
+    match name {
+        "noct-pops" => {
+            let on = !pops_on();
+            store_set("nyx.player.pops", if on { "true" } else { "false" });
+            pop(s, if on { "Comment moments on" } else { "Comment moments off" }, "");
+            true
+        }
+        "noct-clip" => {
+            if let Some(m) = qin(s.root.as_ref(), ".nyxp-menu") {
+                set_hidden(&m, true);
             }
-            let n3 = note.clone();
-            after(9000, move || n3.remove());
+            class(s.root.as_ref(), "menu-open", false);
+            open_clipper(s);
+            true
         }
-        CURRENT.with(|c| *c.borrow_mut() = Some(s.clone()));
-        Player { s }
+        _ => false,
     }
+}
 
-    /// The playback extras JSON (`heat`, `moments`, `scenes`, `sprite`).
-    pub fn extras(&self, json_text: &str) {
-        let x: Value = serde_json::from_str(json_text).unwrap_or_default();
-        {
-            let mut i = self.s.inner.borrow_mut();
-            i.heat = x["heat"]["values"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect());
-            i.moments = x["moments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|m| Moment {
-                    start: m["start"].as_f64().unwrap_or(0.0),
-                    count: m["count"].as_u64().unwrap_or(1) as usize,
-                    text: m["samples"][0]["text"].as_str().unwrap_or("").to_string(),
-                    author: m["samples"][0]["author"].as_str().unwrap_or("").to_string(),
-                })
-                .collect();
-            i.sheet = x["sprite"]["sheet_url"].as_str().unwrap_or("").to_string();
-            i.scenes = x["scenes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|s| Scene { start: s["start"].as_f64().unwrap_or(0.0), x: s["x"].as_f64().unwrap_or(0.0), y: s["y"].as_f64().unwrap_or(0.0), w: s["w"].as_f64().unwrap_or(0.0), h: s["h"].as_f64().unwrap_or(0.0) })
-                .collect();
-        }
-        paint(&self.s);
-    }
-
-    /// Entries for the player's settings menu.
-    pub fn menu_html(&self) -> String {
-        let moments = !self.s.inner.borrow().moments.is_empty();
-        let mut h = String::from(r#"<div class="nyxp-mhead">Share</div><button data-t="noct-clip"><span>Make a clip…</span></button>"#);
-        if moments {
-            h.push_str(&format!(r#"<button data-t="noct-pops" class="nyxp-tog {}"><span>Show comment moments</span><i></i></button>"#, if pops_on() { "on" } else { "" }));
-        }
-        h
-    }
-
-    /// A menu entry was picked; true if it was one of ours.
-    pub fn menu_action(&self, name: &str) -> bool {
-        match name {
-            "noct-pops" => {
-                let on = !pops_on();
-                store_set("nyx.player.pops", if on { "true" } else { "false" });
-                pop(&self.s, if on { "Comment moments on" } else { "Comment moments off" }, "");
-                true
-            }
-            "noct-clip" => {
-                if let Some(m) = qin(self.s.root.as_ref(), ".nyxp-menu") {
-                    set_hidden(&m, true);
-                }
-                class(self.s.root.as_ref(), "menu-open", false);
-                open_clipper(&self.s);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub fn open_clipper(&self) {
-        open_clipper(&self.s);
-    }
+/// Whether a clip range is being looped (it owns the A-B strip then).
+pub fn has_clip(s: Option<&Rc<State>>) -> bool {
+    s.is_some_and(|s| s.inner.borrow().clip.is_some())
 }
 
 fn duration(s: &State) -> Option<f64> {

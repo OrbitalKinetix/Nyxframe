@@ -1,0 +1,517 @@
+//! Admin (/admin, site owner): tabs loaded on first open — overview,
+//! users (search, sort, paging, manage drawer: ban / unban / delete),
+//! reports, flagged media, background music, storage + the storage doctor,
+//! audit log — plus the site settings / incident / music / tag forms.
+
+use crate::dom::*;
+use crate::util::*;
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use web_sys::Element;
+
+struct A {
+    loaded: RefCell<Vec<String>>,
+    user_offset: Cell<i64>,
+    report_status: RefCell<String>,
+    timer: Cell<i32>,
+}
+
+fn table(cols: &[&str], rows: Vec<String>) -> String {
+    let body: String = rows.concat();
+    format!(
+        r#"<div class="table simple"><div class="tr th">{}</div>{}</div>"#,
+        cols.iter().map(|c| format!("<span>{c}</span>")).collect::<String>(),
+        if body.is_empty() { r#"<div class="empty small">Nothing here.</div>"#.to_string() } else { body }
+    )
+}
+
+async fn load_users(a: Rc<A>, reset: bool) -> Result<(), ApiErr> {
+    if reset {
+        a.user_offset.set(0);
+    }
+    let qv = q("#admin-user-q").map(|e| value(&e)).unwrap_or_default();
+    let sort = q("#admin-user-sort").map(|e| value(&e)).unwrap_or_default();
+    let d = get(&format!("/api/admin/users?q={}&sort={sort}&limit=40&offset={}", enc(qv.trim()), a.user_offset.get())).await?;
+    let html: String = arr(&d["users"])
+        .iter()
+        .map(|u| {
+            format!(
+                r#"<div class="tr urow" data-uid="{}">{}<span><b>{}</b><br><a class="dim" href="/users/{}">@{}</a></span><span>{}{}</span><span class="num">{} posts</span><span class="num">{}</span><span class="dim">{}</span><span class="rowacts"><button class="btn sm" data-user-open="{}">Manage</button></span></div>"#,
+                id(u, "id"),
+                avatar(u, ""),
+                esc(u["display_name"].as_str().filter(|x| !x.is_empty()).or(u["username"].as_str()).unwrap_or("")),
+                esc(s(u, "username")),
+                esc(s(u, "username")),
+                if truthy(&u["banned"]) || !u["banned_at"].is_null() { r#"<span class="pill bad">Banned</span>"# } else { "" },
+                if truthy(&u["site_owner"]) { r#"<span class="pill">Owner</span>"# } else { "" },
+                id(u, "post_count"),
+                bytes(n(u, "storage_bytes")),
+                { let a = ago(s(u, "last_seen_at")); if a.is_empty() { "never".to_string() } else { a } },
+                id(u, "id")
+            )
+        })
+        .collect();
+    let Some(bx) = q("#admin-users") else { return Ok(()) };
+    if reset {
+        bx.set_inner_html(&format!(r#"<p class="dim">{} users</p><div class="table simple" id="admin-user-rows">{html}</div>"#, id(&d, "total_users")));
+    } else if let Some(rows) = q("#admin-user-rows") {
+        let _ = rows.insert_adjacent_html("beforeend", &html);
+    }
+    a.user_offset.set(a.user_offset.get() + 40);
+    if let Some(m) = q("#admin-users-more") {
+        set_hidden(&m, !truthy(&d["has_more"]));
+    }
+    Ok(())
+}
+
+async fn load_reports(a: Rc<A>) -> Result<(), ApiErr> {
+    let st = a.report_status.borrow().clone();
+    let d = get(&format!("/api/admin/reports?status={st}&limit=60")).await?;
+    let html: String = arr(&d["reports"])
+        .iter()
+        .map(|r| {
+            let rid = id(r, "id");
+            format!(
+                r#"<div class="report">{}<div><b><a href="/media/{}">{}</a></b><span class="dim"> by @{}</span><p><span class="pill">{}</span> {}</p><span class="dim">Reported by @{} · {}</span></div>{}</div>"#,
+                if s(r, "media_thumb_url").is_empty() { String::new() } else { format!(r#"<img src="{}" alt="">"#, esc(s(r, "media_thumb_url"))) },
+                id(r, "media_id"),
+                esc(r["media_title"].as_str().filter(|x| !x.is_empty()).unwrap_or("Untitled")),
+                esc(s(r, "media_owner_username")),
+                esc(s(r, "reason")),
+                esc(s(r, "details")),
+                esc(s(r, "reporter_username")),
+                ago(s(r, "created_at")),
+                if s(r, "status") == "open" {
+                    format!(r#"<div class="acts"><button class="btn sm" data-report-resolve="{rid}" data-status="dismissed">Dismiss</button><button class="btn sm" data-report-resolve="{rid}" data-status="reviewed">Mark reviewed</button><button class="btn sm danger" data-report-resolve="{rid}" data-status="reviewed" data-delete="1">Delete post</button></div>"#)
+                } else {
+                    String::new()
+                }
+            )
+        })
+        .collect();
+    if let Some(bx) = q("#admin-reports") {
+        bx.set_inner_html(if html.is_empty() { r#"<div class="empty small">No reports.</div>"# } else { &html });
+    }
+    Ok(())
+}
+
+async fn load_music() -> Result<(), ApiErr> {
+    let d = get("/api/admin/background-music").await?;
+    let tracks = arr(&d["tracks"]);
+    if let Some(bx) = q("#admin-music") {
+        bx.set_inner_html(&format!(
+            r#"<p class="dim">{} of {} tracks</p>{}"#,
+            tracks.len(),
+            id(&d, "max_tracks"),
+            tracks
+                .iter()
+                .map(|t| format!(r#"<div class="li"><b>{}</b><audio controls preload="none" src="/api/background-music/{}/file"></audio><span class="grow"></span><button class="iconbtn" data-music-delete="{}" aria-label="Delete">✕</button></div>"#, esc(s(t, "title")), id(t, "id"), id(t, "id")))
+                .collect::<String>()
+        ));
+    }
+    Ok(())
+}
+
+fn render_doctor(doc_el: &Element, r: &Value, running: bool) {
+    let head = format!(
+        r#"<h3>Storage doctor</h3><p class="dim">Checks every file on both drives against the database every 6 hours: temp leftovers, unreferenced originals (quarantined 30 days, never deleted outright), copies on two drives, missing files, caches of deleted posts, dead renditions, stuck encode slots, empty folders.</p><div class="row"><button class="btn sm" id="doctor-dry">Check only</button><button class="btn sm" id="doctor-run">Clean up now</button>{}</div>"#,
+        if running { r#"<span class="dim">A pass is running…</span>"# } else { "" }
+    );
+    if r.is_null() {
+        doc_el.set_inner_html(&format!(r#"{head}<div class="empty small">No pass has run yet.</div>"#));
+        return;
+    }
+    let when: String = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(n(r, "ran_at") * 1000.0)).to_iso_string().into();
+    let when_ago = ago(&when);
+    let kp = format!(
+        r#"<div class="kpis"><div class="kpi"><span>{}</span><b>{}</b></div><div class="kpi"><span>Found</span><b>{}</b></div><div class="kpi"><span>Fixed</span><b>{}</b></div><div class="kpi"><span>Freed</span><b>{}</b></div><div class="kpi"><span>Missing files</span><b>{}</b></div></div>"#,
+        if truthy(&r["dry_run"]) { "Dry run" } else { "Last pass" },
+        if when_ago.is_empty() { "just now".into() } else { when_ago },
+        compact(n(r, "found")),
+        compact(n(r, "fixed")),
+        bytes(n(r, "freed_bytes")),
+        compact(n(r, "missing"))
+    );
+    let err = if s(r, "db_error").is_empty() { String::new() } else { format!(r#"<p class="pill bad">Database: {}</p>"#, esc(s(r, "db_error"))) };
+    let rows: Vec<String> = arr(&r["checks"])
+        .iter()
+        .map(|c| {
+            let more: Vec<String> = arr(&c["notes"]).iter().chain(arr(&c["samples"]).iter()).filter_map(|x| x.as_str().map(str::to_string)).collect();
+            format!(
+                r#"<div class="tr"><span>{}{}</span><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span></div>"#,
+                esc(s(c, "label")),
+                if more.is_empty() { String::new() } else { format!(r#"<details><summary class="dim">details</summary><pre class="small">{}</pre></details>"#, esc(&more.join("\n"))) },
+                id(c, "found"),
+                id(c, "fixed"),
+                bytes(n(c, "bytes"))
+            )
+        })
+        .collect();
+    doc_el.set_inner_html(&format!("{head}{kp}{err}{}", table(&["Check", "Found", "Fixed", "Size"], rows)));
+}
+
+fn wire_doctor(doc_el: Element) {
+    for (sel, dry) in [("#doctor-dry", true), ("#doctor-run", false)] {
+        let Some(b) = q(sel) else { continue };
+        let d2 = doc_el.clone();
+        on(&b, "click", move |_| {
+            if !dry && !confirm("Clean up now? Unreferenced originals are quarantined, not deleted.") {
+                return;
+            }
+            for b in qall_in(&d2, "button") {
+                set_disabled(&b, true);
+            }
+            let d3 = d2.clone();
+            guard(async move {
+                let r = post("/api/admin/cleanup/run", json!({ "dry_run": dry })).await?;
+                render_doctor(&d3, &r["report"], false);
+                wire_doctor(d3.clone());
+                let rep = &r["report"];
+                toast_kind(&if dry { format!("Found {} item(s).", id(rep, "found")) } else { format!("Fixed {}, freed {}.", id(rep, "fixed"), bytes(n(rep, "freed_bytes"))) }, "good");
+                Ok(())
+            });
+        });
+    }
+}
+
+async fn load_storage() -> Result<(), ApiErr> {
+    let d = get("/api/admin/storage").await?;
+    let Some(bx) = q("#admin-storage") else { return Ok(()) };
+    let users: Vec<String> = arr(&d["by_user"]).iter().map(|u| format!(r#"<div class="tr"><a href="/users/{}">{}</a><span class="num">{}</span><span class="num">{}</span></div>"#, esc(s(u, "username")), esc(s(u, "display_name")), id(u, "item_count"), bytes(n(u, "total_bytes")))).collect();
+    bx.set_inner_html(&format!(
+        r#"<div class="kpis"><div class="kpi"><span>Originals</span><b>{}</b></div><div class="kpi"><span>Posts</span><b>{}</b></div><div class="kpi"><span>Caches</span><b>{}</b></div><div class="kpi"><span>Orphaned</span><b>{}</b></div></div>{}<h3>Largest accounts</h3>{}"#,
+        bytes(n(&d, "total_bytes")),
+        compact(n(&d, "total_items")),
+        bytes(n(&d, "cache_total_bytes")),
+        bytes(n(&d, "orphan_bytes")),
+        if id(&d, "orphan_count") > 0 { format!(r#"<button class="btn" id="purge-orphans">Delete {} orphaned files</button>"#, id(&d, "orphan_count")) } else { String::new() },
+        table(&["Account", "Posts", "Size"], users)
+    ));
+    if let Some(p) = q("#purge-orphans") {
+        on(&p, "click", |_| {
+            if !confirm("Delete orphaned cache files?") {
+                return;
+            }
+            guard(async {
+                let r = post("/api/admin/storage/purge-orphans", json!({})).await?;
+                toast_kind(&format!("Freed {}.", bytes(n(&r, "freed_bytes"))), "good");
+                load_storage().await
+            });
+        });
+    }
+    let doc_el = make("div", "");
+    doc_el.set_id("storage-doctor");
+    let _ = bx.prepend_with_node_1(&doc_el);
+    let dr = get("/api/admin/cleanup").await?;
+    render_doctor(&doc_el, &dr["report"], truthy(&dr["running"]));
+    wire_doctor(doc_el);
+    Ok(())
+}
+
+fn load_tab(a: &Rc<A>, tab: &str) {
+    let a = a.clone();
+    let tab = tab.to_string();
+    spawn(async move {
+        let r = match tab.as_str() {
+            "overview" => {
+                let rows: Vec<String> = arr(&boot()["request_stats"])
+                    .iter()
+                    .take(15)
+                    .map(|v| format!(r#"<div class="tr"><code>{}</code><span class="num">{}</span><span class="num">{} ms</span><span class="num">{} ms</span><span class="num">{}</span></div>"#, esc(s(v, "route")), compact(n(v, "count")), n(v, "avg_ms"), n(v, "p95_ms"), id(v, "error_count")))
+                    .collect();
+                if let Some(t) = q("#endpoint-table") {
+                    t.set_inner_html(&table(&["Endpoint", "Requests", "Avg", "p95", "Errors"], rows));
+                }
+                Ok(())
+            }
+            "users" => load_users(a, true).await,
+            "reports" => load_reports(a).await,
+            "flagged" => async {
+                let d = get("/api/admin/flagged-media").await?;
+                let media = arr(&d["media"]);
+                if let Some(bx) = q("#admin-flagged") {
+                    bx.set_inner_html(&if media.is_empty() {
+                        r#"<div class="empty small">Nothing flagged.</div>"#.to_string()
+                    } else {
+                        format!(
+                            r#"<div class="grid">{}</div>"#,
+                            media.iter().map(|m| format!(r#"<div class="removable">{}<div class="acts"><button class="btn sm" data-flag="{}" data-decision="clear">Fine</button><button class="btn sm danger" data-flag="{}" data-decision="adult">Mark 18+</button></div></div>"#, card(m), id(m, "id"), id(m, "id"))).collect::<String>()
+                        )
+                    });
+                }
+                Ok(())
+            }
+            .await,
+            "music" => load_music().await,
+            "storage" => load_storage().await,
+            "audit" => async {
+                let d = get("/api/admin/audit-log?limit=100").await?;
+                let rows: Vec<String> = arr(&d["entries"])
+                    .iter()
+                    .map(|e| {
+                        let detail = e["detail"].as_str().map(str::to_string).unwrap_or_else(|| if e["detail"].is_null() { String::new() } else { e["detail"].to_string() });
+                        format!(
+                            r#"<div class="tr"><span class="dim">{}</span><span>{}</span><code>{}</code><span>{} {}</span><span class="dim">{}</span></div>"#,
+                            ago(s(e, "created_at")),
+                            esc(e["actor_username"].as_str().unwrap_or("system")),
+                            esc(s(e, "action")),
+                            esc(s(e, "target_type")),
+                            if e["target_id"].is_null() { String::new() } else { e["target_id"].to_string().trim_matches('"').to_string() },
+                            esc(&detail.chars().take(120).collect::<String>())
+                        )
+                    })
+                    .collect();
+                if let Some(bx) = q("#admin-audit") {
+                    bx.set_inner_html(&table(&["When", "Who", "Action", "Target", "Detail"], rows));
+                }
+                Ok(())
+            }
+            .await,
+            _ => Ok(()),
+        };
+        if let Err(e) = r {
+            toast_kind(&e.msg, "bad");
+        }
+    });
+}
+
+fn show(a: &Rc<A>, tab: &str) {
+    for b in qall("[data-tab]") {
+        class(&b, "on", data(&b, "tab").as_deref() == Some(tab));
+    }
+    for p in qall("[data-panel]") {
+        set_hidden(&p, data(&p, "panel").as_deref() != Some(tab));
+    }
+    if !a.loaded.borrow().iter().any(|t| t == tab) {
+        a.loaded.borrow_mut().push(tab.to_string());
+        load_tab(a, tab);
+    }
+    replace_url(&format!("#{tab}"));
+}
+
+fn user_drawer(a: Rc<A>, uid: String) {
+    guard(async move {
+        let d = get(&format!("/api/admin/users/{uid}")).await?;
+        let (u, c) = (d["user"].clone(), d["counts"].clone());
+        let banned = truthy(&u["banned"]) || !u["banned_at"].is_null();
+        let kpis: String = c
+            .as_object()
+            .map(|o| o.iter().take(8).map(|(k, v)| format!(r#"<div class="kpi"><span>{}</span><b>{}</b></div>"#, esc(&k.replace('_', " ")), v.as_f64().map(compact).unwrap_or_else(|| esc(&v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))))).collect())
+            .unwrap_or_default();
+        let dlg = make("dialog", "drawer");
+        dlg.set_inner_html(&format!(
+            r#"<form method="dialog"><div class="drawer-head"><h2>{}</h2><button class="iconbtn" value="close">✕</button></div><p class="dim">@{} · {} · joined {}</p><div class="kpis">{kpis}</div>{}<hr><div class="field"><label>Type the username to delete this account and everything it posted</label><input name="confirm"></div><button class="btn danger" type="button" data-act="delete">Delete account</button></form>"#,
+            esc(u["display_name"].as_str().filter(|x| !x.is_empty()).or(u["username"].as_str()).unwrap_or("")),
+            esc(s(&u, "username")),
+            esc(u["email"].as_str().filter(|x| !x.is_empty()).unwrap_or("no email")),
+            ago(s(&u, "created_at")),
+            if banned {
+                format!(r#"<p class="bad">Banned{}</p><button class="btn" type="button" data-act="unban">Unban</button>"#, if s(&u, "ban_reason").is_empty() { String::new() } else { format!(": {}", esc(s(&u, "ban_reason"))) })
+            } else {
+                r#"<div class="field"><label>Ban reason</label><input name="reason"></div><div class="field"><label>Until (blank = forever)</label><input type="date" name="until"></div><button class="btn" type="button" data-act="ban">Ban</button>"#.to_string()
+            }
+        ));
+        if let Some(b) = doc().body() {
+            let _ = b.append_child(&dlg);
+        }
+        let d2 = dlg.clone();
+        on(&dlg, "close", move |_| d2.remove());
+        let (d2, u2) = (dlg.clone(), u.clone());
+        on(&dlg, "click", move |e| {
+            let Some(act) = closest(&e, "[data-act]").and_then(|b| data(&b, "act")) else { return };
+            let Some(f) = qin(&d2, "form") else { return };
+            let uid = id(&u2, "id");
+            let uname = s(&u2, "username").to_string();
+            if act == "delete" && !confirm(&format!("Permanently delete @{uname}?")) {
+                return;
+            }
+            let (d3, a2) = (d2.clone(), a.clone());
+            guard(async move {
+                match act.as_str() {
+                    "ban" => {
+                        post(&format!("/api/admin/users/{uid}/ban"), json!({ "reason": Some(fval(&f, "reason")).filter(|x| !x.is_empty()), "until": Some(fval(&f, "until")).filter(|x| !x.is_empty()) })).await?;
+                    }
+                    "unban" => {
+                        post(&format!("/api/admin/users/{uid}/unban"), json!({})).await?;
+                    }
+                    "delete" => {
+                        post(&format!("/api/admin/users/{uid}/delete"), json!({ "confirm_username": fval(&f, "confirm") })).await?;
+                    }
+                    _ => return Ok(()),
+                }
+                toast_kind("Done.", "good");
+                dialog_close(&d3);
+                load_users(a2, true).await
+            });
+        });
+        dialog_open(&dlg);
+        Ok(())
+    });
+}
+
+pub fn start() {
+    let a = Rc::new(A { loaded: RefCell::new(Vec::new()), user_offset: Cell::new(0), report_status: RefCell::new("open".into()), timer: Cell::new(0) });
+    for b in qall("[data-tab]") {
+        let (a2, b2) = (a.clone(), b.clone());
+        on(&b, "click", move |_| show(&a2, &data(&b2, "tab").unwrap_or_default()));
+    }
+    if let Some(i) = q("#admin-user-q") {
+        let a2 = a.clone();
+        on(&i, "input", move |_| {
+            cancel(a2.timer.get());
+            let a3 = a2.clone();
+            a2.timer.set(after(250, move || {
+                spawn(async move {
+                    let _ = load_users(a3, true).await;
+                });
+            }));
+        });
+    }
+    if let Some(sel) = q("#admin-user-sort") {
+        let a2 = a.clone();
+        on(&sel, "change", move |_| guard(load_users(a2.clone(), true)));
+    }
+    if let Some(m) = q("#admin-users-more") {
+        let a2 = a.clone();
+        on(&m, "click", move |_| guard(load_users(a2.clone(), false)));
+    }
+    for b in qall("[data-report-status]") {
+        let (a2, b2) = (a.clone(), b.clone());
+        on(&b, "click", move |_| {
+            *a2.report_status.borrow_mut() = data(&b2, "report-status").unwrap_or_default();
+            for x in qall("[data-report-status]") {
+                class(&x, "on", x == b2);
+            }
+            guard(load_reports(a2.clone()));
+        });
+    }
+    {
+        let a2 = a.clone();
+        on(&doc(), "click", move |e| {
+            if let Some(rr) = closest(&e, "[data-report-resolve]") {
+                let a3 = a2.clone();
+                guard(async move {
+                    post(&format!("/api/admin/reports/{}/resolve", data(&rr, "report-resolve").unwrap_or_default()), json!({ "status": data(&rr, "status"), "delete_media": rr.has_attribute("data-delete") })).await?;
+                    toast_kind("Done.", "good");
+                    load_reports(a3).await
+                });
+                return;
+            }
+            if let Some(fl) = closest(&e, "[data-flag]") {
+                e.prevent_default();
+                guard(async move {
+                    post(&format!("/api/admin/flagged-media/{}/resolve", data(&fl, "flag").unwrap_or_default()), json!({ "decision": data(&fl, "decision") })).await?;
+                    if let Some(r) = fl.closest(".removable").ok().flatten() {
+                        r.remove();
+                    }
+                    Ok(())
+                });
+                return;
+            }
+            if let Some(md) = closest(&e, "[data-music-delete]") {
+                if !confirm("Remove this track?") {
+                    return;
+                }
+                guard(async move {
+                    delete(&format!("/api/admin/background-music/{}", data(&md, "music-delete").unwrap_or_default())).await?;
+                    load_music().await
+                });
+                return;
+            }
+            if let Some(ri) = closest(&e, "[data-resolve-incident]") {
+                guard(async move {
+                    post(&format!("/api/admin/incidents/{}/resolve", data(&ri, "resolve-incident").unwrap_or_default()), json!({})).await?;
+                    reload();
+                    Ok(())
+                });
+                return;
+            }
+            if let Some(uo) = closest(&e, "[data-user-open]") {
+                user_drawer(a2.clone(), data(&uo, "user-open").unwrap_or_default());
+            }
+        });
+    }
+    for form in qall("form[data-form]") {
+        let f2 = form.clone();
+        on(&form, "submit", move |e| {
+            e.prevent_default();
+            let f = f2.clone();
+            if let Some(err) = qin(&f, ".err") {
+                text(&err, "");
+            }
+            let kind = data(&f, "form").unwrap_or_default();
+            spawn(async move {
+                let r: Result<(), ApiErr> = async {
+                    match kind.as_str() {
+                        "site" => {
+                            patch(
+                                "/api/admin/site-settings",
+                                json!({ "announcement_message": fval(&f, "announcement_message"), "announcement_level": fval(&f, "announcement_level"), "announcement_active": fchecked(&f, "announcement_active"), "maintenance_message": fval(&f, "maintenance_message"), "maintenance_mode": fchecked(&f, "maintenance_mode") }),
+                            )
+                            .await?;
+                        }
+                        "incident" => {
+                            post("/api/admin/incidents", json!({ "title": fval(&f, "title"), "severity": fval(&f, "severity"), "description": fval(&f, "description") })).await?;
+                            reload();
+                        }
+                        "music-import" => {
+                            post("/api/admin/background-music/import-playlist", json!({ "url": fval(&f, "url") })).await?;
+                            load_music().await?;
+                        }
+                        "tag-rename" => {
+                            let d = post("/api/admin/tags/rename", json!({ "from": fval(&f, "from"), "to": fval(&f, "to") })).await?;
+                            toast_kind(&format!("Updated {} posts.", id(&d, "affected")), "good");
+                        }
+                        _ => {}
+                    }
+                    Ok(())
+                }
+                .await;
+                match r {
+                    Ok(()) => toast_kind("Saved.", "good"),
+                    Err(x) => match qin(&f, ".err") {
+                        Some(e) => text(&e, &x.msg),
+                        None => toast_kind(&x.msg, "bad"),
+                    },
+                }
+            });
+        });
+    }
+    if let Some(from) = q("form[data-form=tag-rename] [name=from]") {
+        let f2 = from.clone();
+        on(&from, "change", move |_| {
+            let t = value(&f2).trim().to_string();
+            if t.is_empty() {
+                return;
+            }
+            guard(async move {
+                let d = get(&format!("/api/admin/tags/{}/usage", enc(&t))).await?;
+                if let Some(u) = q("#tag-usage") {
+                    text(&u, &format!("{} posts use #{t}", id(&d, "count")));
+                }
+                Ok(())
+            });
+        });
+    }
+    if let Some(mf) = q("#music-file").and_then(|m| m.dyn_into::<web_sys::HtmlInputElement>().ok()) {
+        let m2 = mf.clone();
+        on(&mf, "change", move |_| {
+            let Some(file) = m2.files().and_then(|l| l.get(0)) else { return };
+            guard(async move {
+                let fd = web_sys::FormData::new().map_err(|_| ApiErr::from("form"))?;
+                let _ = fd.append_with_blob("file", &file);
+                let name = file.name();
+                let title = name.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(name);
+                let _ = fd.append_with_str("title", &title);
+                post_form("/api/admin/background-music", fd).await?;
+                toast_kind("Track added.", "good");
+                load_music().await
+            });
+        });
+    }
+    let hash = win().location().hash().unwrap_or_default();
+    let tab = hash.trim_start_matches('#');
+    show(&a, if tab.is_empty() { "overview" } else { tab });
+}
