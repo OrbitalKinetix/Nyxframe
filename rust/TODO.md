@@ -1,6 +1,27 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-15.
+Updated 2026-11-16.
+
+## Done — Nocturne features (2026-11-16)
+Ten new features, every line of new code in Rust (server: `server/src/nocturne/`, shared logic: `player/src/{heat,moments,clip,party,scenes}.rs`, browser side: the new `nocturne-web` crate → WebAssembly + web-sys). DB: `scripts/pg_add_nocturne_features.sql` (applied: `media_watch_heat`, `media_items.palette`).
+- [x] **Replay heatmap**: player records which 1/100 slices a session plays (max 3 per slice); `POST /api/media/:id/heat` (1/min per viewer, first part counts the session); glow above the seek bar once 3+ sessions; peak in `data-peak`
+- [x] **Crowd moments**: timestamps in the site's + imported YouTube comments (lists of 4+ stamps skipped, 4 s grouping, 40 max) → dots on the seek bar, hover shows the comment; opt-in "Show comment moments" pops; comment box "Now" button; video comments render clickable stamps
+- [x] **Clips**: `?t=1:05&end=1:20` starts + loops the range (with a "Watch it all" note); clip maker in the player menu / Share menu; `GET /api/media/:id/clip.mp4` exact re-encode (libx264 veryfast, ≤1920 px, 4 threads, nice 10, ≤90 s, cached 6 h in `_extras_cache/<id>/clips`, `clip_cleanup` job)
+- [x] **Watch parties**: in-memory rooms, `POST /api/parties`, SSE `GET /api/parties/:code/events`, state/chat/settings/end; guests need no account; drift correction (speed nudge ≤2.5 s, else seek) + clock sync in Rust; host heartbeat 10 s; reactions; `/party/CODE` invite links
+- [x] **Embeds**: `/embed/:id` (public, published, non-18+ only; `frame-ancestors http: https: *`, no X-Frame-Options), `/oembed`, discovery link + `og:video` (MP4) on watch pages, "Copy embed code"
+- [x] **Night Gallery**: `/night-gallery?collection|tag|user|category|q|color` + `/api/night-gallery`; crossfade, slow motions, diptychs for portrait pairs on wide screens, clock + moon phase, wake lock, keyboard/swipe, background music; "Everything" = random 240 each visit
+- [x] **Constellation map**: `/constellation(?user=)` server-drawn SVG; top 90 tags (3+ posts), cosine links (4 per star), label-propagation constellations, seeded force layout + min-gap separation, cached 30 min; panel with neighbours + thumbs; search
+- [x] **Look-alikes**: phash ≤3, dhash ≤4, sum ≤5, same shape ±3% (tuned on the 3.2k pictures); "Look-alikes" row on picture pages; `/studio/look-alikes` + `GET /api/me/look-alikes` to tidy copies
+- [x] **Palettes**: OKLab k-means (6) on cached thumbnails → `media_items.palette` (`#hex:pct,…`), `palette_backfill` job (300 / 15 min, disk-heavy gate), swatch strip on post pages → `/search?color=`
+- [x] **Scene strip**: cuts from the sprite sheet (biggest jumps above the 60th percentile, target scenes ∝ length, spaced) → `scenes.v2.json`; strip under the player, follows playback
+- [x] Verified: 61 server + 37 player + 1 browser-crate tests; live curl checks; 30/30 headless-Chromium checks (player add-ons, share menu, clip link, Night Gallery, constellation, two-browser party, embed iframe)
+
+## To do (Nocturne)
+- [ ] Apps (iOS/tvOS): heatmap + moments on the scrubber, scenes, clip links, party join (core calls for `/api/parties*`), Night Gallery as a tvOS screensaver-style mode
+- [ ] Palette search could match any palette colour (today `/search?color=` matches the dominant colour)
+- [ ] Party rooms are in memory: a server restart ends them (fine for now; persist if parties get used a lot)
+- [ ] Clip cutting is CPU (libx264); move to the VAAPI slots if clips get popular
+- [ ] Port the remaining legacy JS (site.js, app.js, nyx-player.js) to Rust/WASM (CLAUDE.md: Rust-exclusive); nyx-player.js only got the small hooks that build the Rust `Player`
 
 ## Done (2026-11-15) — security pass (see ~/Projects/SECURITY-AUDIT.md)
 - `http::client_ip`: from trusted proxies use `CF-Connecting-IP`, else the LAST X-Forwarded-For hop

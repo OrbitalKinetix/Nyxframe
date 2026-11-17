@@ -853,6 +853,8 @@ fn clear_thumb_cache(app: &App, id: i64) {
 }
 
 pub async fn set_custom_thumb(app: &App, id: i64, content: Option<&[u8]>, ext: &str) -> Result<(), String> {
+    // The palette follows the poster.
+    crate::nocturne::palette::forget(app, id).await;
     let mut rel = None;
     if let Some(c) = content {
         let r = format!("custom_thumbs/{}/{id}_{}{ext}", shard(id), &mf::sha256_bytes(c)[..16]);

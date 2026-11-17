@@ -209,8 +209,16 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
         c["vtt_url"] = json!(format!("/api/media/{id}/captions/en.vtt{q}"));
     }
     let own = app.db.opt("SELECT description FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("description")).unwrap_or_default();
-    let chapters = crate::external_comments::chapters(&app, id, &own).await;
-    Ok(Reply::ok(json!({ "sprite": s, "captions": c, "chapters": chapters })))
+    // Nocturne extras: replay heatmap, crowd moments, scene strip.
+    let scenes_dir = (sprite == "ready").then(|| p.dir.clone());
+    let scenes_task = async move {
+        match scenes_dir {
+            Some(d) => tokio::task::spawn_blocking(move || crate::nocturne::scenes::load(&d)).await.ok().flatten(),
+            None => None,
+        }
+    };
+    let (chapters, heat, moments, scenes) = tokio::join!(crate::external_comments::chapters(&app, id, &own), crate::nocturne::heat::load(&app, id), crate::nocturne::moments::load(&app, id), scenes_task);
+    Ok(Reply::ok(json!({ "sprite": s, "captions": c, "chapters": chapters, "heat": heat, "moments": moments, "scenes": scenes })))
 }
 
 pub async fn sprite_sheet(req: Req) -> R<Reply> {

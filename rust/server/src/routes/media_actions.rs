@@ -407,6 +407,7 @@ pub async fn add_comment(req: Req) -> R<Reply> {
             }
         }
     }
+    crate::nocturne::moments::forget(id);
     Ok(Reply::ok(json!({ "comment": row })))
 }
 
@@ -474,13 +475,14 @@ pub async fn delete_comment(req: Req) -> R<Reply> {
     let row = req
         .app
         .db
-        .opt("SELECT cm.id, cm.user_id AS comment_user_id, m.user_id AS media_user_id FROM media_comments cm JOIN media_items m ON m.id=cm.media_id WHERE cm.id=$1", &[cid.into()])
+        .opt("SELECT cm.id, cm.media_id, cm.user_id AS comment_user_id, m.user_id AS media_user_id FROM media_comments cm JOIN media_items m ON m.id=cm.media_id WHERE cm.id=$1", &[cid.into()])
         .await
         .ok_or_else(|| Reply::err(404, "Comment not found."))?;
     if row.i("comment_user_id") != Some(u) && row.i("media_user_id") != Some(u) {
         return Err(Reply::err(403, "Only the commenter or post owner can delete this comment."));
     }
     let _ = req.app.db.exec("DELETE FROM media_comments WHERE id=$1", &[cid.into()]).await;
+    crate::nocturne::moments::forget(row.i("media_id").unwrap_or(0));
     Ok(Reply::ok(json!({ "deleted": true })))
 }
 

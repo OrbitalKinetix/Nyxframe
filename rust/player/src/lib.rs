@@ -15,13 +15,23 @@
 //! - [`policy`]: when to resume, when to save progress, what counts as
 //!   finished.
 //! - [`text`]: links and clickable timestamps in a description.
+//! - [`heat`]: the replay heatmap (which parts get watched).
+//! - [`moments`]: times people point at in comments, as seek-bar markers.
+//! - [`clip`]: clip ranges and links.
+//! - [`party`]: watch-party sync (drift correction, clock offset).
+//! - [`scenes`]: scene changes found from the sprite sheet.
 
 pub mod abr;
 pub mod chapters;
+pub mod clip;
 pub mod fmp4;
+pub mod heat;
 pub mod m3u8;
+pub mod moments;
 pub mod music;
+pub mod party;
 pub mod policy;
+pub mod scenes;
 pub mod text;
 pub mod transmux;
 pub mod ts;

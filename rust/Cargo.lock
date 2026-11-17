@@ -1769,6 +1769,18 @@ name = "nyxframe-forms"
 version = "1.0.0"
 
 [[package]]
+name = "nyxframe-nocturne-web"
+version = "1.0.0"
+dependencies = [
+ "js-sys",
+ "nyxframe-player",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "nyxframe-player"
 version = "1.0.0"
 

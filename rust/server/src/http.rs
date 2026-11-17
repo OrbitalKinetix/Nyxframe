@@ -494,7 +494,9 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     let h = resp.headers_mut();
     h.insert("Strict-Transport-Security", HeaderValue::from_static("max-age=31536000; includeSubDomains; preload"));
     h.insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
-    if !h.contains_key("X-Frame-Options") {
+    // Embeds (/embed/:id) set their own frame-ancestors policy instead.
+    let frame_policy = h.get("Content-Security-Policy").and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("frame-ancestors"));
+    if !h.contains_key("X-Frame-Options") && !frame_policy {
         h.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
     }
     h.insert("Referrer-Policy", HeaderValue::from_static("strict-origin-when-cross-origin"));

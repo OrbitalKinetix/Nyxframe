@@ -82,7 +82,7 @@ where
     tokio::spawn(async move {
         tokio::time::sleep(secs(first_delay)).await;
         // Sweeps that walk or write the media drive wait out disk stalls.
-        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor");
+        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill");
         loop {
             if disk_heavy && io_stalled() {
                 tokio::time::sleep(secs(60)).await;
@@ -732,6 +732,9 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
     // Puts series (playlist imports, "Part 1/2/3" posts) back in order.
     spawn_loop(app, "order_keeper", 45, 600, crate::tidy::sweep);
+    // Nocturne: colour palettes from cached thumbnails; old clip files.
+    spawn_loop(app, "palette_backfill", 240, 900, crate::nocturne::palette::sweep);
+    spawn_loop(app, "clip_cleanup", 600, 1800, crate::nocturne::clips::sweep);
     if s.media_warmer_enabled {
         start_media_warmer(app);
     }

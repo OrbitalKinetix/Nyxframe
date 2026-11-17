@@ -23,6 +23,7 @@ mod playlists;
 mod ramcache;
 mod ratelimit;
 mod routes;
+mod nocturne;
 mod serve;
 mod sniff;
 mod source_thumb;
@@ -212,6 +213,25 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/background-music/import-playlist", post(adm::import_music_playlist))
         .route("/api/background-music", get(adm::list_music))
         .route("/api/background-music/{track_id}/file", get(adm::music_file))
+        // Nocturne features (src/nocturne/).
+        .route("/api/media/{media_id}/heat", post(nocturne::heat::report))
+        .route("/api/media/{media_id}/clip.mp4", get(nocturne::clips::download))
+        .route("/api/media/{media_id}/variants", get(nocturne::variants::api))
+        .route("/api/me/look-alikes", get(nocturne::variants::mine))
+        .route("/api/parties", post(nocturne::party::create))
+        .route("/api/parties/{code}", get(nocturne::party::get).delete(nocturne::party::end))
+        .route("/api/parties/{code}/events", get(nocturne::party::events))
+        .route("/api/parties/{code}/state", post(nocturne::party::set_state))
+        .route("/api/parties/{code}/chat", post(nocturne::party::chat))
+        .route("/api/parties/{code}/settings", post(nocturne::party::settings))
+        .route("/api/night-gallery", get(nocturne::gallery::deck))
+        .route("/api/constellation", get(nocturne::constellation::api))
+        .route("/oembed", get(nocturne::embed::oembed))
+        .route("/embed/{media_id}", get(nocturne::embed::page))
+        .route("/party/{code}", get(nocturne::party::page))
+        .route("/night-gallery", get(nocturne::gallery::page))
+        .route("/constellation", get(nocturne::constellation::page))
+        .route("/studio/look-alikes", get(nocturne::variants::page))
         .route("/feed.xml", get(feeds::site))
         .route("/feed/me.xml", get(feeds::personal))
         .route("/feed/category/{file}", get(feeds::category))

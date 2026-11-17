@@ -6,6 +6,9 @@
 
 const ENGINE_URL = "__ENGINE_JS__";
 const ENGINE_WASM = "__ENGINE_WASM__";
+// Nocturne features (heatmap, comment moments, scenes, clips) are Rust: rust/nocturne-web.
+const NOCTURNE_JS = "__NOCTURNE_JS__";
+const NOCTURNE_WASM = "__NOCTURNE_WASM__";
 let enginePromise = null;
 function loadEngine() {
   if (!enginePromise) enginePromise = import(ENGINE_URL).then(async (m) => { await m.default({ module_or_path: ENGINE_WASM }); return m; });
@@ -363,6 +366,7 @@ export class NyxPlayer {
     this.setupAmbient();
     this.setupMini();
     this.setupMediaSession();
+    (window.__nyxNocturne ??= import(NOCTURNE_JS).then(async (m) => { await m.default({ module_or_path: NOCTURNE_WASM }); return m; })).then((m) => { this.noct = new m.Player(root, this.v, JSON.stringify(opts)); if (this.extrasJson) this.noct.extras(this.extrasJson); this.renderMenu(); }).catch(() => {});
   }
 
   masterUrl() {
@@ -372,7 +376,8 @@ export class NyxPlayer {
   }
 
   async load() {
-    const startAt = this.o.resume || 0;
+    const explicit = this.o.start != null && isFinite(this.o.start); // a link's ?t=
+    const startAt = explicit ? +this.o.start : this.o.resume || 0;
     // "direct" was the old "Source file" choice: now the top rung.
     if (pref.get("quality", "auto") === "direct") pref.set("quality", "auto");
     try {
@@ -407,7 +412,7 @@ export class NyxPlayer {
     } catch (e) {
       this.fallback(e);
     }
-    this.v.addEventListener("loadedmetadata", () => this.resume(startAt), { once: true });
+    this.v.addEventListener("loadedmetadata", () => (explicit ? this.seekTo(startAt) : this.resume(startAt)), { once: true });
     this.loadExtras();
     loadEngine().then((m) => { this.eng = m; }).catch(() => {});
   }
@@ -495,6 +500,7 @@ export class NyxPlayer {
     try {
       const r = await fetch(`/api/media/${this.o.id}/playback-extras${this.o.qs || ""}`, { credentials: "same-origin" });
       const x = await r.json();
+      this.extrasJson = JSON.stringify(x); if (this.noct) this.noct.extras(this.extrasJson);
       if (Array.isArray(x.chapters) && x.chapters.length > 1) {
         if (!this.eng) this.eng = await loadEngine();
         this.setChapters(x.chapters);
@@ -693,10 +699,11 @@ export class NyxPlayer {
       <button data-t="autonext" class="nyxp-tog ${pref.get("autonext", true) ? "on" : ""}"><span>Autoplay next</span><i></i></button>
       <button data-t="ambient" class="nyxp-tog ${pref.get("ambient", true) ? "on" : ""}"><span>Ambient glow</span><i></i></button>
       <button data-t="stats" class="nyxp-tog ${this.statsOn ? "on" : ""}"><span>Stats for nerds</span><i></i></button>
-      <button data-t="keys"><span>Keyboard shortcuts</span></button>`;
+      <button data-t="keys"><span>Keyboard shortcuts</span></button>${this.noct ? this.noct.menu_html() : ""}`;
   }
 
   toggle(name) {
+    if (this.noct && this.noct.menu_action(name)) { this.renderMenu(); return; }
     if (name === "loop") { this.v.loop = !this.v.loop; pref.set("loop", this.v.loop); this.flash(this.v.loop ? "Loop on" : "Loop off"); }
     if (name === "autonext") { const on = !pref.get("autonext", true); pref.set("autonext", on); this.flash(on ? "Autoplay next on" : "Autoplay next off"); }
     if (name === "ambient") { const on = !pref.get("ambient", true); pref.set("ambient", on); this.setupAmbient(); }

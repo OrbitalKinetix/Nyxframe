@@ -174,6 +174,13 @@ pub(crate) fn icon(name: &str) -> Markup {
         "spark" => "M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6",
         "camera" => "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
         "chart" => "M4 20V10M10 20V4M16 20v-7M22 20H2",
+        "sparkle" => "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z",
+        "moon" => "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z",
+        "share" => "M4 12v7h16v-7M12 3v12M12 3 8 7M12 3l4 4",
+        "scissors" => "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.1 7.5 20 18M8.1 16.5 20 6",
+        "code" => "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14",
+        "party" => "M4 20 9 7l8 8zM14 4c1 1 1 2.5 0 3.5M18 8c1-1 2.5-1 3.5 0M17 3l.5 1.5M20 5.5l1.5.5",
+        "clock" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2",
         _ => "",
     };
     html! { svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" { path d=(d) {} } }
@@ -195,6 +202,11 @@ impl Head {
 const SPECULATION_RULES: &str = r#"{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/api/*","/logout*","/login*","/upload*","/settings*","/admin*","/studio*","/messages*","/notifications*","/feed*","/site/*"]}},{"not":{"selector_matches":"[data-no-prefetch], [download], [target=_blank]"}}]},"eagerness":"moderate"}]}"#;
 
 pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, body: Markup) -> Reply {
+    layout_with(req, user, active, head, None, body)
+}
+
+/// `layout` with extra `<head>` tags (oEmbed discovery, og:video).
+pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: Head, extra_head: Option<Markup>, body: Markup) -> Reply {
     let nav = [("/", "Home"), ("/browse", "Browse"), ("/trending", "Trending"), ("/library", "My Library"), ("/other-projects", "Apps")];
     // The viewer's look (nyxframe_forms::look — the same code the
     // Appearance editor previews with) rendered straight into the page, so
@@ -226,6 +238,7 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                 meta property="og:type" content="website";
                 meta property="og:url" content=(format!("{}{}", req.origin(), req.path));
                 @if let Some(i) = &head.image { meta property="og:image" content=(i); meta name="twitter:card" content="summary_large_image"; }
+                @if let Some(x) = &extra_head { (x) }
                 link rel="icon" href=(assets::url("favicon.svg")) type="image/svg+xml";
                 link rel="alternate icon" href=(assets::url("favicon.ico")) sizes="16x16 32x32 48x48";
                 link rel="manifest" href="/manifest.webmanifest";
@@ -296,6 +309,8 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
                     a href="/status" { "Status" }
                     a href="/other-projects" { "Apps" }
                     a href="/api-docs" { "API" }
+                    a href="/constellation" { "Constellations" }
+                    a href="/night-gallery" data-no-prefetch { "Night Gallery" }
                     a href="/feed.xml" { "RSS" }
                 }
                 script src=(assets::url("site.js")) defer {}
@@ -559,14 +574,29 @@ pub async fn watch(req: Req) -> R<Reply> {
             None => 0.0,
         }
     };
-    let (similar, (), comments, external, about, resume) = tokio::join!(
+    let is_image = item.s("media_kind").as_deref() == Some("image");
+    let palette_params = [id.into()];
+    let palette_q = db.opt("SELECT palette FROM media_items WHERE id=$1", &palette_params);
+    let variants_q = async {
+        if is_image { crate::nocturne::variants::for_post(&req, id, viewer, adult).await } else { Vec::new() }
+    };
+    let embeddable_q = crate::nocturne::embed::embeddable(&req, Some(&item));
+    let (similar, (), comments, external, about, resume, palette_row, variants, embeddable) = tokio::join!(
         crate::routes::media_actions::compute_similar(&req, id, &item, adult, 16, 0),
         count_view,
         comments_q,
         crate::external_comments::load(&req.app, id),
         crate::external_comments::load_about(&req.app, id),
         resume_q,
+        palette_q,
+        variants_q,
+        embeddable_q,
     );
+    let palette = palette_row.and_then(|r| r.s("palette")).map(|p| crate::nocturne::palette::decode(&p)).unwrap_or_default();
+    // Clip links (?t=1:05&end=1:20) and watch parties (?party=CODE).
+    let start_at = req.q("t").and_then(|t| nyxframe_player::clip::parse_time(&t));
+    let clip = nyxframe_player::clip::range(req.q("t").as_deref(), req.q("end").as_deref(), None);
+    let party = req.q("party").and_then(|c| nyxframe_player::party::normalize_code(&c));
     decode_media_row(&req, &mut item, adult);
     let ext_threads = external["comments"].as_array().cloned().unwrap_or_default();
     let own_desc = item.s("description").filter(|d| !d.trim().is_empty());
@@ -594,9 +624,11 @@ pub async fn watch(req: Req) -> R<Reply> {
                 } @else if video {
                     @let next = similar.iter().find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
                     @let cfg = json!({
-                        "id": id, "qs": qs, "poster": poster, "resume": resume, "title": title_of(&item), "creator": who,
+                        "id": id, "qs": qs, "poster": poster, "resume": resume, "start": start_at, "title": title_of(&item), "creator": who,
                         "direct": item.s("url"), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
-                        "next": next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url") })),
+                        "next": if party.is_some() || clip.is_some() { None } else { next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url") })) },
+                        "clip": clip.map(|c| [c.start, c.end]), "party": party,
+                        "downloads": tobool(item.get("downloads_enabled")) || (viewer.is_some() && viewer == item.i("user_id")),
                     });
                     div #nyx-player data-config=(cfg.to_string()) {
                         @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; }
@@ -607,6 +639,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                 }
             }
         }
+        @if video && !locked { div.scenes #scene-strip hidden { div.scenes-head { b { "Scenes" } span.dim { "found from the preview frames" } } div.scenes-row {} } }
         div.watch {
             div {
                 h1 { (title_of(&item)) }
@@ -618,6 +651,21 @@ pub async fn watch(req: Req) -> R<Reply> {
                     button.btn.on[tobool(item.get("liked_by_me"))] data-toggle="like" data-id=(id) { (icon("heart")) span data-count { (item.i("like_count").unwrap_or(0)) } }
                     button.btn.on[tobool(item.get("bookmarked_by_me"))] data-toggle="bookmark" data-id=(id) { (icon("bookmark")) "Save" }
                     div.menu.collect { button.btn data-collect=(id) { (icon("folder")) "Collect" } div.panel {} }
+                    @if !locked {
+                        div.menu.share {
+                            button.btn data-share-menu { (icon("share")) "Share" }
+                            div.panel {
+                                button data-share="link" data-id=(id) { (icon("link")) "Copy link" }
+                                @if video {
+                                    button data-share="time" data-id=(id) { (icon("clock")) "Copy link at this moment" }
+                                    button data-share="clip" data-id=(id) { (icon("scissors")) "Make a clip…" }
+                                    button data-share="party" data-id=(id) { (icon("party")) "Start a watch party" }
+                                }
+                                @if embeddable { button data-share="embed" data-id=(id) data-video=[video.then_some("1")] { (icon("code")) "Copy embed code" } }
+                                @if !video { a href=(format!("/night-gallery?user={}", urlencoding::encode(&s(&item, "username")))) data-no-prefetch { (icon("moon")) "Night Gallery of @" (s(&item, "username")) } }
+                            }
+                        }
+                    }
                     @if tobool(item.get("downloads_enabled")) && !locked { a.btn href=(item.s("download_url").unwrap_or_default()) { (icon("download")) "Download" } }
                     @if !locked { @if let Some(link) = image_link(&item) {
                         button.iconbtn data-copy-image=(link) title="Copy image link (for backgrounds, banners and avatars on other sites)" aria-label="Copy image link" { (icon("link")) }
@@ -653,18 +701,46 @@ pub async fn watch(req: Req) -> R<Reply> {
                     }
                     @if let Some(src) = item.s("source_url") { div style="margin-top:8px" { "Source: " a href=(src) rel="nofollow noopener" target="_blank" style="color:var(--accent2)" { (cut(&src, 80)) } } }
                     div.tags { @for t in tags.as_array().into_iter().flatten() { @let t = t.as_str().unwrap_or(""); a href=(format!("/search?tags={}", urlencoding::encode(t))) { "#" (t) } } }
+                    @if !palette.is_empty() && !locked {
+                        div.palette {
+                            span.palette-label { "Palette" }
+                            div.palette-strip {
+                                @for (hex, pct) in &palette {
+                                    a.swatch href=(format!("/search?color={}", &hex[1..])) style=(format!("--sw:{hex};flex-grow:{}", (*pct).max(4))) title=(format!("{hex} · {pct}% — find posts in this colour")) data-hex=(hex) { span { (hex) } }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if !variants.is_empty() {
+                    section.lookalike-row {
+                        div.side-head { h3 { "Look-alikes " span.count { (variants.len()) } } span.dim { "Other versions of this picture" } }
+                        div.lookalikes {
+                            @for v in &variants {
+                                a.lookalike href=(format!("/media/{}", v.i("id").unwrap_or(0))) {
+                                    @if let Some(t) = v.s("thumb_url") { img src=(t) alt="" loading="lazy"; }
+                                    span { (v.i("image_width").unwrap_or(0)) "×" (v.i("image_height").unwrap_or(0)) }
+                                    b { (title_of(v)) }
+                                }
+                            }
+                        }
+                    }
                 }
                 section.comments {
                     h3 { (comments.len()) " comments" }
                     @if tobool(item.get("comments_enabled")) {
                         @if user.is_some() {
-                            form.compose #comment-form data-id=(id) { textarea rows="2" placeholder="Add a comment…" maxlength="500" {} button.btn.primary type="submit" { "Post" } }
+                            form.compose #comment-form data-id=(id) {
+                                textarea rows="2" placeholder=(if video { "Add a comment… (a time like 1:24 becomes a moment on the seek bar)" } else { "Add a comment…" }) maxlength="500" {}
+                                @if video { button.btn.sm type="button" data-stamp-now title="Add the current time" { (icon("clock")) span { "Now" } } }
+                                button.btn.primary type="submit" { "Post" }
+                            }
                         } @else { p { a href=(format!("/login?next=/media/{id}")) style="color:var(--accent2)" { "Sign in" } " to comment." } }
                     }
                     @for c in &comments {
                         div.comment {
                             @if c.s("avatar_path").is_some() { img.avatar src=(format!("/api/users/{}/avatar", c.i("user_id").unwrap_or(0))) alt=""; } @else { span.avatar { (initials(&s(c, "username"))) } }
-                            div.grow { b { (c.s("display_name").unwrap_or_default()) } span { (ago(&s(c, "created_at"))) } p { (s(c, "body")) } }
+                            div.grow { b { (c.s("display_name").unwrap_or_default()) } span { (ago(&s(c, "created_at"))) } p { @if video { (rich_text(&s(c, "body"))) } @else { (s(c, "body")) } } }
                             @if viewer.is_some() && (viewer == c.i("user_id") || viewer == item.i("user_id")) { button.iconbtn.sm data-delete-comment=(c.i("id").unwrap_or(0)) title="Delete comment" aria-label="Delete comment" { (icon("trash")) } }
                         }
                     }
@@ -683,6 +759,25 @@ pub async fn watch(req: Req) -> R<Reply> {
                 }
             }
             aside.side {
+                @if let (Some(code), true) = (&party, video) {
+                    section.party #party data-code=(code) data-id=(id) data-signed-in=[viewer.map(|_| "1")] {
+                        div.party-head {
+                            span.party-live { i {} "Watch party" }
+                            b.party-code title="Room code" { (code) }
+                            button.iconbtn.sm data-party="copy" title="Copy invite link" aria-label="Copy invite link" { (icon("link")) }
+                            button.iconbtn.sm data-party="leave" title="Leave" aria-label="Leave the party" { (icon("x")) }
+                        }
+                        p.party-status.dim { "Connecting…" }
+                        div.party-host hidden {
+                            label.check { input type="checkbox" data-party="anyone"; " Let everyone control playback" }
+                            button.btn.sm data-party="end" { "End for everyone" }
+                        }
+                        div.party-members {}
+                        div.party-reacts { @for e in crate::nocturne::party::REACTIONS { button type="button" data-react=(e) { (e) } } }
+                        div.party-chat {}
+                        form.party-say { input maxlength="300" placeholder="Say something…" autocomplete="off" aria-label="Chat message"; button.btn.sm.primary type="submit" { (icon("send")) } }
+                    }
+                }
                 div.side-head { h3 { "Up next" } a href=(format!("/media/{id}/similar")) { "More like this →" } }
                 @for m in &similar { (card(m, false, None)) }
                 @if similar.is_empty() { p style="color:var(--dim)" { "Nothing similar yet." } }
@@ -690,7 +785,8 @@ pub async fn watch(req: Req) -> R<Reply> {
         }
     };
     let head = Head { title: title_of(&item), description: item.s("description").map(|d| cut(&d, 200)).or(Some(format!("Shared by @{} on Nyxframe", s(&item, "username")))), image: if locked { None } else { poster } };
-    Ok(layout(&req, user.as_ref(), "", head, body))
+    let extra = maud::html! { (crate::nocturne::embed::head_tags(&req.origin(), &item, embeddable && !locked)) (assets::nocturne_boot()) };
+    Ok(layout_with(&req, user.as_ref(), "", head, Some(extra), body))
 }
 
 /// Text with its timestamps as seek links (on a video page they jump the
@@ -814,7 +910,11 @@ pub async fn browse(req: Req) -> R<Reply> {
     let (rows, offset, limit) = listing(&req, user.as_ref(), MediaFilter::from_query(&req)).await;
     let body = html! {
         main.page {
-            div.page-head { div.grow { h1 { "Browse" } p { "Every category, A to Z. Posts below are newest first." } } }
+            div.page-head {
+                div.grow { h1 { "Browse" } p { "Every category, A to Z. Posts below are newest first." } }
+                a.btn href="/constellation" { (icon("sparkle")) "Constellation map" }
+                a.btn href="/night-gallery" data-no-prefetch { (icon("moon")) "Night Gallery" }
+            }
             div.tiles style="margin-bottom:34px" {
                 @for c in &cats {
                     a.tile href=(format!("/category/{}", c.i("id").unwrap_or(0))) {
@@ -847,7 +947,7 @@ pub async fn category(req: Req) -> R<Reply> {
     let cur_sub = req.qi("subcategory_id");
     let body = html! {
         main.page {
-            div.page-head { div.grow { h1 { (s(&c, "name")) } } }
+            div.page-head { div.grow { h1 { (s(&c, "name")) } } a.btn href=(format!("/night-gallery?category={cid}")) data-no-prefetch { (icon("moon")) "Night Gallery" } }
             @if !subs.is_empty() {
                 div.chips {
                     a.chip.on[cur_sub.is_none()] href=(format!("/category/{cid}")) { "Everything" }
@@ -878,7 +978,13 @@ pub async fn search(req: Req) -> R<Reply> {
     let body = html! {
         main.page {
             form.search action="/search" style="margin-bottom:18px" { (icon("search")) input name="q" value=(q) placeholder="Search titles, tags, people" style="width:100%;max-width:560px;padding:12px 14px 12px 38px"; }
-            div.page-head { div.grow { h1 { (heading) } @if !q.is_empty() || tags.is_some() { p { (rows.len()) @if rows.len() as i64 >= limit { "+" } " results" } } } }
+            div.page-head {
+                div.grow { h1 { (heading) } @if !q.is_empty() || tags.is_some() { p { (rows.len()) @if rows.len() as i64 >= limit { "+" } " results" } } }
+                @if !q.is_empty() || tags.is_some() || req.q("color").is_some() {
+                    @let gq = [("q", Some(q.clone()).filter(|x| !x.is_empty())), ("tag", tags.clone()), ("color", req.q("color"))].iter().filter_map(|(k, v)| v.as_ref().map(|v| format!("{k}={}", urlencoding::encode(v)))).collect::<Vec<_>>().join("&");
+                    a.btn href=(format!("/night-gallery?{gq}")) data-no-prefetch { (icon("moon")) "Night Gallery" }
+                }
+            }
             @if !people.is_empty() {
                 div.chips { @for p in &people { a.chip href=(format!("/users/{}", s(p, "username"))) { "@" (s(p, "username")) } } }
             }

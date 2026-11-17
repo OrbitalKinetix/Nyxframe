@@ -12,6 +12,7 @@ COPY player player
 COPY player-web player-web
 COPY forms forms
 COPY site-web site-web
+COPY nocturne-web nocturne-web
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 
