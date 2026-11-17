@@ -11,6 +11,8 @@ enum TVRoute: Hashable {
     case directMessages(userId: Int, name: String)
     case groupThread(id: Int, name: String)
     case slideshow(items: [MediaItem])
+    /// Night Gallery: the server's deck ("" = everything, or "tag=…").
+    case nightGallery(query: String)
 }
 
 /// Owns one tab's navigation stack, so any screen in that tab can push a
@@ -59,6 +61,8 @@ extension View {
                 GroupThreadScreen(threadId: id, name: name)
             case .slideshow(let items):
                 SlideshowScreen(items: items)
+            case .nightGallery(let query):
+                NightGalleryScreen(query: query)
             }
         }
     }

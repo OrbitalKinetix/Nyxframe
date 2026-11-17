@@ -135,9 +135,10 @@ struct YouView: View {
                 row(6, "Year in review", "sparkles") { YearRecapView() }
                 row(7, "Apps", "square.grid.2x2") { SiteAppsView() }
                 row(8, "Status", "waveform.path.ecg") { SiteStatusView() }
-                row(9, "Settings", "gearshape") { SettingsView() }
+                row(9, "Join a watch party", "person.3") { JoinPartyView() }
+                row(10, "Settings", "gearshape") { SettingsView() }
                 if user.siteOwner == true {
-                    row(10, "Admin", "shield.lefthalf.filled") { AdminHomeView() }
+                    row(11, "Admin", "shield.lefthalf.filled") { AdminHomeView() }
                 }
                 Button(role: .destructive) {
                     Task { await session.logout() }

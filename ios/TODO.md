@@ -1,6 +1,24 @@
 # Nyxframe iOS / tvOS — to do
 
-Updated 2026-11-08 (v1.50.0 — Nocturne Editorial redesign).
+Updated 2026-11-16 (v1.56.0 — Nocturne features in the apps).
+
+
+## v1.56.0 (2026-11-16) — Nocturne features
+Logic in the Rust core (`rust/core/src/nocturne.rs`, UniFFI): heatmap session + upload, extras parsing, heat curve
+geometry, moment lookup, clip ranges/links/download, the whole watch-party client (SSE stream, reconnects, clock sync,
+drift correction), Night Gallery deck, look-alikes, palettes, moon phase. Swift only draws / applies.
+- [x] iPhone player: replay-heatmap glow above the seek bar, comment-moment dots (tap = seek with the comment), heatmap
+      reporting (`HeatReporter`, every 90 s + on close), menu → Share: "Make a clip…", "Watch party"
+- [x] Post page: scene strip (crops of the sprite sheet), colour palette (tap = copy hex), look-alikes rail (pictures)
+- [x] Clip sheet: start/end, share the clip link, save the clip video (when downloads are on)
+- [x] Watch parties: start from the player menu (invite link works for web guests), panel with members / chat /
+      reactions (float over the video) / host controls; You → "Join a watch party" by code
+- [x] Apple TV: Night Gallery (Browse → Night Gallery: diptychs, slow motion, clock + moon, keeps the TV awake);
+      heatmap reporting from the TV player
+- [x] Checked on Linux: core tests + live party test against the server; Swift type-check of the bindings,
+      HeatReporter, WatchPartyController and every new core call site (swift:6.0-jammy). SwiftUI views compile in CI only
+- [ ] Check on a device: party sync feel (nudge vs seek), scene strip crops on a 4K sprite, Night Gallery on the TV
+- [ ] Join a party from an invite link (universal links aren't set up; today: type the code)
 
 ## Done in v1.48.0
 - [x] Player: chapters, Auto quality + server's real rendition list, 0.25x-3x speeds, hold for 2x, growing double-tap skip, frame steps, A-B repeat, caption sizes

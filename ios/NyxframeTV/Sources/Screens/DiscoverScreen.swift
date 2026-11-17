@@ -63,6 +63,9 @@ struct DiscoverScreen: View {
                     Label("Slideshow", systemImage: "play.rectangle.on.rectangle")
                 }
                 .disabled(feed.items.allSatisfy { $0.isVideo || $0.locked == true })
+                NavigationLink(value: TVRoute.nightGallery(query: "")) {
+                    Label("Night Gallery", systemImage: "moon.stars")
+                }
                 Button {
                     if let pick = feed.items.filter({ $0.locked != true }).randomElement() { open(pick, in: feed.items) }
                 } label: {

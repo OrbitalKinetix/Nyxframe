@@ -17,7 +17,7 @@ Ten new features, every line of new code in Rust (server: `server/src/nocturne/`
 - [x] Verified: 61 server + 37 player + 1 browser-crate tests; live curl checks; 30/30 headless-Chromium checks (player add-ons, share menu, clip link, Night Gallery, constellation, two-browser party, embed iframe)
 
 ## To do (Nocturne)
-- [ ] Apps (iOS/tvOS): heatmap + moments on the scrubber, scenes, clip links, party join (core calls for `/api/parties*`), Night Gallery as a tvOS screensaver-style mode
+- [x] Apps (iOS/tvOS) v1.56.0: core `nocturne.rs` + SwiftUI (see ios/TODO.md); `GET /api/media/:id/palette` added for them
 - [ ] Palette search could match any palette colour (today `/search?color=` matches the dominant colour)
 - [ ] Party rooms are in memory: a server restart ends them (fine for now; persist if parties get used a lot)
 - [ ] Clip cutting is CPU (libx264); move to the VAAPI slots if clips get popular

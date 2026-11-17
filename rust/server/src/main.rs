@@ -217,6 +217,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}/heat", post(nocturne::heat::report))
         .route("/api/media/{media_id}/clip.mp4", get(nocturne::clips::download))
         .route("/api/media/{media_id}/variants", get(nocturne::variants::api))
+        .route("/api/media/{media_id}/palette", get(nocturne::palette::api))
         .route("/api/me/look-alikes", get(nocturne::variants::mine))
         .route("/api/parties", post(nocturne::party::create))
         .route("/api/parties/{code}", get(nocturne::party::get).delete(nocturne::party::end))

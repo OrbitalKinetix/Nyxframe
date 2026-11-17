@@ -7,10 +7,12 @@ uniffi::setup_scaffolding!();
 
 mod admin;
 mod forms;
+mod nocturne;
 mod player;
 mod playlists;
 mod transport;
 pub use transport::{FormFile, ProbeReply};
+pub use nocturne::*;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,7 +20,7 @@ use std::future::Future;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
-static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("nyxframe-core").enable_all().build().expect("tokio runtime"));
+pub(crate) static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("nyxframe-core").enable_all().build().expect("tokio runtime"));
 
 pub(crate) async fn on_rt<F, T>(f: F) -> T
 where
@@ -205,7 +207,7 @@ async fn transport_send(i: &Inner, method: &str, path: &str, query: &std::collec
     i.exchange_json(method, path, query, json).await
 }
 
-fn item_of(v: &Value) -> Result<FeedItem, CoreError> {
+pub(crate) fn item_of(v: &Value) -> Result<FeedItem, CoreError> {
     serde_json::from_value::<FeedItem>(v.clone()).map(FeedItem::finish).map_err(|e| CoreError::Decoding { message: e.to_string() })
 }
 

@@ -68,6 +68,8 @@ struct TVVideoPlayerScreen: View {
     @State private var chapters: [VideoChapter] = []
     /// (key, name) per rendition from the server ("original" named by size).
     @State private var serverQualities: [(String, String)] = []
+    /// Replay heatmap: this session's watching, sent by the Rust core.
+    @State private var heat: HeatReporter?
 
     var body: some View {
         ZStack {
@@ -89,12 +91,24 @@ struct TVVideoPlayerScreen: View {
         }
         .onAppear { setUp() }
         .onDisappear {
+            heat?.stop()
             controller?.pause()
             // Dropping the controller tears it down, which tells the
             // soundtrack the video was closed.
             controller = nil
         }
         .task { await loadCaptions() }
+        .task(id: media.id) {
+            let reporter = HeatReporter(mediaId: media.id)
+            heat = reporter
+            reporter.start()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let p = controller?.player else { continue }
+                let d = p.currentItem?.duration.seconds ?? 0
+                reporter.tick(position: p.currentTime().seconds, duration: d.isFinite ? d : 0, playing: p.timeControlStatus == .playing)
+            }
+        }
         .task {
             let access = MediaItem.accessQuery(media)
             let plan = await NyxCoreBridge.shared.playbackPlan(mediaId: Int64(media.id), accessQuery: access)

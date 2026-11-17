@@ -23,6 +23,14 @@ struct MediaDetailView: View {
     /// Bumped to scroll the player back into view (a timestamp or chapter
     /// tapped further down the page).
     @State private var scrollToPlayer = 0
+    // Nocturne: heatmap / moments / scenes, palette, look-alikes, clips, parties.
+    @State private var nocturne: NocturneExtras?
+    @State private var palette: [PaletteSwatch] = []
+    @State private var lookAlikes: [FeedItem] = []
+    @State private var clipAt: (position: Double, duration: Double)?
+    @State private var party: WatchPartyController?
+    @State private var partyProblem: String?
+    private let joinPartyCode: String?
 
     /// Until the server's list loads. There is no "Original" choice: the
     /// server names the full-quality stream by its size ("1080p", key
@@ -36,8 +44,10 @@ struct MediaDetailView: View {
         ("144p", "144p"),
     ]
 
-    init(mediaId: Int) {
+    /// `partyCode`: join that watch party once the video is ready.
+    init(mediaId: Int, partyCode: String? = nil) {
         _viewModel = StateObject(wrappedValue: MediaDetailViewModel(mediaId: mediaId))
+        joinPartyCode = partyCode
     }
 
     @Environment(\.nyxTabIsActive) private var tabIsActive
@@ -49,8 +59,23 @@ struct MediaDetailView: View {
                     if let media = viewModel.media {
                         mediaViewer(media)
                             .id("player")
+                            .overlay { if let party { PartyReactionsOverlay(party: party) } }
+
+                        if let party {
+                            WatchPartyPanel(party: party) { leaveParty() }
+                                .padding(.horizontal, 16)
+                        } else if let partyProblem {
+                            Text(partyProblem).font(.footnote).foregroundStyle(Nyx.ember).padding(.horizontal, 16)
+                        }
+                        if let n = nocturne, !n.scenes.isEmpty {
+                            SceneStrip(scenes: n.scenes, sheetURL: n.sheetUrl.flatMap(URL.init(string:)), current: -1) { seekVideo(to: $0) }
+                                .padding(.horizontal, 16)
+                        }
 
                         infoPanel(media)
+                        if !lookAlikes.isEmpty {
+                            LookAlikesRail(items: lookAlikes).padding(.horizontal, 16)
+                        }
                         similarSection
                         commentsPanel
                         ExternalCommentsSection(viewModel: viewModel)
@@ -86,7 +111,13 @@ struct MediaDetailView: View {
             setUpVideoControllerIfNeeded()
             if let media = viewModel.media { await loadPlaybackExtras(for: media) }
         }
+        .task(id: viewModel.media?.id) { await loadNocturne() }
         .task { viewModel.startViewingHeartbeat() }
+        .sheet(isPresented: Binding(get: { clipAt != nil }, set: { if !$0 { clipAt = nil } })) {
+            if let media = viewModel.media, let at = clipAt {
+                ClipSheet(mediaId: media.id, accessQuery: Self.accessQuery(media), duration: at.duration, position: at.position, downloadsAllowed: media.downloadsEnabled == true || media.userId == session.currentUser?.id)
+            }
+        }
         .sheet(isPresented: $showingReport) { ReportSheet(viewModel: viewModel) }
         .sheet(isPresented: $showingEdit) { MediaEditSheet(viewModel: viewModel) }
         // Owner-only, and driven off the loaded media rather than a passed-in
@@ -160,6 +191,7 @@ struct MediaDetailView: View {
         .onDisappear {
             videoController?.pause()
             viewModel.stopViewingHeartbeat()
+            leaveParty()
         }
     }
 
@@ -237,6 +269,9 @@ struct MediaDetailView: View {
                     if !chapters.isEmpty {
                         chaptersRow(chapters)
                     }
+                }
+                if !palette.isEmpty, media.locked != true {
+                    PaletteStrip(swatches: palette)
                 }
                 if let tags = media.tags, !tags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -591,7 +626,10 @@ struct MediaDetailView: View {
                 qualityOptions: Self.qualityOptions,
                 quality: videoQuality,
                 onQualityChange: { changeQuality($0, media: media) },
-                onExpand: { showingFullScreen = true }
+                onExpand: { showingFullScreen = true },
+                nocturne: nocturne,
+                onClip: { position, duration in clipAt = (position, duration) },
+                onParty: { position in Task { await startParty(at: position) } }
             )
             // A different controller is a different player view, so its
             // onAppear (which starts playback) always runs.
@@ -618,6 +656,57 @@ struct MediaDetailView: View {
                     expandButton.padding(10)
                 }
         }
+    }
+
+    // MARK: Nocturne
+
+    private func loadNocturne() async {
+        guard let media = viewModel.media, media.locked != true else { return }
+        let core = NyxCoreBridge.shared
+        let id = Int64(media.id)
+        if media.isVideo {
+            nocturne = try? await core.nocturneExtras(mediaId: id, accessQuery: Self.accessQuery(media))
+        } else {
+            lookAlikes = (try? await core.lookAlikes(mediaId: id)) ?? []
+        }
+        palette = (try? await core.palette(mediaId: id)) ?? []
+        if let code = joinPartyCode, party == nil {
+            await joinParty(code: code, hostKey: "", invite: "\(LiveConfigService.shared.currentOrigin)/party/\(code)")
+        }
+    }
+
+    private var partyName: String {
+        session.currentUser.map { $0.displayName?.nilIfEmpty ?? $0.username } ?? "Guest"
+    }
+
+    private func startParty(at position: Double) async {
+        guard party == nil, let media = viewModel.media else { return }
+        do {
+            let ticket = try await NyxCoreBridge.shared.partyCreate(mediaId: Int64(media.id), position: position)
+            await joinParty(code: ticket.code, hostKey: ticket.hostKey, invite: ticket.url)
+        } catch {
+            partyProblem = error.coreMessage
+        }
+    }
+
+    private func joinParty(code: String, hostKey: String, invite: String) async {
+        // The player is made when the page appears; wait for it briefly.
+        for _ in 0..<40 where videoController?.player == nil {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        guard let player = videoController?.player else {
+            partyProblem = "The video isn't ready yet. Try again in a moment."
+            return
+        }
+        let p = WatchPartyController(code: code, hostKey: hostKey, inviteURL: invite)
+        p.start(player: player, name: partyName)
+        partyProblem = nil
+        party = p
+    }
+
+    private func leaveParty() {
+        party?.leave()
+        party = nil
     }
 
     private var expandButton: some View {

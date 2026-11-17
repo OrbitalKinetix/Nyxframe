@@ -193,6 +193,17 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     (done + missing > 0).then(|| json!({ "palettes": done, "no_thumbnail": missing }))
 }
 
+/// GET /api/media/:id/palette -> `{ palette: [{ hex, percent }] }` (the apps).
+pub async fn api(req: crate::http::Req) -> crate::http::R<crate::http::Reply> {
+    let id = req.pi("media_id").ok_or_else(|| crate::http::Reply::err(404, "Media not found."))?;
+    let viewer = req.viewer().await;
+    let item = crate::media::fetch_by_id(&req, id, viewer).await;
+    crate::media::ensure_visible(&req, item.as_ref(), viewer).await?;
+    let raw = req.app.db.opt("SELECT palette FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("palette")).unwrap_or_default();
+    let list: Vec<Value> = decode(&raw).into_iter().map(|(hex, pct)| json!({ "hex": hex, "percent": pct })).collect();
+    Ok(crate::http::Reply::ok(json!({ "palette": list })).header("Cache-Control", "private, max-age=600"))
+}
+
 /// Clears a post's palette so the next pass reads its new thumbnail.
 pub async fn forget(app: &App, id: i64) {
     let _ = app.db.exec("UPDATE media_items SET palette=NULL WHERE id=$1", &[id.into()]).await;

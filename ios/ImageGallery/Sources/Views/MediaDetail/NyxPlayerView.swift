@@ -20,6 +20,11 @@ struct NyxPlayerView: View {
     var onExpand: (() -> Void)? = nil
     /// Full-screen presentation: bigger controls, no expand button.
     var fullscreen = false
+    /// Heatmap, comment moments (from the Rust core's `nocturneExtras`).
+    var nocturne: NocturneExtras? = nil
+    /// "Make a clip…" (position, duration) and "Watch party" (position).
+    var onClip: ((Double, Double) -> Void)? = nil
+    var onParty: ((Double) -> Void)? = nil
 
     var body: some View {
         Group {
@@ -35,7 +40,7 @@ struct NyxPlayerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black)
             } else if let player = controller.player {
-                PlayerStage(player: player, controller: controller, mediaId: mediaId, accessQuery: accessQuery, qualityOptions: qualityOptions, quality: quality, onQualityChange: onQualityChange, onExpand: onExpand, fullscreen: fullscreen)
+                PlayerStage(player: player, controller: controller, mediaId: mediaId, accessQuery: accessQuery, qualityOptions: qualityOptions, quality: quality, onQualityChange: onQualityChange, onExpand: onExpand, fullscreen: fullscreen, nocturne: nocturne, onClip: onClip, onParty: onParty)
             } else {
                 Color.black.overlay(ProgressView().tint(.white))
             }
@@ -54,8 +59,12 @@ private struct PlayerStage: View {
     let onQualityChange: (String) -> Void
     let onExpand: (() -> Void)?
     let fullscreen: Bool
+    var nocturne: NocturneExtras? = nil
+    var onClip: ((Double, Double) -> Void)? = nil
+    var onParty: ((Double) -> Void)? = nil
 
     @StateObject private var clock = PlayerClock()
+    @State private var heat: HeatReporter?
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
     @State private var scrubbing: Double?
@@ -148,14 +157,20 @@ private struct PlayerStage: View {
         .animation(.easeInOut(duration: 0.15), value: holdingFrom != nil)
         .onAppear {
             clock.attach(player)
+            if heat == nil { heat = HeatReporter(mediaId: mediaId) }
+            heat?.start()
             player.defaultRate = speed
             if !clock.isPaused { player.rate = speed }
             applyCaptionSize()
             poke()
         }
-        .onDisappear { clock.detach() }
+        .onDisappear {
+            clock.detach()
+            heat?.stop()
+        }
         .onReceive(player.publisher(for: \.currentItem)) { _ in applyCaptionSize() }
         .onChange(of: clock.time) { t in
+            heat?.tick(position: t, duration: clock.duration, playing: !clock.isPaused)
             // A-B repeat: back to the start once the playhead passes B.
             if let a = loopA, let b = loopB, scrubbing == nil, let jump = playerAbJump(position: t, a: a, b: b) {
                 player.seek(to: CMTime(seconds: jump, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.1, preferredTimescale: 600))
@@ -330,6 +345,12 @@ private struct PlayerStage: View {
                     }
                 }
             }
+            if onClip != nil || onParty != nil {
+                Section("Share") {
+                    if let onClip { Button { onClip(clock.time, clock.duration) } label: { Label("Make a clip…", systemImage: "scissors") } }
+                    if let onParty { Button { onParty(clock.time) } label: { Label("Watch party", systemImage: "person.3.fill") } }
+                }
+            }
             Section {
                 Button { loopStep() } label: {
                     if loopA == nil {
@@ -357,6 +378,10 @@ private struct PlayerStage: View {
             let buffered = clock.duration > 0 ? clock.buffered / clock.duration : 0
             let barHeight: CGFloat = scrubbing == nil ? 4 : 7
             ZStack(alignment: .leading) {
+                // The replay heatmap glows above the bar.
+                if let values = nocturne?.heat, !values.isEmpty {
+                    HeatGlow(values: values).frame(height: 24).offset(y: -18)
+                }
                 Capsule().fill(.white.opacity(0.25)).frame(height: barHeight)
                 Capsule().fill(.white.opacity(0.4)).frame(width: width * min(1, buffered), height: barHeight)
                 Capsule().fill(Nyx.neon()).frame(width: width * min(1, progress), height: barHeight)
@@ -375,6 +400,14 @@ private struct PlayerStage: View {
                             .frame(width: 2, height: barHeight)
                             .offset(x: width * chapter.start / clock.duration - 1)
                     }
+                }
+                // Times people mention in the comments.
+                if let moments = nocturne?.moments, !moments.isEmpty, scrubbing == nil {
+                    MomentDots(moments: moments, duration: clock.duration) { m in
+                        seek(to: m.start, label: m.text.isEmpty ? playerFormatTime(seconds: m.start) : "💬 \(m.text)")
+                    }
+                    .frame(height: 14)
+                    .offset(y: -11)
                 }
                 Circle().fill(Color.white)
                     .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 2.5))
