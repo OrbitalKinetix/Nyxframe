@@ -23,6 +23,7 @@ struct TVWatchScreen: View {
                 VideoPlayer(player: player)
                     .disabled(true)
                     .ignoresSafeArea()
+                NyxPlayerMark(scale: 1.8)
             }
             LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .center, endPoint: .bottom)
                 .ignoresSafeArea()
@@ -102,7 +103,7 @@ private struct TVFullScreenPlayer: View {
 
     var body: some View {
         Group {
-            if let player { VideoPlayer(player: player) } else { Color.black }
+            if let player { VideoPlayer(player: player).overlay { NyxPlayerMark(scale: 1.8) } } else { Color.black }
         }
         .ignoresSafeArea()
         .onAppear {

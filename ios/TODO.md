@@ -112,3 +112,8 @@ Swift stays the view layer; the work is in the Rust core.
 - [ ] On a device: widget fills after opening the app; Live Activity during an upload; Save offline in airplane
       mode; `nyxframe://party/CODE` from Safari
 - [ ] Search links could prefill SearchView's query (needs an initial-query init)
+
+## 2026-11-22 (later) — player mark
+- [x] `Utils/NyxPlayerMark.swift` (logo + NYXFRAME, 42% opacity, top centre, no touches/focus): iPhone NyxPlayerView,
+      offline player, Apple TV player (inside the safe area), TV watch screens
+- [ ] Ships with the next release (with the background-music overhaul)

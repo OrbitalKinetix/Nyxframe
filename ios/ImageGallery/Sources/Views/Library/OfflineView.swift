@@ -93,6 +93,7 @@ private struct OfflinePlayer: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             VideoPlayer(player: player).ignoresSafeArea()
+            NyxPlayerMark()
             Button { dismiss() } label: { NyxOrb(systemImage: "xmark", size: 36) }
                 .padding()
                 .accessibilityLabel("Close")

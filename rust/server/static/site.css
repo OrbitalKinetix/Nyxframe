@@ -593,6 +593,11 @@ code.sql { display: block; white-space: pre-wrap; word-break: break-word; font-s
 .nyxp { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; color: #fff; user-select: none; -webkit-user-select: none; font-family: var(--body); cursor: pointer; }
 .nyxp video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .nyxp.idle:not(.paused) { cursor: none; }
+/* The see-through Nyxframe mark: always at the top centre (fullscreen, embeds, mini player too). */
+.nyxp-mark { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 6px; opacity: .42; pointer-events: none; color: #fff; font: 600 11px/1 "Outfit", system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; text-shadow: 0 1px 4px rgba(0,0,0,.6); filter: drop-shadow(0 1px 3px rgba(0,0,0,.5)); }
+.nyxp-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.nyxp.full .nyxp-mark { top: 18px; font-size: 13px; } .nyxp.full .nyxp-mark svg { width: 18px; height: 18px; }
+.nyxp.mini .nyxp-mark { top: 8px; font-size: 9px; } .nyxp.mini .nyxp-mark svg { width: 12px; height: 12px; }
 .nyxp-shade { position: absolute; inset: auto 0 0 0; height: 160px; background: linear-gradient(0deg, rgba(0,0,0,.8), rgba(0,0,0,0)); pointer-events: none; transition: opacity .25s; }
 .nyxp.idle:not(.paused):not(.scrubbing) .nyxp-shade, .nyxp.idle:not(.paused):not(.scrubbing) .nyxp-ui { opacity: 0; pointer-events: none; }
 .nyxp-ui { position: absolute; inset: auto 0 0 0; padding: 0 14px 8px; transition: opacity .25s; cursor: default; }
@@ -897,7 +902,7 @@ details.ext-desc > div { margin-top: 8px; white-space: pre-wrap; color: var(--te
 .nyxp-chlist { display: grid; gap: 2px; max-height: 220px; overflow: auto; padding: 0 2px 4px; }
 .nyxp-chlist button { display: flex; gap: 10px; width: 100%; height: auto; padding: 7px 8px; border-radius: 8px; text-align: left; font-size: 13px; }
 .nyxp-chlist button span { flex: none; color: var(--accent2); font-variant-numeric: tabular-nums; min-width: 42px; }
-.nyxp.holding::after { content: "2× ▸▸"; position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; background: rgba(0,0,0,.6); font-size: 13px; font-weight: 700; pointer-events: none; z-index: 4; }
+.nyxp.holding::after { content: "2× ▸▸"; position: absolute; top: 40px; left: 50%; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; background: rgba(0,0,0,.6); font-size: 13px; font-weight: 700; pointer-events: none; z-index: 4; }
 .nyxp[data-cc=s] video::cue { font-size: 70%; }
 .nyxp[data-cc=l] video::cue { font-size: 135%; }
 .nyxp[data-cc=xl] video::cue { font-size: 175%; }
@@ -1498,3 +1503,55 @@ body.ng-idle .ng-controls { opacity: 0; pointer-events: none; }
 .nyxp-pop.keep button { padding: 4px 10px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 600; font-size: 12px; cursor: pointer; }
 .const-star .halo, .const-star .core { pointer-events: none; }
 .const-star .hit { fill: transparent; }
+
+/* =========================================================================================
+   Pop-up cards (notify.rs): console-style cards at the top right — track changes,
+   new notifications, new messages. Dark glass, artwork square, draining time bar.
+   ========================================================================================= */
+.nx-pops { position: fixed; top: 74px; right: 18px; z-index: 210; display: grid; gap: 10px; width: min(372px, calc(100vw - 24px)); pointer-events: none; }
+.nx-pop { position: relative; display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; padding: 12px 12px 14px; border-radius: 16px; overflow: hidden; pointer-events: auto; cursor: pointer;
+  background: linear-gradient(160deg, rgba(34,36,52,.92), rgba(16,17,26,.94)); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 18px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter: blur(22px) saturate(1.3); -webkit-backdrop-filter: blur(22px) saturate(1.3); color: #fff;
+  opacity: 0; transform: translateX(calc(100% + 24px)); transition: transform .42s cubic-bezier(.2,.9,.25,1.12), opacity .3s; }
+.nx-pop.in { opacity: 1; transform: none; }
+.nx-pop.out { opacity: 0; transform: translateX(40px) scale(.97); transition: transform .32s ease-in, opacity .3s; }
+.nx-pop:hover { border-color: rgba(255,255,255,.16); }
+.nx-pop-art { width: 56px; height: 56px; border-radius: 12px; overflow: hidden; background: #222; flex: none; }
+.nx-pop-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.nx-pop-text { min-width: 0; display: grid; gap: 2px; }
+.nx-pop-text small { font: 700 10px/1.2 "Outfit", system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: color-mix(in srgb, var(--accent) 70%, #fff); }
+.nx-pop-text b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nx-pop-text span { font-size: 12.5px; color: rgba(255,255,255,.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nx-pop-acts { display: flex; gap: 6px; margin-top: 6px; }
+.nx-pop-acts button { padding: 4px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.08); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
+.nx-pop-acts button:hover { background: rgba(255,255,255,.18); }
+.nx-pop-x { align-self: start; width: 22px; height: 22px; border-radius: 50%; border: 0; background: transparent; color: rgba(255,255,255,.5); font-size: 16px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .2s; }
+.nx-pop:hover .nx-pop-x { opacity: 1; }
+.nx-pop-time { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; animation: nx-drain var(--nx-pop-ms, 5200ms) linear forwards; opacity: .85; }
+.nx-pop.held .nx-pop-time { animation-play-state: paused; }
+@keyframes nx-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.nx-art { width: 100%; height: 100%; display: grid; place-items: center; position: relative; }
+.nx-art svg { width: 26px; height: 26px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 2px 6px rgba(0,0,0,.35)); }
+.nx-art-mark { background: radial-gradient(circle at 25% 15%, #3a1520, #0b0c12); }
+.nx-art-mark svg { width: 30px; height: 30px; stroke: #ff8a5c; stroke-width: 7; }
+.nx-art-face { background: #2a2d3e; font: 700 18px "Outfit", system-ui, sans-serif; }
+.nx-art-face i { position: absolute; inset: 0; background: center/cover no-repeat; }
+.nx-eq { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 2px; align-items: flex-end; height: 10px; }
+.nx-eq i { width: 2px; background: #fff; border-radius: 1px; animation: nyx-bar .9s ease-in-out infinite; }
+.nx-eq i:nth-child(2) { animation-delay: .2s; } .nx-eq i:nth-child(3) { animation-delay: .4s; }
+@media (max-width: 640px) { .nx-pops { top: 64px; right: 12px; } .nx-pop { grid-template-columns: 48px 1fr auto; } .nx-pop-art { width: 48px; height: 48px; } }
+@media (prefers-reduced-motion: reduce) { .nx-pop, .nx-pop.out { transition: opacity .2s; transform: none; } .nx-eq i { animation: none; height: 6px; } }
+
+/* Bell: glowing ring + count pill, a shake when something new arrives; the panel as cards. */
+.menu.bell > button.iconbtn { position: relative; transition: box-shadow .3s, background .3s; }
+.menu.bell > button.iconbtn:has(.dot:not([hidden])) { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 35%, transparent); }
+.menu.bell #bell-dot, #msg-dot { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; font: 700 10px/17px "Outfit", system-ui, sans-serif; text-align: center; color: #fff; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
+.menu.bell.ring > button.iconbtn svg { animation: nx-ring 1.2s ease-in-out; transform-origin: 50% 10%; }
+@keyframes nx-ring { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-7deg); } 75% { transform: rotate(3deg); } }
+.menu.bell > .panel { border-radius: 18px; background: linear-gradient(160deg, rgba(30,32,46,.97), rgba(14,15,22,.98)); backdrop-filter: blur(20px); box-shadow: 0 24px 70px rgba(0,0,0,.6); }
+.menu.bell .panel-head b { font: 600 15px "Outfit", system-ui, sans-serif; letter-spacing: .02em; }
+#bell-list { display: grid; gap: 6px; padding: 8px; }
+#bell-list .note { border-radius: 14px; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.05); transition: background .2s, transform .2s; }
+#bell-list .note:hover { background: rgba(255,255,255,.07); transform: translateX(2px); }
+#bell-list .note.unread { background: color-mix(in srgb, var(--accent) 11%, rgba(255,255,255,.03)); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+#bell-list .note .avatar { width: 40px; height: 40px; border-radius: 12px; flex: none; }

@@ -161,6 +161,7 @@ pub fn start() {
         r#"
       <video playsinline preload="metadata"{}></video>
       <div class="nyxp-shade"></div>
+      <div class="nyxp-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M19 45V19l26 26V19"/></svg><span>Nyxframe</span></div>
       <div class="nyxp-spin" hidden></div>
       <button class="nyxp-big" aria-label="Play">{}</button>
       <div class="nyxp-flash" aria-hidden="true"></div>

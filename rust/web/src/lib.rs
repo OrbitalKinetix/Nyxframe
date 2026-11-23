@@ -36,6 +36,7 @@ mod jump;
 #[cfg(feature = "members")]
 mod messages;
 mod music;
+mod notify;
 mod page;
 mod party;
 #[cfg(feature = "members")]

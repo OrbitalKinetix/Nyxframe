@@ -38,3 +38,12 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
 - [x] /search "By what's in the picture" (`app::meaning`, from /api/search/meaning), "Open in app" shown on iOS only
 - [x] Admin: Speed tab, drives + HLS cache + quarantine (restore / delete) in Storage
 - [x] Safari quality menu: one entry per name (HEVC rungs repeat sizes)
+
+## 2026-11-22 (later) — pop-up cards + player mark (checked, not deployed yet)
+- [x] `notify.rs`: console-style cards top right (art, heading, title, line, actions, draining bar, hover holds, max 3)
+- [x] Music: "Now playing" card on every new track (not the track carried over from the last page, never while
+      muted), Skip / Mute buttons; music button mute now goes through `set_muted`
+- [x] Bell: polls every 30 s + on tab return; new notifications pop as cards (thumbnail / avatar / mark), the bell
+      shakes; new messages pop a card; glowing ring + count pill; panel restyled as cards
+- [x] Player: see-through Nyxframe mark (logo + name) top centre, also fullscreen / mini / embeds; 2× hint moved down
+- [ ] Deploy with the background-music overhaul (one downtime, one iOS release)

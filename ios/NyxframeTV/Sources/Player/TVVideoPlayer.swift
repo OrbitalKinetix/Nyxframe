@@ -79,6 +79,9 @@ struct TVVideoPlayerScreen: View {
                     changeQuality(newQuality)
                 }
                 .ignoresSafeArea()
+                // The see-through Nyxframe mark, top centre (as on the site and
+                // iPhone), inside the TV's safe area.
+                NyxPlayerMark(scale: 1.8)
                 TVPlayerErrorOverlay(controller: controller)
             } else if TVVideoURLs.playback(media, quality: quality, captions: hasCaptions) == nil {
                 TVMessageView(systemImage: "film", title: "This video can't be played", message: "Its stream address is missing.")
