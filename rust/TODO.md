@@ -1,6 +1,81 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-16.
+Updated 2026-11-22.
+
+## 2026-11-22 — 15 upgrades (code written; build + tests pending)
+Written while every Docker container was stopped by another session, so NOTHING below is compiled or tested
+yet. Next steps are in "Verify" at the end of this section.
+
+Speed
+- [x] 1. **Brotli, compressed once**: `pages::assets::warm()` makes Brotli-11 + gzip-9 copies of every embedded text
+      asset on a background thread at start; `/site/a/*` sends the copy the client takes (+ 304 on If-None-Match).
+      Before: the 937 KB WASM was re-gzipped on every fetch (~31 ms CPU, 365 KB). Dynamic replies: Brotli q4 (else
+      gzip 5) in `http::compress_response`. Dep: `brotli = 8`
+- [x] 2. **WASM split**: crate feature `members` (default) gates admin/messages/playlists/settings/studio/upload;
+      `web/build.sh` builds twice → `nyxframe_web` (full) + `nyxframe_web_public`; `assets::needs_members(path)` picks
+      (/upload, /studio, /settings, /admin, /messages). `<html data-nyx-boot="full|public">` after boot
+- [x] 3. **Cold renders**: `Server-Timing: app;dur, db;dur;desc="N queries", cache;desc=hit|stale|miss` on every
+      reply (task-local `db::REQ_DB`); per-statement totals (`db::query_stats`); slow-request log (>250 ms);
+      Admin > **Speed** tab (`GET /api/admin/speed`, `POST /api/admin/speed/reset`) incl. pg_stat_statements
+      (`scripts/pg_add_speed.sql`; compose already preloads it). Signed-out page cache is now stale-while-revalidate
+      (served stale up to 10 min while ONE background render refreshes; content writes mark pages dirty, player
+      heartbeats don't) + `warm_public` renders /, /browse, /trending 3 s after start
+- [x] 4. **HEVC rungs** `1080p-hevc` / `720p-hevc` / `1440p-hevc` (hevc_vaapi, 60% of the H.264 bitrate, fMP4 +
+      init.mp4, `-tag:v hvc1`): only in masters for Apple players (AppleCoreMedia / Safari / `?hevc=1`), only once
+      made, `CODECS` set, `Cache-Control: private` then. Made by `start_hevc_warmer` for videos with 3+ viewers in 7
+      days, idle GPU only; 3 failed HEVC encodes in a row stop it until restart. `GALLERY_HEVC=false` turns it off.
+      Download MP4s stay H.264. Safari quality menu dedupes names
+- [x] 5. **Clips on the GPU**: `nocturne::clips::cut` uses h264_vaapi (CQP 21) in a transcode slot, libx264 fallback
+- [x] 6. **HLS cache limits** `jobs::hls_trim` (job `hls_cache_trim`, 30 min): a drive under `GALLERY_HLS_MIN_FREE_PCT`
+      (8%) when every drive is low sheds least-recently-watched renditions to floor+4%; optional
+      `GALLERY_HLS_CACHE_MAX_GB` cap; keeps anything watched in 24 h (`GALLERY_HLS_KEEP_WATCHED_HOURS`). Trimmed
+      names go to `_hls_cache/.evicted` so the warmer skips them; warmers pause while the pool is low. Admin >
+      Storage shows drives (free/total meters), HLS cache per drive, last trim.
+      Measured 2026-11-22: FASTSSD 2.6 GB free of 234 (100 GB is `_hls_cache`), pgstore 3.9 GB free of 492
+Reliability
+- [x] 7. **Watch parties survive restarts**: rooms saved to `<uploads>/_parties.json` (10 s after changes + at
+      shutdown), restored paused at the saved spot with chat; web client reconnects itself when EventSource gives up
+      (502 during a restart), backing off to 15 s; the apps already reconnected
+- [x] 8. **Storage doctor**: leftovers walk threads per drive and stats only leftover-looking names (d_type), cache
+      orphan scan by name first. Quarantine list + Restore / Delete now (Admin > Storage;
+      `POST /api/admin/quarantine/{restore,delete} {root, path}`, path-traversal checked, audited)
+- [x] 9. **Old usernames**: `routes::social::renamed_to` (`resolve_username`): `/users/<old>` 301 → current,
+      `/api/users/<old>` answers the current profile (+ `renamed_from`), `/feed/user/<old>.xml` 301
+- [x] 10. **Rust e2e** `rust/e2e` (outside the workspace, own lock): `nyx-e2e` = HTTP contract + headless Chromium
+      (chromiumoxide) — every public page boots its module without exceptions, quick jump, player plays, embed,
+      two-tab party, signed-in pages on the full module (NYX_E2E_USER/PASS). No fail-fast. CI: `.github/workflows/
+      e2e.yml` (needs repo variable NYX_E2E_URL); ci.yml also checks the public module + harness build
+Features
+- [x] 11. Offline videos (core `offline.rs`, see ios/TODO.md). Server: `/api/media/:id/download?quality=720p` serves
+      the H.264 MP4 when ready (same download rules), ranges on, counted once per download
+- [x] 12. `nyxframe://` links (core `links.rs` `parse_deep_link`, `app_link_for_media`); watch page "Open in app"
+      (hidden; the page module shows it on iPhone/iPad only)
+- [x] 13. Widget + upload Live Activity (core `widget.rs` writes the App Group snapshot; ios/NyxframeWidgets)
+- [x] 14. **Local Whisper captions + transcripts** (crate `ml`, candle on CPU; `server/src/localai.rs`): job
+      `auto_captions` (2 min) — opened videos first, then newest without a transcript; 300 s audio blocks via
+      ffmpeg; language detected; VTT + `captions.lang`; `media_transcripts` (tsvector 'simple') → `/search` matches
+      spoken words. Replaces whisper.cpp (never in the image: 110 videos had empty `captions.none` markers; those are
+      retried, real reasons kept). Captions menu shows the language ("Japanese (auto)")
+- [x] 15. **Search by meaning**: CLIP ViT-B/32 image embeddings (`clip_embeddings` job, 96 / 15 min, thumbnails) in
+      `media_embeddings` + an in-memory index; `GET /api/search/meaning?q=` (text side only, cached 10 min); /search
+      shows "By what's in the picture" (loaded by the page module); "More like this" mixes in look-alikes (cos ≥ .82).
+      Colour search now matches any palette swatch ≥ 8% (not only the dominant colour)
+- Local AI notes: models download once to `<drive>/_models/` (~900 MB: whisper-base ~290 MB, CLIP ~600 MB), one
+  model in RAM at a time, unloaded after 10 idle min, niced rayon pool (`GALLERY_ML_THREADS`, default 3),
+  `GALLERY_LOCAL_AI=false` disables, `GET /api/ai/local/status` (owner). DB: `scripts/pg_add_local_ai.sql`
+
+Verify (when the containers are back)
+- [ ] Apply `scripts/pg_add_local_ai.sql` + `scripts/pg_add_speed.sql` (superuser) before deploying
+- [ ] `sh web/build.sh` (both modules; the server embeds nyxframe_web_public*), then
+      `cargo build --keep-going` / `cargo test --no-fail-fast` / `cargo clippy --keep-going` for the workspace,
+      `cargo check` in rust/e2e. New deps to fetch: brotli, candle-*, tokenizers, chromiumoxide (e2e only)
+- [ ] Swift type-check of every changed file against the regenerated bindings (offline, links, widget, Live Activity)
+- [ ] Deploy, then `nyx-e2e` against the live site; check Server-Timing, Brotli sizes, Admin > Speed / Storage
+- [ ] Whisper: check one caption run's speed / RAM in the 1.5 GB container (raise mem_limit if needed) and quality
+- [ ] CLIP: first pass over ~5k posts (~96 per 15 min ≈ 13 h); try a few phrases; tune the 0.19 / 0.82 thresholds
+- [ ] HEVC: confirm hevc_vaapi works on the 610M (else the 3-strike guard turns it off) and an iPhone picks it
+- [ ] Watch the first `hls_cache_trim` on the full drives (log line + Admin > Storage)
+
 
 ## Done — Nocturne features (2026-11-16)
 Ten new features, every line of new code in Rust (server: `server/src/nocturne/`, shared logic: `player/src/{heat,moments,clip,party,scenes}.rs`, browser side: the new `nocturne-web` crate → WebAssembly + web-sys). DB: `scripts/pg_add_nocturne_features.sql` (applied: `media_watch_heat`, `media_items.palette`).
@@ -18,9 +93,9 @@ Ten new features, every line of new code in Rust (server: `server/src/nocturne/`
 
 ## To do (Nocturne)
 - [x] Apps (iOS/tvOS) v1.56.0: core `nocturne.rs` + SwiftUI (see ios/TODO.md); `GET /api/media/:id/palette` added for them
-- [ ] Palette search could match any palette colour (today `/search?color=` matches the dominant colour)
-- [ ] Party rooms are in memory: a server restart ends them (fine for now; persist if parties get used a lot)
-- [ ] Clip cutting is CPU (libx264); move to the VAAPI slots if clips get popular
+- [x] Palette search matches any palette colour ≥ 8% (2026-11-22)
+- [x] Party rooms survive restarts (2026-11-22, `_parties.json`)
+- [x] Clip cutting on VAAPI with CPU fallback (2026-11-22)
 - [x] Ported the legacy JS (site.js, app.js, nyx-player.js) and the player-web / site-web crates to the `web` crate
       (2026-11-16, see web/TODO.md). Only the push service worker is still JS (browsers require it)
 
@@ -74,8 +149,8 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
       renditions (170 MB), 1 temp file, 7 empty folders. 184 MB freed
 
 ## To do (storage doctor)
-- [ ] Admin UI: list + restore button for quarantined files (today: move back by hand, or re-point a post)
-- [ ] Pass takes ~90 s cold on the USB drives (most of it the leftovers walk over _thumb_cache/_preview_cache)
+- [x] Admin UI: quarantine list + Restore / Delete (2026-11-22)
+- [x] Faster pass: threads per drive, stat only leftover-looking names (2026-11-22; measure after deploy)
 
 ## To do (big files)
 - [ ] Web chunked uploads still stage on FASTSSD (needs 2x size + 2 GB free there); could stage big ones on the large root
@@ -125,8 +200,8 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
       renditions to the emptiest root until 20% free (max 30 GB/pass, idle IO priority). Originals never move
 
 ## To do (storage)
-- [ ] Optional size cap / LRU for `_hls_cache` (today only orphaned keys are swept; rebalance only moves)
-- [ ] Admin storage page could show per-root free space (`storage::space()`)
+- [x] HLS cache floor / cap trim, LRU (2026-11-22, `jobs::hls_trim`)
+- [x] Admin storage shows every drive's free space (2026-11-22)
 
 ## Done
 - [x] `nyxframe-player::text` — description pieces (links, timestamps); the website's `rich_text` and the apps both use it
@@ -194,7 +269,7 @@ patched to `done` by hand; the queue resumed and all 9 landed (posts 4491-4499).
   trigger on every rename, `username_sync_targets` for any table that copies a username (none today),
   `resolve_username(name)` = current name or a former one nobody holds now. User 8 renamed
   HollowHeavenXR -> Voxelise.
-- To do (waiting while another session has uncommitted edits in routes/social.rs and pages/mod.rs):
+- Done 2026-11-22 (was waiting on another session's edits):
   use `resolve_username($1)` instead of `username=$1` in `/users/{username}` (pages::profile_c),
   `/api/users/{username}` and `/profile` (routes/social.rs ~181), and `/feed/user/{name}.xml`
   (routes/feeds.rs:58), redirecting to the current name, so old profile links and feeds keep working.

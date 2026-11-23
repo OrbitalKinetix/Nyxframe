@@ -186,23 +186,26 @@ fn leading_id(name: &str) -> Option<i64> {
     (!d.is_empty() && (rest.is_empty() || rest.starts_with('_') || rest.starts_with('.'))).then(|| d.parse().ok()).flatten()
 }
 
-/// Files directly in `dir` and one shard level below (`<dir>/<hh>/x`).
-fn shallow_entries(dir: &Path) -> Vec<(PathBuf, std::fs::Metadata, String)> {
+/// Files directly in `dir` and one shard level below (`<dir>/<hh>/x`),
+/// by name only (no stat: the caller stats the few it acts on).
+fn shallow_files(dir: &Path) -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(dir) else { return out };
     for e in rd.flatten() {
-        let Ok(m) = e.metadata() else { continue };
+        let Ok(ft) = e.file_type() else { continue };
         let name = e.file_name().to_string_lossy().to_string();
-        if m.is_dir() && name.len() == 2 && name.chars().all(|c| c.is_ascii_hexdigit()) {
-            if let Ok(sub) = std::fs::read_dir(e.path()) {
-                for f in sub.flatten() {
-                    if let Ok(fm) = f.metadata() {
-                        out.push((f.path(), fm, f.file_name().to_string_lossy().to_string()));
+        if ft.is_dir() {
+            if name.len() == 2 && name.chars().all(|c| c.is_ascii_hexdigit()) {
+                if let Ok(sub) = std::fs::read_dir(e.path()) {
+                    for f in sub.flatten() {
+                        if f.file_type().is_ok_and(|t| !t.is_dir()) {
+                            out.push((f.path(), f.file_name().to_string_lossy().to_string()));
+                        }
                     }
                 }
             }
         } else {
-            out.push((e.path(), m, name));
+            out.push((e.path(), name));
         }
     }
     out
@@ -238,65 +241,92 @@ pub fn scan(snap: Option<&Snapshot>, o: &Opts) -> Report {
 }
 
 /// Half-written files: walk every root (HLS renditions only at the top:
-/// their segments belong to ffmpeg) plus the temp dirs.
+/// their segments belong to ffmpeg) plus the temp dirs. Each drive is
+/// walked on its own thread, and only names that look like leftovers (or
+/// sit in a scratch folder) are stat'ed: the walk over the thumbnail and
+/// preview caches used to stat ~every file and took most of a 90 s pass.
 fn leftovers(r: &mut Report, o: &Opts) {
     let c = r.check("leftovers", "Temp and partial files");
     let skip_top = ["_vapid", "_project_downloads", "_quarantine", "_external_comments", "_external_comments_agegate_backup"];
-    let mut stack: Vec<(PathBuf, bool)> = Vec::new();
+    // One start list per drive (+ one for the temp dirs).
+    let mut starts: Vec<Vec<(PathBuf, bool)>> = Vec::new();
     for root in &o.roots {
         let Ok(rd) = std::fs::read_dir(root) else { continue };
+        let mut v = Vec::new();
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if skip_top.contains(&name.as_str()) {
                 continue;
             }
-            stack.push((e.path(), name == "_hls_cache"));
+            v.push((e.path(), name == "_hls_cache"));
         }
+        starts.push(v);
     }
+    let mut temp = Vec::new();
     for t in &o.temp_dirs {
         if let Ok(rd) = std::fs::read_dir(t) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if name.starts_with("nyx-") {
-                    stack.push((e.path(), false));
+                    temp.push((e.path(), false));
                 }
             }
         }
     }
-    while let Some((p, hls_top)) = stack.pop() {
-        let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let parent = p.parent().and_then(|x| x.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        // Anything in these folders is scratch: done or abandoned after a day.
-        let scratch = matches!(parent.as_str(), "_playlist_downloads" | "_upload_tmp") || name.starts_with("nyx-");
-        let stale = age(&m, o.now) > LEFTOVER_AGE;
-        if m.is_dir() && !name.ends_with(".moving") && !name.starts_with("nyx-") {
-            if hls_top {
-                // Only the rendition folders themselves (and .moving copies).
-                if let Ok(rd) = std::fs::read_dir(&p) {
-                    for e in rd.flatten() {
-                        let n = e.file_name().to_string_lossy().to_string();
-                        if n.ends_with(".moving") {
-                            stack.push((e.path(), false));
-                        }
-                    }
-                }
-            } else if let Ok(rd) = std::fs::read_dir(&p) {
-                for e in rd.flatten() {
-                    stack.push((e.path(), false));
-                }
-            }
-            continue;
-        }
-        if !(stale && (scratch || is_leftover(&name))) {
-            continue;
-        }
+    starts.push(temp);
+    let now = o.now;
+    let found: Vec<(PathBuf, std::fs::Metadata)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = starts.into_iter().map(|st| sc.spawn(move || leftover_walk(st, now))).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    for (p, m) in found {
         let bytes = size_of(&p, &m);
         c.hit(p.display().to_string(), bytes);
         if !o.dry && remove(&p, m.is_dir()) {
             c.done(bytes);
         }
     }
+}
+
+/// Walks one start list; returns stale leftovers (path + metadata).
+fn leftover_walk(stack: Vec<(PathBuf, bool)>, now: SystemTime) -> Vec<(PathBuf, std::fs::Metadata)> {
+    let mut out = Vec::new();
+    // (path, is_dir from d_type, hls top folder)
+    let mut work: Vec<(PathBuf, Option<bool>, bool)> = stack.into_iter().map(|(p, h)| (p, None, h)).collect();
+    while let Some((p, is_dir, hls_top)) = work.pop() {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let parent = p.parent().and_then(|x| x.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        // Anything in these folders is scratch: done or abandoned after a day.
+        let scratch = matches!(parent.as_str(), "_playlist_downloads" | "_upload_tmp") || name.starts_with("nyx-");
+        let is_dir = match is_dir {
+            Some(d) => d,
+            None => std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()),
+        };
+        if is_dir && !name.ends_with(".moving") && !name.starts_with("nyx-") {
+            let Ok(rd) = std::fs::read_dir(&p) else { continue };
+            for e in rd.flatten() {
+                let ft = e.file_type().ok();
+                if hls_top {
+                    // Only the rendition folders themselves (and .moving copies).
+                    if e.file_name().to_string_lossy().ends_with(".moving") {
+                        work.push((e.path(), ft.map(|t| t.is_dir()), false));
+                    }
+                } else {
+                    // Symlinks count as files (never followed).
+                    work.push((e.path(), ft.map(|t| t.is_dir() && !t.is_symlink()), false));
+                }
+            }
+            continue;
+        }
+        if !(scratch || is_leftover(&name)) {
+            continue;
+        }
+        let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+        if age(&m, now) > LEFTOVER_AGE {
+            out.push((p, m));
+        }
+    }
+    out
 }
 
 /// Originals + custom thumbnails: orphans, quarantine, duplicates, missing.
@@ -460,12 +490,11 @@ fn cache_orphans(r: &mut Report, s: &Snapshot, o: &Opts) {
         // Imported comments only once the post row itself is gone (a
         // restored post keeps them).
         for (d, ids) in [("_thumb_cache", &s.live_ids), ("_preview_cache", &s.live_ids), ("_watermark_cache", &s.live_ids), ("_external_comments", &s.all_ids), ("_external_comments_agegate_backup", &s.all_ids)] {
-            for (p, m, name) in shallow_entries(&root.join(d)) {
-                if m.is_dir() {
-                    continue;
-                }
-                if let Some(id) = leading_id(&name) {
-                    consider(p, m, !ids.contains(&id));
+            for (p, name) in shallow_files(&root.join(d)) {
+                if leading_id(&name).is_some_and(|x| !ids.contains(&x)) {
+                    if let Ok(m) = std::fs::symlink_metadata(&p) {
+                        consider(p, m, true);
+                    }
                 }
             }
         }
@@ -473,8 +502,10 @@ fn cache_orphans(r: &mut Report, s: &Snapshot, o: &Opts) {
         if let Ok(rd) = std::fs::read_dir(root.join("_extras_cache")) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
-                if let (Some(id), Ok(m)) = (leading_id(&name), e.metadata()) {
-                    consider(e.path(), m, !s.live_ids.contains(&id));
+                if leading_id(&name).is_some_and(|x| !s.live_ids.contains(&x)) {
+                    if let Ok(m) = e.metadata() {
+                        consider(e.path(), m, true);
+                    }
                 }
             }
         }
@@ -482,8 +513,10 @@ fn cache_orphans(r: &mut Report, s: &Snapshot, o: &Opts) {
         if let Ok(rd) = std::fs::read_dir(root.join("_preview_cache/avatars")) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
-                if let (Some(uid), Ok(m)) = (leading_id(&name), e.metadata()) {
-                    consider(e.path(), m, !s.user_ids.contains(&uid));
+                if leading_id(&name).is_some_and(|x| !s.user_ids.contains(&x)) {
+                    if let Ok(m) = e.metadata() {
+                        consider(e.path(), m, true);
+                    }
                 }
             }
         }
@@ -588,6 +621,74 @@ fn empty_dirs(r: &mut Report, o: &Opts) {
             }
         }
     }
+}
+
+// ---- quarantine (Admin > Storage) ---------------------------------------------------------------
+/// Every quarantined file: drive, path under it, size, when it was
+/// quarantined and when the doctor will delete it.
+pub fn quarantine_list() -> Vec<Value> {
+    let now = SystemTime::now();
+    let mut out = Vec::new();
+    for (ri, root) in crate::storage::roots().iter().enumerate() {
+        let q = Path::new(root).join("_quarantine");
+        let mut stack = vec![q.clone()];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() {
+                    stack.push(e.path());
+                    continue;
+                }
+                let rel = e.path().strip_prefix(&q).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                let age_s = age(&m, now);
+                let at = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                out.push(json!({
+                    "root": ri, "drive": root, "path": rel, "bytes": m.len(),
+                    "quarantined_at": at, "deletes_at": at + QUARANTINE_KEEP, "days_left": QUARANTINE_KEEP.saturating_sub(age_s) / DAY,
+                }));
+            }
+        }
+    }
+    out.sort_by(|a, b| b["quarantined_at"].as_u64().cmp(&a["quarantined_at"].as_u64()));
+    out
+}
+
+/// `<drive>/_quarantine/<rel>` for an admin request, refusing anything that
+/// could step outside the quarantine folder.
+fn quarantined(root: usize, rel: &str) -> Result<(String, PathBuf, PathBuf), String> {
+    let roots = crate::storage::roots();
+    let Some(r) = roots.get(root) else { return Err("Unknown drive.".into()) };
+    let rel = rel.trim_start_matches('/');
+    if rel.is_empty() || rel.split('/').any(|c| c.is_empty() || c == "." || c == ".." || c.contains('\\')) {
+        return Err("Bad path.".into());
+    }
+    let src = Path::new(r).join("_quarantine").join(rel);
+    if !src.is_file() {
+        return Err("That file is no longer in quarantine.".into());
+    }
+    Ok((r.clone(), src, Path::new(r).join(rel)))
+}
+
+/// Puts a quarantined file back where it was (same drive: a rename).
+pub fn quarantine_restore(root: usize, rel: &str) -> Result<u64, String> {
+    let (_, src, dst) = quarantined(root, rel)?;
+    if dst.exists() {
+        return Err("A file already exists at the original path.".into());
+    }
+    let size = std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
+    std::fs::create_dir_all(dst.parent().ok_or("Bad path.")?).map_err(|e| e.to_string())?;
+    std::fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+    Ok(size)
+}
+
+/// Deletes a quarantined file now instead of when its 30 days are up.
+pub fn quarantine_delete(root: usize, rel: &str) -> Result<u64, String> {
+    let (_, src, _) = quarantined(root, rel)?;
+    let size = std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
+    std::fs::remove_file(&src).map_err(|e| e.to_string())?;
+    crate::storage::invalidate();
+    Ok(size)
 }
 
 // ---- entry points ----------------------------------------------------------------------------------

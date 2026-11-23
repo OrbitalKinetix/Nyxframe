@@ -29,7 +29,7 @@ pub async fn admin(req: Req) -> R<Reply> {
     let tel = api(&req, adm::telemetry, &[], &[("limit", "1".into())]).await;
     let status = api(&req, acc::public_status, &[], &[]).await;
     let ann = api(&req, site::announcement, &[], &[]).await;
-    let tabs = [("overview", "Overview", "chart"), ("users", "Users", "users"), ("reports", "Reports", "shield"), ("flagged", "Flagged", "eye"), ("site", "Site", "gear"), ("music", "Music", "play"), ("tags", "Tags", "grid"), ("storage", "Storage", "folder"), ("audit", "Audit log", "library")];
+    let tabs = [("overview", "Overview", "chart"), ("users", "Users", "users"), ("reports", "Reports", "shield"), ("flagged", "Flagged", "eye"), ("site", "Site", "gear"), ("music", "Music", "play"), ("tags", "Tags", "grid"), ("storage", "Storage", "folder"), ("speed", "Speed", "clock"), ("audit", "Audit log", "library")];
     let body = html! {
         main.page data-page="admin" {
             div.page-head { div.grow { div.kicker { "Admin" } h1 { "Console" } } }
@@ -109,6 +109,10 @@ pub async fn admin(req: Req) -> R<Reply> {
                         }
                     }
                     section data-panel="storage" hidden { div #admin-storage { p.dim { "Loading…" } } }
+                    section data-panel="speed" hidden {
+                        p.dim { "Where the server's time goes: the heaviest database statements, requests slower than 250 ms, and Postgres's own statement timings. Every response also carries a Server-Timing header (DevTools > Network > Timing)." }
+                        div #admin-speed { p.dim { "Loading…" } }
+                    }
                     section data-panel="audit" hidden { div #admin-audit {} }
                 }
             }

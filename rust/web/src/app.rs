@@ -30,18 +30,62 @@ pub fn start() {
             b2.remove();
         });
     }
+    meaning();
+    open_in_app();
     match page().as_str() {
         "visual" => visual_search(),
-        "messages" => crate::messages::start(),
         "collections" => collections(),
         "collection" => collection(),
+        #[cfg(feature = "members")]
+        "messages" => crate::messages::start(),
+        #[cfg(feature = "members")]
         "playlists" => crate::playlists::start(),
+        #[cfg(feature = "members")]
         "upload" => crate::upload::start(),
+        #[cfg(feature = "members")]
         "studio" => crate::studio::start(),
+        #[cfg(feature = "members")]
         "settings" => crate::settings::start(),
+        #[cfg(feature = "members")]
         "admin" => crate::admin::start(),
         _ => {}
     }
+}
+
+/// "Open in app" (nyxframe:// links) only where the app exists: iPhone,
+/// iPad (iPadOS reports a Mac with touch).
+fn open_in_app() {
+    let links = qall("a.open-app");
+    if links.is_empty() {
+        return;
+    }
+    let nav = win().navigator();
+    let ua = nav.user_agent().unwrap_or_default();
+    let ios = ua.contains("iPhone") || ua.contains("iPad") || ua.contains("iPod") || (ua.contains("Macintosh") && nav.max_touch_points() > 1);
+    for a in links {
+        set_hidden(&a, !ios);
+    }
+}
+
+/// /search: "By what's in the picture" (local CLIP search), loaded after
+/// the page so the words results show at once. Hidden when nothing matches.
+fn meaning() {
+    let Some(sec) = q("#meaning") else { return };
+    let Some(phrase) = data(&sec, "q") else { return };
+    spawn(async move {
+        let url = format!("/api/search/meaning?limit=24&q={}", String::from(js_sys::encode_uri_component(&phrase)));
+        let Ok(d) = get(&url).await else { return };
+        // Skip posts the words results already show.
+        let shown: Vec<String> = qall(".page > .grid a.card").iter().filter_map(|a| a.get_attribute("href")).collect();
+        let cards: String = arr(&d["media"]).iter().filter(|m| !shown.contains(&format!("/media/{}", id(m, "id")))).take(18).map(card).collect();
+        if cards.is_empty() {
+            return;
+        }
+        if let Some(g) = q("#meaning-grid") {
+            g.set_inner_html(&cards);
+        }
+        set_hidden(&sec, false);
+    });
 }
 
 fn service_worker() {

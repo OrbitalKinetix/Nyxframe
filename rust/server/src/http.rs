@@ -389,27 +389,77 @@ impl IntoResponse for Reply {
 pub type R<T> = Result<T, Reply>;
 
 // ---- compression ---------------------------------------------------------------------------------
-fn accepts_gzip(h: &HeaderMap) -> bool {
+/// Does the client take this content coding (and not with q=0)?
+pub fn accepts(h: &HeaderMap, coding: &str) -> bool {
     h.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| {
         v.split(',').any(|p| {
             let mut it = p.trim().split(';');
             let name = it.next().unwrap_or("").trim();
-            let q0 = it.any(|x| x.trim().replace(' ', "") == "q=0");
-            (name.eq_ignore_ascii_case("gzip") || name == "*") && !q0
+            let q0 = it.any(|x| matches!(x.trim().replace(' ', "").as_str(), "q=0" | "q=0.0" | "q=0.00" | "q=0.000"));
+            (name.eq_ignore_ascii_case(coding) || name == "*") && !q0
         })
     })
 }
 
+/// The coding a response gets: Brotli when the client takes it (smaller
+/// than gzip at the same speed; Cloudflare asks the tunnel for it), else gzip.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Coding {
+    Br,
+    Gzip,
+}
+
+impl Coding {
+    pub fn pick(h: &HeaderMap) -> Option<Self> {
+        if accepts(h, "br") {
+            Some(Self::Br)
+        } else if accepts(h, "gzip") {
+            Some(Self::Gzip)
+        } else {
+            None
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Br => "br",
+            Self::Gzip => "gzip",
+        }
+    }
+}
+
+/// Brotli-compresses `data` (quality 0-11, window 10-24 bits).
+pub fn brotli(data: &[u8], quality: u32, lgwin: u32) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut out = Vec::with_capacity(data.len() / 3 + 64);
+    {
+        let mut w = brotli::CompressorWriter::new(&mut out, 16 * 1024, quality, lgwin);
+        w.write_all(data).ok()?;
+        w.flush().ok()?;
+    }
+    Some(out)
+}
+
+/// Gzips `data` at `level` (1-9).
+pub fn gzip(data: &[u8], level: u32) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 3 + 64), flate2::Compression::new(level));
+    enc.write_all(data).ok()?;
+    enc.finish().ok()
+}
+
 /// Text worth compressing (never video, images or ranges).
-fn compressible(ctype: &str) -> bool {
+pub fn compressible(ctype: &str) -> bool {
     let t = ctype.split(';').next().unwrap_or("").trim();
     t.starts_with("text/") || matches!(t, "application/json" | "application/javascript" | "application/xml" | "application/rss+xml" | "application/atom+xml" | "application/manifest+json" | "application/wasm" | "image/svg+xml" | "application/vnd.apple.mpegurl" | "image/x-icon")
 }
 
-/// Gzips a whole (non-streamed) text response between 1 KB and 8 MB, so
+/// Compresses a whole (non-streamed) text response between 1 KB and 8 MB, so
 /// pages, JSON and scripts cross the tunnel to Cloudflare at a fraction of
-/// their size. Streams (files, video ranges) pass through untouched.
-async fn gzip_response(resp: Response) -> Response {
+/// their size. Brotli runs at quality 4 (faster than gzip 5 and ~15% smaller);
+/// embedded assets arrive already compressed at the top setting (see
+/// pages::assets), so this never re-squeezes the WASM module per request.
+/// Streams (files, video ranges) pass through untouched.
+async fn compress_response(resp: Response, coding: Coding) -> Response {
     use axum::body::HttpBody as _;
     let status = resp.status();
     let h = resp.headers();
@@ -426,10 +476,10 @@ async fn gzip_response(resp: Response) -> Response {
         return Response::from_parts(parts, Body::empty());
     };
     let squeeze = move |b: Bytes| -> Option<Vec<u8>> {
-        use std::io::Write;
-        let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(b.len() / 3), flate2::Compression::new(5));
-        enc.write_all(&b).ok()?;
-        enc.finish().ok()
+        match coding {
+            Coding::Br => brotli(&b, 4, 20),
+            Coding::Gzip => gzip(&b, 5),
+        }
     };
     let packed = if bytes.len() > 256 * 1024 {
         let b = bytes.clone();
@@ -439,7 +489,7 @@ async fn gzip_response(resp: Response) -> Response {
     };
     match packed.filter(|p| p.len() < bytes.len()) {
         Some(p) => {
-            parts.headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            parts.headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(coding.name()));
             parts.headers.remove(header::CONTENT_LENGTH);
             parts.headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
             // A strong ETag names the uncompressed bytes.
@@ -485,11 +535,20 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let is_ws = req.headers().get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
-    let gzip_ok = accepts_gzip(req.headers());
+    let coding = Coding::pick(req.headers());
 
-    let mut resp = if method == Method::OPTIONS { Response::builder().status(204).body(Body::empty()).unwrap() } else { next.run(req).await };
-    if gzip_ok && method != Method::HEAD && !is_ws {
-        resp = gzip_response(resp).await;
+    let mut resp = if method == Method::OPTIONS {
+        Response::builder().status(204).body(Body::empty()).unwrap()
+    } else {
+        crate::db::REQ_DB.scope(std::cell::Cell::new((0, 0)), async move {
+            let r = next.run(req).await;
+            (r, crate::db::REQ_DB.with(|c| c.get()))
+        })
+        .await
+        .pipe_timing(start)
+    };
+    if let Some(c) = coding.filter(|_| method != Method::HEAD && !is_ws) {
+        resp = compress_response(resp, c).await;
     }
     let h = resp.headers_mut();
     h.insert("Strict-Transport-Security", HeaderValue::from_static("max-age=31536000; includeSubDomains; preload"));
@@ -514,13 +573,109 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     let status = resp.status().as_u16();
     if !matches!(method, Method::GET | Method::HEAD) {
         app.db.clear_cached();
+        if status < 400 && changes_pages(&path) {
+            crate::pages::mark_pages_stale();
+        }
     }
     if let Some(ErrDetail(d)) = resp.extensions().get::<ErrDetail>() {
         println!("[error-detail] {method} {path} -> {status}: {d}");
     }
-    let pattern = resp.extensions().get::<Pattern>().map(|p| lua_pattern(&p.0)).unwrap_or(path);
+    let pattern = resp.extensions().get::<Pattern>().map(|p| lua_pattern(&p.0)).unwrap_or_else(|| path.clone());
+    if let Some(m) = resp.extensions().get::<SlowMark>().copied() {
+        log_slow(method.as_str(), &pattern, &path, status, m);
+    }
     app.telemetry.record_request(method.as_str(), &pattern, status, start.elapsed().as_secs_f64() * 1000.0);
     resp
+}
+
+/// Time to the response head (before the body streams), the database share
+/// of it and the query count, as a Server-Timing header (DevTools > Network >
+/// Timing shows it) plus the slow-request log Admin > Speed reads.
+trait PipeTiming {
+    fn pipe_timing(self, start: Instant) -> Response;
+}
+
+impl PipeTiming for (Response, (u64, u32)) {
+    fn pipe_timing(self, start: Instant) -> Response {
+        let (mut r, (db_us, queries)) = self;
+        let total = start.elapsed().as_secs_f64() * 1000.0;
+        let db = db_us as f64 / 1000.0;
+        let cache = r.headers_mut().remove("x-nyx-cache").and_then(|h| h.to_str().ok().map(str::to_string));
+        let mut v = format!("app;dur={total:.1}, db;dur={db:.1};desc=\"{queries} queries\"");
+        if let Some(c) = cache {
+            v.push_str(&format!(", cache;desc={c}"));
+        }
+        if let Ok(h) = HeaderValue::from_str(&v) {
+            r.headers_mut().insert("Server-Timing", h);
+        }
+        if total >= SLOW_MS {
+            r.extensions_mut().insert(SlowMark { total, db, queries });
+        }
+        r
+    }
+}
+
+/// Writes that can change what a signed-out page shows. Players post
+/// heartbeats, views, heat and progress every few seconds; those (and
+/// diagnostics, parties, push, sign-in) leave cached pages alone.
+fn changes_pages(path: &str) -> bool {
+    const QUIET: &[&str] = &["/viewing", "/view", "/heat", "/watch-progress", "/diagnostics/", "/read", "/read-all"];
+    const QUIET_PREFIX: &[&str] = &["/api/parties", "/api/push/", "/api/auth/", "/api/media/upload/chunk", "/api/media/upload/init", "/api/media/upload/diagnostics", "/api/notifications", "/api/messages", "/api/threads", "/api/me/2fa", "/api/media/analyze", "/api/search/visual", "/api/media/source-thumbnail"];
+    !QUIET.iter().any(|q| path.ends_with(q) || (q.ends_with('/') && path.contains(q))) && !QUIET_PREFIX.iter().any(|p| path.starts_with(p))
+}
+
+/// Requests whose head took longer than this land in the slow log.
+const SLOW_MS: f64 = 250.0;
+
+#[derive(Clone, Copy)]
+struct SlowMark {
+    total: f64,
+    db: f64,
+    queries: u32,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct SlowRequest {
+    pub at: String,
+    pub method: String,
+    pub route: String,
+    pub path: String,
+    pub status: u16,
+    pub ms: f64,
+    pub db_ms: f64,
+    pub queries: u32,
+}
+
+static SLOW_LOG: std::sync::LazyLock<std::sync::Mutex<std::collections::VecDeque<SlowRequest>>> = std::sync::LazyLock::new(Default::default);
+
+/// The newest slow requests first (at most 100 are kept).
+pub fn slow_requests() -> Vec<SlowRequest> {
+    SLOW_LOG.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().cloned().collect()
+}
+
+pub fn clear_slow_requests() {
+    SLOW_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+fn log_slow(method: &str, route: &str, path: &str, status: u16, m: SlowMark) {
+    // Long polls / event streams are slow on purpose.
+    if route.ends_with("/events") || path.contains("/hls/") {
+        return;
+    }
+    let mut l = SLOW_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if l.len() >= 100 {
+        l.pop_front();
+    }
+    l.push_back(SlowRequest {
+        at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        method: method.to_string(),
+        route: route.to_string(),
+        path: crate::util::cut(path, 200),
+        status,
+        ms: (m.total * 10.0).round() / 10.0,
+        db_ms: (m.db * 10.0).round() / 10.0,
+        queries: m.queries,
+    });
 }
 
 #[derive(Clone)]

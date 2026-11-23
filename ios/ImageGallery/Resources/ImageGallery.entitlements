@@ -2,5 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Shared with the widget extension (widget.json written by the Rust
+	     core). Sideloading tools may register it with a .<TeamID> suffix;
+	     AppGroup.swift finds either. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.imagegallery</string>
+	</array>
 </dict>
 </plist>

@@ -1,6 +1,7 @@
 //! Per-video extras (port of the server): seek-preview sprite sheets
-//! + WebVTT, auto captions (whisper.cpp), and the caption-aware playlists
-//! AVPlayer needs. Jobs run in the background off a finished HLS rendition.
+//! + WebVTT, auto captions (local Whisper in Rust, see localai.rs), and the
+//! caption-aware playlists AVPlayer needs. Jobs run in the background off a
+//! finished HLS rendition.
 
 use crate::app::App;
 use crate::db::J;
@@ -17,14 +18,6 @@ const ROWS: i64 = 10;
 const TILE_W: i64 = 160;
 const MAX_TILES: i64 = COLS * ROWS;
 const JOB_STALE: i64 = 30 * 60;
-const CAPTION_MAX_SECS: f64 = 45.0 * 60.0;
-
-fn whisper_bin() -> String {
-    std::env::var("GALLERY_WHISPER_BIN").unwrap_or_else(|_| "whisper-cli".into())
-}
-fn whisper_model() -> String {
-    std::env::var("GALLERY_WHISPER_MODEL").unwrap_or_else(|_| format!("{}/.cache/llm-eval/ggml-base.en.bin", std::env::var("HOME").unwrap_or_else(|_| "/root".into())))
-}
 
 fn source_playlist(app: &App, id: i64, item: &Value) -> Option<String> {
     let seed = video::digest_seed(id, item);
@@ -135,44 +128,97 @@ pub(crate) fn captions_ready(app: &App, id: i64, item: &Value) -> bool {
     exists(&Paths::new(app, id, item).f("captions.vtt"))
 }
 
-async fn ensure_captions(app: &App, id: i64, item: &Value) -> &'static str {
+/// Where a video's captions live: `captions.vtt`, `captions.lang` (the
+/// spoken language's code) and `captions.none` (why there are none:
+/// "too_long", "no_speech"; empty = the old whisper.cpp run failed).
+pub(crate) struct CaptionPaths {
+    pub vtt: String,
+    none: String,
+    lang: String,
+    dir: String,
+}
+
+impl CaptionPaths {
+    /// The language code saved with the captions.
+    pub fn language(&self) -> Option<String> {
+        std::fs::read_to_string(&self.lang).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 8)
+    }
+    pub fn mark_none(&self, why: &str) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = std::fs::write(&self.none, why);
+    }
+    pub fn write(&self, vtt: &str, lang: &str) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        let tmp = format!("{}.tmp", self.vtt);
+        if std::fs::write(&tmp, vtt).is_ok() && std::fs::rename(&tmp, &self.vtt).is_ok() {
+            let _ = std::fs::write(&self.lang, lang);
+            let _ = std::fs::remove_file(&self.none);
+            crate::ramcache::forget(&self.vtt);
+        }
+    }
+}
+
+pub(crate) fn caption_paths(app: &App, id: i64, item: &Value) -> CaptionPaths {
     let p = Paths::new(app, id, item);
-    let (vtt, none) = (p.f("captions.vtt"), p.f("captions.none"));
-    if exists(&vtt) {
+    CaptionPaths { vtt: p.f("captions.vtt"), none: p.f("captions.none"), lang: p.f("captions.lang"), dir: p.dir }
+}
+
+/// Cues of an existing WebVTT file (None if missing or empty).
+pub(crate) fn read_vtt(path: &str) -> Option<Vec<nyxframe_ml::whisper::Segment>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let secs = |t: &str| -> Option<f64> {
+        let parts: Vec<&str> = t.trim().split(':').collect();
+        let (h, m, s) = match parts.as_slice() {
+            [h, m, s] => (h.parse::<f64>().ok()?, m.parse::<f64>().ok()?, s.parse::<f64>().ok()?),
+            [m, s] => (0.0, m.parse::<f64>().ok()?, s.parse::<f64>().ok()?),
+            _ => return None,
+        };
+        Some(h * 3600.0 + m * 60.0 + s)
+    };
+    let mut out = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(l) = lines.next() {
+        let Some((a, b)) = l.split_once("-->") else { continue };
+        let (Some(start), Some(end)) = (secs(a), secs(b.split_whitespace().next().unwrap_or(""))) else { continue };
+        let mut words = Vec::new();
+        while let Some(t) = lines.peek().filter(|t| !t.trim().is_empty()) {
+            words.push(t.trim().to_string());
+            lines.next();
+        }
+        if !words.is_empty() {
+            out.push(nyxframe_ml::whisper::Segment { start, end, text: words.join(" ") });
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// "ready", "pending" (queued for the local captioner) or "unavailable".
+async fn ensure_captions(app: &App, id: i64, item: &Value) -> &'static str {
+    let p = caption_paths(app, id, item);
+    if exists(&p.vtt) {
         return "ready";
     }
-    if exists(&none) {
+    if exists(&p.none) {
+        // A real reason (too long, no speech) stands; an empty marker is
+        // an old whisper.cpp failure (the binary was never in the image):
+        // try again with the Rust captioner.
+        let why = crate::util::blocking(|| std::fs::read_to_string(&p.none)).unwrap_or_default();
+        if !why.trim().is_empty() || !crate::localai::enabled() {
+            return "unavailable";
+        }
+        let _ = crate::util::blocking(|| std::fs::remove_file(&p.none));
+    }
+    if !crate::localai::enabled() {
         return "unavailable";
     }
-    let Some(src) = source_playlist(app, id, item) else { return "pending" };
-    if probe_duration(&src).await.is_some_and(|d| d > CAPTION_MAX_SECS) {
-        crate::util::blocking(|| {
-            let _ = std::fs::create_dir_all(&p.dir);
-            let _ = std::fs::write(&none, "too_long");
-        });
-        return "unavailable";
-    }
-    if !claim(&p.f("captions.pending")) {
-        return "pending";
-    }
-    let (wav, stem, marker) = (p.f("audio.wav"), p.f("captions"), p.f("captions.pending"));
-    tokio::spawn(async move {
-        let mut a = Command::new("nice");
-        a.args(["-n", "15", "ionice", "-c2", "-n6"]).arg(ffmpeg_bin()).args(["-nostdin", "-v", "error", "-allowed_extensions", "ALL", "-i"]).arg(&src);
-        a.args(["-vn", "-ac", "1", "-ar", "16000", "-f", "wav"]).arg(&wav).arg("-y").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        if crate::media_files::run_ok(a).await {
-            let mut w = Command::new("nice");
-            w.args(["-n", "15"]).arg(whisper_bin()).arg("-m").arg(whisper_model()).arg("-f").arg(&wav).args(["-ovtt", "-of"]).arg(&stem).args(["-np", "-t", "2"]);
-            w.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            crate::media_files::run_ok(w).await;
-        }
-        if crate::media_files::file_size(&vtt) == 0 {
-            let _ = tokio::fs::write(&none, "").await;
-        }
-        let _ = tokio::fs::remove_file(&wav).await;
-        let _ = tokio::fs::remove_file(&marker).await;
-    });
+    crate::localai::want_captions(id);
     "pending"
+}
+
+/// Captions menu label: "English (auto)", "Japanese (auto)"...
+fn caption_label(app: &App, id: i64, item: &Value) -> (String, String) {
+    let code = caption_paths(app, id, item).language().unwrap_or_else(|| "en".into());
+    (format!("{} (auto)", nyxframe_ml::whisper::language_name(&code)), code)
 }
 
 fn qs(req: &Req) -> String {
@@ -204,7 +250,8 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
         s["sheet_url"] = json!(format!("/api/media/{id}/sprite.jpg{q}"));
         s["vtt_url"] = json!(format!("/api/media/{id}/sprite.vtt{q}"));
     }
-    let mut c = json!({ "status": captions, "language": "en", "auto_generated": true });
+    let (label, code) = caption_label(&app, id, &item);
+    let mut c = json!({ "status": captions, "language": code, "label": label, "auto_generated": true });
     if captions == "ready" {
         c["vtt_url"] = json!(format!("/api/media/{id}/captions/en.vtt{q}"));
     }
@@ -277,6 +324,12 @@ pub async fn captions_playlist(req: Req) -> R<Reply> {
     Ok(Reply::text(200, lines.join("\n") + "\n", "application/vnd.apple.mpegurl").header("Cache-Control", if public { "public, max-age=3600" } else { "no-cache" }))
 }
 
+/// The `#EXT-X-MEDIA` subtitles line (name + language from the captions).
+pub(crate) fn subtitles_media(app: &App, id: i64, item: &Value, q: &str) -> String {
+    let (label, code) = caption_label(app, id, item);
+    format!("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{label}\",LANGUAGE=\"{code}\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"/api/media/{id}/captions/subs.m3u8{q}\"")
+}
+
 pub async fn quality_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, public) = hls_access(&req, id).await?;
@@ -286,9 +339,7 @@ pub async fn quality_master(req: Req) -> R<Reply> {
     let has = captions_ready(&req.app, id, &item);
     let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into()];
     if has {
-        lines.push(format!(
-            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English (auto)\",LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"/api/media/{id}/captions/subs.m3u8{q}\""
-        ));
+        lines.push(subtitles_media(&req.app, id, &item, &q));
     }
     lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH=8000000{}", if has { ",SUBTITLES=\"subs\"" } else { "" }));
     lines.push(format!("/api/media/{id}/hls/{quality}/playlist.m3u8{q}"));

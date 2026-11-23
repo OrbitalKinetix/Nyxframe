@@ -18,8 +18,12 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 NyxMasthead(kicker: "Your archive", title: "Library", subtitle: "Pick up where you left off.") {
-                    NavigationLink { SearchView() } label: { NyxOrb(systemImage: "magnifyingglass", size: 34) }
-                        .accessibilityLabel("Search")
+                    HStack(spacing: 8) {
+                        NavigationLink { OfflineView() } label: { NyxOrb(systemImage: "arrow.down.circle", size: 34) }
+                            .accessibilityLabel("Offline videos")
+                        NavigationLink { SearchView() } label: { NyxOrb(systemImage: "magnifyingglass", size: 34) }
+                            .accessibilityLabel("Search")
+                    }
                 }
 
                 shortcuts

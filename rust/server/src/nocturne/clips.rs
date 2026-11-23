@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-/// At most this many clips being cut at once (each is a short ffmpeg copy).
+/// At most this many clips being cut at once (each a short re-encode).
 static CUTTING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
 /// Cut clips are kept this long for repeat downloads.
 const KEEP_SECS: u64 = 6 * 3600;
@@ -69,16 +69,20 @@ pub async fn download(req: Req) -> R<Reply> {
         if !exists(&out) {
             let _ = tokio::fs::create_dir_all(&dir).await;
             let tmp = format!("{out}.part{}", rand::random_range(100000..999999));
-            let mut c = Command::new("nice");
-            c.args(["-n", "10"]).arg(ffmpeg_bin()).args(["-nostdin", "-v", "error", "-ss"]).arg(format!("{:.3}", r.start)).arg("-i").arg(&src);
-            // Re-encoded so it starts on the exact frame (a stream copy can
-            // only start at a keyframe, seconds early): ~0.25 s per second of
-            // 1080p on this machine, 4 threads at low priority.
-            c.arg("-t").arg(format!("{:.3}", r.len())).args(["-map", "0:v:0", "-map", "0:a:0?"]);
-            c.args(["-vf", "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "4"]);
-            c.args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4", "-y"]).arg(&tmp);
-            c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            let ok = tokio::time::timeout(std::time::Duration::from_secs(240), run_ok(c)).await.unwrap_or(false);
+            // The GPU encoder (VAAPI, one of the shared transcode slots) when
+            // one is free; the CPU (libx264) otherwise or if the GPU run fails.
+            let slot = if crate::video::vaapi_available(&app) { crate::video::acquire_transcode_slot(&app) } else { None };
+            let mut ok = false;
+            if let Some(slot) = &slot {
+                ok = cut(&app, &src, &tmp, r.start, r.len(), true).await;
+                let _ = tokio::fs::remove_file(slot).await;
+                if !ok {
+                    let _ = tokio::fs::remove_file(&tmp).await;
+                }
+            }
+            if !ok {
+                ok = cut(&app, &src, &tmp, r.start, r.len(), false).await;
+            }
             if !ok || tokio::fs::metadata(&tmp).await.map(|m| m.len()).unwrap_or(0) < 1024 {
                 let _ = tokio::fs::remove_file(&tmp).await;
                 return Err(Reply::err(500, "The clip could not be cut from this video."));
@@ -88,6 +92,31 @@ pub async fn download(req: Req) -> R<Reply> {
     }
     let name = clip::file_name(&item.s("title").unwrap_or_default(), &r);
     crate::serve::file_reply(&req, &out, "video/mp4", &[("Content-Disposition", format!("attachment; filename=\"{}\"", name.replace('"', ""))), ("Cache-Control", "private, max-age=3600".into())], true).await
+}
+
+/// Re-encodes `len` seconds from `start` into an MP4 (so it starts on the
+/// exact frame: a stream copy can only start at a keyframe, seconds early).
+/// GPU: software decode -> hwupload -> h264_vaapi at constant quality,
+/// ~10x faster than the CPU path and off the CPU. CPU: libx264 veryfast,
+/// ~0.25 s per second of 1080p, 4 threads at low priority.
+async fn cut(app: &App, src: &str, out: &str, start: f64, len: f64, gpu: bool) -> bool {
+    const SCALE: &str = "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))'";
+    let mut c = Command::new("nice");
+    c.args(["-n", "10"]).arg(ffmpeg_bin()).args(["-nostdin", "-v", "error"]);
+    if gpu {
+        c.arg("-vaapi_device").arg(&app.settings.vaapi_device);
+    }
+    c.arg("-ss").arg(format!("{start:.3}")).arg("-i").arg(src);
+    c.arg("-t").arg(format!("{len:.3}")).args(["-map", "0:v:0", "-map", "0:a:0?"]);
+    if gpu {
+        c.arg("-vf").arg(format!("{SCALE},format=nv12,hwupload"));
+        c.args(["-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "21", "-profile:v", "high"]);
+    } else {
+        c.args(["-vf", SCALE, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "4"]);
+    }
+    c.args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4", "-y"]).arg(out);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    tokio::time::timeout(std::time::Duration::from_secs(240), run_ok(c)).await.unwrap_or(false)
 }
 
 /// Deletes clips older than [`KEEP_SECS`] (job, every 30 min).

@@ -7,6 +7,14 @@ description = "Nyxframe's whole browser side in Rust (WebAssembly + web-sys): si
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# `members`: the signed-in pages (upload, Studio, settings, admin, playlists,
+# messages; ~30% of the module). build.sh builds the crate twice: with it
+# (nyxframe_web, loaded on those pages) and without it (nyxframe_web_public,
+# every other page), so most visits download the smaller module.
+[features]
+default = ["members"]
+members = []
+
 [dependencies]
 nyxframe-player = { path = "../player" }
 nyxframe-forms = { path = "../forms" }

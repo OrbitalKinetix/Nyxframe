@@ -159,7 +159,7 @@ pub fn from_file(path: &str) -> Option<Vec<(String, f64)>> {
     (!p.is_empty()).then_some(p)
 }
 
-fn thumb_candidates(app: &App, id: i64, kind: &str) -> Vec<String> {
+pub(crate) fn thumb_candidates(app: &App, id: i64, kind: &str) -> Vec<String> {
     let up = &app.settings.uploads_dir;
     if kind == "video" {
         let sh = crate::video::shard(id);
@@ -207,6 +207,8 @@ pub async fn api(req: crate::http::Req) -> crate::http::R<crate::http::Reply> {
 /// Clears a post's palette so the next pass reads its new thumbnail.
 pub async fn forget(app: &App, id: i64) {
     let _ = app.db.exec("UPDATE media_items SET palette=NULL WHERE id=$1", &[id.into()]).await;
+    // Same for its search-by-meaning embedding.
+    crate::localai::forget_embedding(app, id).await;
 }
 
 #[cfg(test)]

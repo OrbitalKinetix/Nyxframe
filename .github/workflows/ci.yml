@@ -28,7 +28,19 @@ jobs:
         working-directory: rust
         run: cargo test -q --no-fail-fast -p nyxframe -p nyxframe-core -p nyxframe-player -p nyxframe-forms -p nyxframe-web
 
+      # The public module is the same crate without the `members` feature.
+      - name: Check the public browser module builds
+        if: always()
+        working-directory: rust
+        run: cargo check -q -p nyxframe-web --no-default-features
+
+      - name: Check the end-to-end harness builds
+        if: always()
+        working-directory: rust/e2e
+        run: cargo check -q
+
       # The site's browser side is Rust (rust/web); the only hand-written
       # script left is the push service worker.
       - name: Check the service worker parses
+        if: always()
         run: node --check rust/server/static/public/service-worker.js

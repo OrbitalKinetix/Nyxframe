@@ -31,6 +31,11 @@ struct P {
     expect_pause: Cell<f64>,
     expect_seek: Cell<f64>,
     join_btn: RefCell<Option<Element>>,
+    /// The live stream (replaced on reconnect), whether the player hooks and
+    /// timers are in place (once per page), and reconnect attempts so far.
+    es: RefCell<Option<EventSource>>,
+    wired: Cell<bool>,
+    retries: Cell<u32>,
 }
 
 /// Marks an event our own correction is about to cause (for 2.5 s).
@@ -63,6 +68,9 @@ pub fn start() {
         expect_pause: Cell::new(0.0),
         expect_seek: Cell::new(0.0),
         join_btn: RefCell::new(None),
+        es: RefCell::new(None),
+        wired: Cell::new(false),
+        retries: Cell::new(0),
     });
     wire_panel(&p);
     // Signed-in people use their name; the host is "Host"; other guests pick one.
@@ -124,9 +132,13 @@ fn connect(p: Rc<P>) {
         say(&p, "Couldn't connect.");
         return;
     };
+    if let Some(old) = p.es.borrow_mut().replace(es.clone()) {
+        old.close();
+    }
     let p2 = p.clone();
     on(&es, "hello", move |e| {
         let d = msg(&e);
+        p2.retries.set(0);
         p2.me.set(d["member_id"].as_i64());
         *p2.token.borrow_mut() = d["member_token"].as_str().unwrap_or("").to_string();
         p2.is_host.set(d["host"].as_bool() == Some(true));
@@ -188,12 +200,29 @@ fn connect(p: Rc<P>) {
         say(&p2, "This watch party has ended.");
         class(&p2.panel, "over", true);
     });
-    let p2 = p.clone();
+    let (p2, es2) = (p.clone(), es.clone());
     on(&es, "error", move |_| {
-        if !p2.ended.get() {
-            say(&p2, "Reconnecting…");
+        if p2.ended.get() {
+            return;
+        }
+        say(&p2, "Reconnecting…");
+        // The browser retries on its own after a dropped stream, but gives up
+        // for good once a retry gets an error page (e.g. 502 while the server
+        // restarts). Then start a new stream ourselves, backing off to 15 s.
+        if es2.ready_state() == EventSource::CLOSED && p2.es.borrow().as_ref().is_some_and(|cur| cur == &es2) {
+            let n = p2.retries.get();
+            p2.retries.set(n + 1);
+            let p3 = p2.clone();
+            after((1000u32 << n.min(4)).min(15_000) as i32, move || {
+                if !p3.ended.get() {
+                    connect(p3);
+                }
+            });
         }
     });
+    if p.wired.replace(true) {
+        return;
+    }
     hook_video(&p);
     let p2 = p.clone();
     every(600, move || correct(&p2, false));
@@ -205,10 +234,13 @@ fn connect(p: Rc<P>) {
             push(&p2);
         }
     });
-    let es3 = es.clone();
+    let p2 = p.clone();
     on(&p.panel, "click", move |e| {
         if closest(&e, "[data-party=leave]").is_some() {
-            es3.close();
+            p2.ended.set(true);
+            if let Some(es) = p2.es.borrow_mut().take() {
+                es.close();
+            }
         }
     });
 }

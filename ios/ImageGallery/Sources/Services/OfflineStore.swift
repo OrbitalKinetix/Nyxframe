@@ -1,0 +1,105 @@
+import Foundation
+
+/// Offline videos for SwiftUI. All the work (queue, resumable downloads,
+/// storage limit, revalidation) is the Rust core's `OfflineLibrary`; this
+/// only mirrors its items into `@Published` state on the main thread.
+@MainActor
+final class OfflineStore: ObservableObject {
+    static let shared = OfflineStore()
+
+    @Published private(set) var items: [OfflineItem] = []
+    @Published private(set) var usageBytes: UInt64 = 0
+
+    let library: OfflineLibrary
+    private let relay = Relay()
+
+    private init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Offline", isDirectory: true)
+        library = OfflineLibrary(core: NyxCoreBridge.shared, directory: dir.path)
+        relay.store = self
+        library.setListener(listener: relay)
+        reload()
+        library.resume()
+    }
+
+    func reload() {
+        items = library.items()
+        usageBytes = library.usageBytes()
+    }
+
+    func item(_ mediaId: Int) -> OfflineItem? {
+        items.first { $0.mediaId == Int64(mediaId) }
+    }
+
+    /// The saved file to play instead of streaming, if this video is saved.
+    func localURL(_ mediaId: Int) -> URL? {
+        library.localPath(mediaId: Int64(mediaId)).map { URL(fileURLWithPath: $0) }
+    }
+
+    func save(_ media: MediaItem, quality: String? = nil) {
+        library.save(mediaId: Int64(media.id), quality: quality ?? library.defaultQuality(), title: media.title ?? "Untitled", creator: media.displayName ?? media.username ?? "", durationSeconds: 0)
+    }
+
+    /// The quality new saves use (kept by the core with the offline index).
+    var defaultQuality: String {
+        get { library.defaultQuality() }
+        set { library.setDefaultQuality(quality: newValue); objectWillChange.send() }
+    }
+
+    func remove(_ mediaId: Int64) {
+        library.remove(mediaId: mediaId)
+    }
+
+    var limitBytes: UInt64 {
+        get { library.limitBytes() }
+        set { library.setLimitBytes(bytes: newValue); reload() }
+    }
+
+    /// Drops copies the owner no longer allows (on launch / foreground).
+    func revalidate() async {
+        _ = await library.revalidate()
+        reload()
+    }
+
+    /// Core callbacks arrive on its own threads.
+    private final class Relay: OfflineListener, @unchecked Sendable {
+        weak var store: OfflineStore?
+        func changed(item: OfflineItem) {
+            let target = store
+            Task { @MainActor in target?.apply(item) }
+        }
+        func removed(mediaId: Int64) {
+            let target = store
+            Task { @MainActor in target?.drop(mediaId) }
+        }
+    }
+
+    fileprivate func drop(_ mediaId: Int64) {
+        items.removeAll { $0.mediaId == mediaId }
+        usageBytes = library.usageBytes()
+    }
+
+    fileprivate func apply(_ item: OfflineItem) {
+        if let i = items.firstIndex(where: { $0.mediaId == item.mediaId }) {
+            items[i] = item
+        } else {
+            items.insert(item, at: 0)
+        }
+        usageBytes = library.usageBytes()
+    }
+}
+
+extension OfflineItem: Identifiable {
+    public var id: Int64 { mediaId }
+
+    var statusText: String {
+        switch state {
+        case .queued: return "Waiting"
+        case .preparing: return "Server is preparing \(quality)"
+        case .downloading: return "Saving · \(Int(progress * 100))%"
+        case .ready: return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        case .failed: return error ?? "Couldn't save"
+        }
+    }
+}

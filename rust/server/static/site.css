@@ -486,6 +486,11 @@ details.history .li { margin-top: 6px; }
 .admin-tabs button.on { background: var(--panel); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .admin-tabs svg { width: 17px; height: 17px; }
 .admin-body h3 { font-size: 16px; margin: 20px 0 10px; }
+.admin-body .drive { margin: 8px 0 12px; }
+.admin-body .drive .bad { color: var(--accent); font-weight: 600; }
+.meter { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-ink), var(--accent)); border-radius: inherit; }
+code.sql { display: block; white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 5.4em; overflow: hidden; }
 .report { display: flex; gap: 14px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); margin-bottom: 10px; flex-wrap: wrap; }
 .report img { width: 120px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; }
 .report > div { flex: 1; min-width: 200px; }

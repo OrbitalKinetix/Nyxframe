@@ -1,2 +1,4 @@
 target
 .cargo-cache
+e2e
+.swift-gen

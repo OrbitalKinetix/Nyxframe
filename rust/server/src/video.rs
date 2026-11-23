@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::db::J;
 use crate::media_files::{exists, ffmpeg_bin, ffprobe_bin, run_out};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Stdio;
 use tokio::process::Command;
@@ -76,6 +77,50 @@ pub struct Profile {
     pub target_bps: i64,
     /// Peak video bitrate at up to 30 fps (VBR maxrate).
     pub peak_bps: i64,
+    /// HEVC (hevc_vaapi, fMP4 segments) instead of H.264: the `-hevc` rungs.
+    pub hevc: bool,
+}
+
+/// Rungs that also come in HEVC (`1080p-hevc`...): about 40% fewer bits for
+/// the same picture. Only Apple players get them (every iPhone/iPad/Apple
+/// TV since 2015 decodes HEVC in hardware; most browsers can't), and only
+/// once made: the warmer makes them for the week's most watched videos.
+pub const HEVC_RUNGS: [&str; 3] = ["1440p", "1080p", "720p"];
+
+/// HEVC bitrate as a share of the H.264 rung's.
+const HEVC_SHARE: f64 = 0.6;
+
+/// `1080p-hevc` -> Some("1080p").
+pub fn hevc_base(q: &str) -> Option<&str> {
+    q.strip_suffix("-hevc").filter(|b| HEVC_RUNGS.contains(b))
+}
+
+static HEVC_FAILS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// HEVC encodes that failed in a row (a GPU/driver without hevc_vaapi fails
+/// every one): after 3 the warmer stops trying until the next restart.
+fn note_hevc_result(ready: bool, code: Option<i32>) {
+    use std::sync::atomic::Ordering;
+    if ready {
+        HEVC_FAILS.store(0, Ordering::Relaxed);
+    } else if code.is_some_and(|c| c != 0 && c != 255) {
+        // 255 = stopped on purpose (idle reaper / shutdown): not the encoder's fault.
+        if HEVC_FAILS.fetch_add(1, Ordering::Relaxed) + 1 == 3 {
+            println!("[nyxframe] hevc: 3 encodes failed in a row; the warmer stops making HEVC rungs until restart");
+        }
+    }
+}
+
+pub fn hevc_broken() -> bool {
+    HEVC_FAILS.load(std::sync::atomic::Ordering::Relaxed) >= 3
+}
+
+/// RFC 6381 codec string of an HEVC rung (Main profile, Main tier), for the
+/// master playlist's CODECS so players that can't decode HEVC skip it.
+pub fn hevc_codecs(q: &str) -> Option<String> {
+    let p = profile(q).filter(|p| p.hevc)?;
+    let level: f64 = p.level.parse().ok()?;
+    Some(format!("hvc1.1.6.L{}.90,mp4a.40.2", (level * 30.0).round() as i64))
 }
 
 /// H.264 (VAAPI, VBR) settings per rung. Targets sit near the usual
@@ -83,7 +128,23 @@ pub struct Profile {
 /// over 30 fps gets 1.5x ([`fps_factor`]). Audio is AAC-LC, which is
 /// transparent well under the old 256-320k.
 pub fn profile(q: &str) -> Option<Profile> {
-    let p = |max_long, lines, audio_bitrate, profile, level, target_bps, peak_bps| Profile { max_long, lines, audio_bitrate, profile, level, target_bps, peak_bps };
+    if let Some(base) = hevc_base(q) {
+        let b = profile(base)?;
+        let level = match base {
+            "1440p" => "5.0",
+            "1080p" => "4.1",
+            _ => "4.0",
+        };
+        return Some(Profile {
+            profile: "main",
+            level,
+            target_bps: (b.target_bps as f64 * HEVC_SHARE) as i64,
+            peak_bps: (b.peak_bps as f64 * HEVC_SHARE) as i64,
+            hevc: true,
+            ..b
+        });
+    }
+    let p = |max_long, lines, audio_bitrate, profile, level, target_bps, peak_bps| Profile { max_long, lines, audio_bitrate, profile, level, target_bps, peak_bps, hevc: false };
     Some(match q {
         "1440p" => p(2560, 1440, "192k", "high", "5.1", 9_000_000, 13_500_000),
         "1080p" => p(1920, 1080, "192k", "high", "4.2", 5_000_000, 7_500_000),
@@ -289,6 +350,55 @@ fn read_num(path: &str) -> Option<f64> {
 }
 
 /// Finished rendition: ENDLIST present and >=97% of the expected duration.
+// ---- evicted renditions -----------------------------------------------------------------------
+/// Renditions the HLS cache trim (jobs::hls_trim) deleted to keep the drives
+/// under their cap. The warmer leaves these alone, so it never re-encodes
+/// what was just trimmed; someone watching makes them again on demand.
+/// Kept in `<root>/_hls_cache/.evicted` (one directory name per line).
+static EVICTED: std::sync::LazyLock<std::sync::RwLock<HashSet<String>>> = std::sync::LazyLock::new(|| {
+    let mut set = HashSet::new();
+    for root in crate::storage::roots() {
+        if let Ok(t) = std::fs::read_to_string(format!("{root}/_hls_cache/.evicted")) {
+            set.extend(t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string));
+        }
+    }
+    std::sync::RwLock::new(set)
+});
+
+fn dir_name(dir: &str) -> &str {
+    dir.trim_end_matches('/').rsplit('/').next().unwrap_or(dir)
+}
+
+/// Was this rendition trimmed from the cache (and not made again since)?
+pub fn evicted(dir: &str) -> bool {
+    EVICTED.read().unwrap_or_else(|e| e.into_inner()).contains(dir_name(dir))
+}
+
+/// Records trimmed renditions (by directory name) and saves the list.
+pub fn mark_evicted(names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let all: Vec<String> = {
+        let mut g = EVICTED.write().unwrap_or_else(|e| e.into_inner());
+        g.extend(names.iter().cloned());
+        // Bounded: the oldest marks only matter until the warmer's next lap.
+        if g.len() > 50_000 {
+            g.clear();
+            g.extend(names.iter().cloned());
+        }
+        let mut v: Vec<String> = g.iter().cloned().collect();
+        v.sort();
+        v
+    };
+    let root = crate::storage::primary();
+    let path = format!("{root}/_hls_cache/.evicted");
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, all.join("\n")).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 pub fn variant_ready(dir: &str) -> bool {
     if exists(&format!("{dir}/.verified")) {
         return true;
@@ -610,12 +720,25 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         let ratio = dims.map(|(w, h)| px_ratio(w, h, &p)).unwrap_or(1.0);
         let (target, peak) = encode_rates(&p, src_bitrate, fps, ratio);
         let vprof = if p.profile == "baseline" { "constrained_baseline" } else { p.profile };
-        c.arg("-force_key_frames").arg(&keyframes).args(["-c:v", "h264_vaapi", "-rc_mode", "VBR"]);
+        let encoder = if p.hevc { "hevc_vaapi" } else { "h264_vaapi" };
+        c.arg("-force_key_frames").arg(&keyframes).args(["-c:v", encoder, "-rc_mode", "VBR"]);
         c.arg("-b:v").arg(target.to_string()).arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
-        c.args(["-profile:v", vprof, "-level", p.level, "-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2"]);
+        c.args(["-profile:v", vprof, "-level", p.level]);
+        if p.hevc {
+            // Apple players need the hvc1 sample entry (not hev1).
+            c.args(["-tag:v", "hvc1"]);
+        }
+        c.args(["-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2"]);
     }
+    let fmp4 = profile(quality).is_some_and(|p| p.hevc);
     c.args(["-f", "hls", "-hls_time", &HLS_SEGMENT_SECONDS.to_string(), "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]);
-    c.arg("-hls_segment_filename").arg(format!("{dir}/seg_%05d.ts")).arg(format!("{dir}/playlist.m3u8"));
+    if fmp4 {
+        // HEVC in HLS must be fragmented MP4 (Apple's rule), with an init segment.
+        c.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"]);
+        c.arg("-hls_segment_filename").arg(format!("{dir}/seg_%05d.m4s")).arg(format!("{dir}/playlist.m3u8"));
+    } else {
+        c.arg("-hls_segment_filename").arg(format!("{dir}/seg_%05d.ts")).arg(format!("{dir}/playlist.m3u8"));
+    }
     let pid_file = format!("{dir}/.pid");
     match c.spawn() {
         Ok(mut child) => {
@@ -627,6 +750,9 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
                 let markers: Vec<String> = [Some(pending.clone()), Some(cap.clone()), warm.clone()].into_iter().flatten().collect();
                 let status = wait_keepalive(&mut child, &markers).await;
                 let mut done = vec![Some(src), Some(pending), Some(cap), Some(pid_file), warm];
+                if fmp4 {
+                    note_hevc_result(variant_ready(&dir2), status.as_ref().ok().and_then(|s| s.code()));
+                }
                 if variant_ready(&dir2) {
                     done.push(Some(format!("{dir2}/{PREV_PLAYLIST}")));
                 } else if !status.as_ref().is_ok_and(|s| s.success()) {
@@ -652,7 +778,8 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
 
 /// /file?quality=720p: the cached MP4 if present, else start a background encode.
 pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &str, source: &str) -> Option<String> {
-    let p = profile(quality)?;
+    // Download MP4s are H.264 only (they must play anywhere).
+    let p = profile(quality).filter(|p| !p.hevc)?;
     if !vaapi_available(app) {
         return None;
     }

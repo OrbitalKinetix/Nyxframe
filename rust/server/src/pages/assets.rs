@@ -6,12 +6,24 @@
 
 use crate::http::{Payload, R, Reply, Req};
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 pub struct Asset {
     pub body: bytes::Bytes,
     pub ctype: &'static str,
     pub version: String,
+    /// Brotli (quality 11) and gzip (level 9) copies, made once on a
+    /// background thread at startup (`warm`). Until they exist the request
+    /// middleware compresses on the fly, as it does for pages.
+    pub br: OnceLock<bytes::Bytes>,
+    pub gz: OnceLock<bytes::Bytes>,
+}
+
+impl Asset {
+    fn new(body: Vec<u8>, ctype: &'static str) -> Self {
+        let version = version(&body);
+        Self { body: body.into(), ctype, version, br: OnceLock::new(), gz: OnceLock::new() }
+    }
 }
 
 fn version(bytes: &[u8]) -> String {
@@ -21,13 +33,12 @@ fn version(bytes: &[u8]) -> String {
 static ASSETS: LazyLock<HashMap<&'static str, Asset>> = LazyLock::new(|| {
     let mut m: HashMap<&'static str, Asset> = HashMap::new();
     for (name, body, ctype) in icons() {
-        let v = version(&body);
-        m.insert(name, Asset { body: body.into(), ctype, version: v });
+        m.insert(name, Asset::new(body, ctype));
     }
     let mut add = |name: &'static str, body: Vec<u8>, ctype: &'static str| -> String {
-        let v = version(&body);
-        let url = format!("/site/a/{name}?v={v}");
-        m.insert(name, Asset { body: body.into(), ctype, version: v });
+        let a = Asset::new(body, ctype);
+        let url = format!("/site/a/{name}?v={}", a.version);
+        m.insert(name, a);
         url
     };
     const JS: &str = "application/javascript; charset=utf-8";
@@ -42,20 +53,33 @@ static ASSETS: LazyLock<HashMap<&'static str, Asset>> = LazyLock::new(|| {
     add("site.css", css.into_bytes(), "text/css; charset=utf-8");
 
     // The whole browser side: Rust compiled to WebAssembly (crate
-    // nyxframe-web) and wasm-bindgen's loader for it.
+    // nyxframe-web) and wasm-bindgen's loader for it, in two builds: the
+    // full one for the signed-in app pages, the public one (without the
+    // `members` feature, ~30% smaller) for everything else.
     let web_wasm = add("nyxframe_web_bg.wasm", include_bytes!("../../static/web/nyxframe_web_bg.wasm").to_vec(), "application/wasm");
     let web_js = add("nyxframe_web.js", include_bytes!("../../static/web/nyxframe_web.js").to_vec(), JS);
     WEB.set((web_js, web_wasm)).ok();
+    let pub_wasm = add("nyxframe_web_public_bg.wasm", include_bytes!("../../static/web/nyxframe_web_public_bg.wasm").to_vec(), "application/wasm");
+    let pub_js = add("nyxframe_web_public.js", include_bytes!("../../static/web/nyxframe_web_public.js").to_vec(), JS);
+    WEB_PUBLIC.set((pub_js, pub_wasm)).ok();
     m
 });
 
 static WEB: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+static WEB_PUBLIC: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// Pages that need the full module (the `members` modules in rust/web).
+pub fn needs_members(path: &str) -> bool {
+    const FULL: &[&str] = &["/upload", "/studio", "/settings", "/admin", "/messages"];
+    FULL.iter().any(|p| path == *p || path.starts_with(&format!("{p}/")))
+}
 
 /// The page's one script: loads the Rust module (`rust/web`) and starts it.
 /// The module and its wasm are preloaded so they download alongside the CSS.
-pub fn web_boot() -> maud::Markup {
+/// `full`: the signed-in app pages' module (see `needs_members`).
+pub fn web_boot_for(full: bool) -> maud::Markup {
     LazyLock::force(&ASSETS);
-    let (js, wasm) = WEB.get().cloned().unwrap_or_default();
+    let (js, wasm) = if full { WEB.get() } else { WEB_PUBLIC.get() }.cloned().unwrap_or_default();
     maud::html! {
         link rel="modulepreload" href=(js);
         link rel="preload" as="fetch" type="application/wasm" crossorigin href=(wasm);
@@ -127,11 +151,63 @@ pub fn url(name: &str) -> String {
     }
 }
 
-/// /site/a/{name}; also answers the older unversioned paths.
+/// The public module (embeds, Night Gallery: never a signed-in app page).
+pub fn web_boot() -> maud::Markup {
+    web_boot_for(false)
+}
+
+/// Compresses every text asset once, at the strongest settings, on a
+/// background thread (the WASM module takes ~2 s at Brotli 11; paying that
+/// per request cost ~30 ms of CPU each time before). Smallest first, so the
+/// CSS and loader are ready almost at once.
+pub fn warm() {
+    std::thread::Builder::new()
+        .name("asset-compress".into())
+        .spawn(|| {
+            let mut list: Vec<&Asset> = ASSETS.values().filter(|a| crate::http::compressible(a.ctype) && a.body.len() >= 512).collect();
+            list.sort_by_key(|a| a.body.len());
+            for a in list {
+                if let Some(b) = crate::http::brotli(&a.body, 11, 22).filter(|b| b.len() < a.body.len()) {
+                    let _ = a.br.set(b.into());
+                }
+                if let Some(g) = crate::http::gzip(&a.body, 9).filter(|g| g.len() < a.body.len()) {
+                    let _ = a.gz.set(g.into());
+                }
+            }
+        })
+        .ok();
+}
+
+/// /site/a/{name}; also answers the older unversioned paths. Sends the
+/// pre-compressed copy the client can take (Brotli, else gzip).
 pub async fn serve(req: Req) -> R<Reply> {
     let name = req.path.rsplit('/').next().unwrap_or("");
     let Some(a) = ASSETS.get(name) else { return Err(Reply::err(404, "Not found")) };
     let current = req.q("v").as_deref() == Some(a.version.as_str());
     let cc = if current { "public, max-age=31536000, immutable" } else { "public, max-age=60" };
-    Ok(Reply { status: 200, payload: Payload::Static(a.body.clone(), a.ctype.into()), headers: vec![("Cache-Control".into(), cc.into()), ("ETag".into(), format!("\"{}\"", a.version))] })
+    let packed = match crate::http::Coding::pick(&req.headers) {
+        Some(crate::http::Coding::Br) => a.br.get().map(|b| (b, "br")).or_else(|| a.gz.get().map(|b| (b, "gzip"))),
+        Some(crate::http::Coding::Gzip) => a.gz.get().map(|b| (b, "gzip")),
+        None => None,
+    };
+    let mut headers = vec![("Cache-Control".into(), cc.into())];
+    let body = match packed {
+        Some((b, coding)) => {
+            headers.push(("Content-Encoding".into(), coding.into()));
+            headers.push(("Vary".into(), "Accept-Encoding".into()));
+            headers.push(("ETag".into(), format!("W/\"{}\"", a.version)));
+            b.clone()
+        }
+        None => {
+            if crate::http::compressible(a.ctype) {
+                headers.push(("Vary".into(), "Accept-Encoding".into()));
+            }
+            headers.push(("ETag".into(), format!("\"{}\"", a.version)));
+            a.body.clone()
+        }
+    };
+    if req.header("if-none-match").is_some_and(|t| t.trim_start_matches("W/") == format!("\"{}\"", a.version)) {
+        return Ok(Reply { status: 304, payload: Payload::Empty, headers });
+    }
+    Ok(Reply { status: 200, payload: Payload::Static(body, a.ctype.into()), headers })
 }

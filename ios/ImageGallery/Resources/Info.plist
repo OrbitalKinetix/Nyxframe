@@ -78,6 +78,24 @@
          or stops playback the moment the app leaves the foreground, which
          defeats the point of PiP. Paired with the AVAudioSession .playback
          category set in AppDelegate. -->
+    <!-- nyxframe:// links (Rust core parseDeepLink): the website's "Open in
+         app" button, party invites. Universal links need a paid team. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.imagegallery.ios.links</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>nyxframe</string>
+            </array>
+        </dict>
+    </array>
+
+    <!-- Upload progress on the Lock Screen / Dynamic Island (NyxframeWidgets). -->
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

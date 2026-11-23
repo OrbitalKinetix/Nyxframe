@@ -416,9 +416,19 @@ async fn file_response(req: Req, id: i64, download: bool, quality: Option<String
     let mime = item.s("mime_type").unwrap_or_else(|| "application/octet-stream".into());
     let src = source_or_blob(&app, &item).await.ok_or_else(|| Reply::err(404, "File is missing. Re-upload this post once so it can be saved into the new DB-backed file store."))?;
     if download {
-        let _ = app.db.exec("UPDATE media_items SET downloads=downloads+1 WHERE id=$1", &[id.into()]).await;
+        // Count a download once, not for every resumed range of it.
+        if req.header("range").is_none_or(|r| r.trim_start_matches("bytes=").starts_with("0-")) {
+            let _ = app.db.exec("UPDATE media_items SET downloads=downloads+1 WHERE id=$1", &[id.into()]).await;
+        }
         let name = item.s("original_filename").unwrap_or_else(|| "download".into());
-        return file_reply(&req, &src, &mime, &[("Content-Disposition", attachment(&name)), ("Cache-Control", "private, max-age=0, no-cache".into())], false).await;
+        let wanted = quality.as_deref().map(|q| video::normalize_quality(Some(q))).filter(|q| q != "original");
+        if let Some(q) = wanted.filter(|_| item.s("media_kind").as_deref() == Some("video")) {
+            if let Some(t) = video::ensure_quality_cache(&app, id, &item, &q, &src).await {
+                let stem = name.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| name.clone());
+                return file_reply(&req, &t, "video/mp4", &[("Content-Disposition", attachment(&format!("{stem}-{q}.mp4"))), ("Cache-Control", "private, max-age=0, no-cache".into()), ("X-Video-Quality", q)], true).await;
+            }
+        }
+        return file_reply(&req, &src, &mime, &[("Content-Disposition", attachment(&name)), ("Cache-Control", "private, max-age=0, no-cache".into())], true).await;
     }
     let q = video::normalize_quality(quality.as_deref());
     // Shared caches may keep only plain public posts; private, unlisted,
@@ -455,9 +465,12 @@ pub async fn file(req: Req) -> R<Reply> {
     file_response(req, id, false, q).await
 }
 
+/// `?quality=720p`: the smaller H.264 MP4 when it is ready (the apps'
+/// offline saves); the original otherwise. Same download rules either way.
 pub async fn download(req: Req) -> R<Reply> {
     let id = mid(&req)?;
-    file_response(req, id, true, None).await
+    let q = req.q("quality");
+    file_response(req, id, true, q).await
 }
 
 /// Zip (store-only) of the allowed items; returns the temp zip path.
@@ -634,9 +647,7 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     let subs = req.q("subs").as_deref() == Some("1") && crate::extras::captions_ready(&req.app, id, &item);
     let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into()];
     if subs {
-        lines.push(format!(
-            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English (auto)\",LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"/api/media/{id}/captions/subs.m3u8{qs}\""
-        ));
+        lines.push(crate::extras::subtitles_media(&req.app, id, &item, &qs));
         orig.push_str(",SUBTITLES=\"subs\"");
     }
     lines.push(orig);
@@ -655,13 +666,56 @@ pub async fn hls_master(req: Req) -> R<Reply> {
         lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{res}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
         lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
     }
-    // With subs=1 the captions can turn up later: keep it short.
+    // HEVC rungs for Apple players, once they are made (the warmer makes
+    // them for the most watched videos; they are never encoded on a
+    // viewer's request). CODECS lets a player that can't decode HEVC skip
+    // them; at the same size they ask ~40% less bandwidth, so Auto picks them.
+    let mut hevc_lines = false;
+    if apple_player(&req) && hevc_enabled() {
+        let seed = video::digest_seed(id, &item);
+        for base in video::HEVC_RUNGS {
+            let q = format!("{base}-hevc");
+            if info.is_some_and(|i| video::upscale_or_same(base, &i)) || !video::variant_ready(&video::variant_dir(&req.app, id, &q, &seed)) {
+                continue;
+            }
+            let Some(p) = video::profile(&q) else { continue };
+            let ratio = info.map(|i| video::px_ratio(i.width, i.height, &p)).unwrap_or(1.0);
+            let bw = ((p.peak_bps as f64 * ratio.min(1.0)) as i64 + 192_000).max(64_000);
+            let res = info.map(|i| video::out_dims(i.width, i.height, &p)).map(|(w, h)| format!(",RESOLUTION={w}x{h}")).unwrap_or_default();
+            let codecs = video::hevc_codecs(&q).map(|c| format!(",CODECS=\"{c}\"")).unwrap_or_default();
+            lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{base}\"{res}{codecs}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
+            lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
+            hevc_lines = true;
+        }
+    }
+    // With subs=1 the captions can turn up later: keep it short. A master
+    // with HEVC rungs is Apple-only: no shared caches (Cloudflare ignores
+    // Vary: User-Agent and would hand it to Chrome).
     let cache = match (public, req.q("subs").is_some()) {
+        _ if hevc_lines => "private, max-age=300",
         (false, _) => "no-cache",
         (true, true) => "public, max-age=60",
         (true, false) => "public, max-age=3600",
     };
-    Ok(Reply::text(200, lines.join("\n") + "\n", M3U8).header("Cache-Control", cache))
+    // The playlist differs by player (HEVC rungs): caches must key on it.
+    Ok(Reply::text(200, lines.join("\n") + "\n", M3U8).header("Cache-Control", cache).header("Vary", "User-Agent"))
+}
+
+/// `GALLERY_HEVC=false` turns the HEVC rungs off everywhere.
+pub fn hevc_enabled() -> bool {
+    std::env::var("GALLERY_HEVC").map(|v| !matches!(v.to_lowercase().as_str(), "false" | "0" | "no" | "off")).unwrap_or(true)
+}
+
+/// AVPlayer (the apps, Safari on iOS / macOS, Apple TV): the players that
+/// decode HEVC in HLS. `?hevc=1` / `?hevc=0` overrides.
+fn apple_player(req: &Req) -> bool {
+    match req.q("hevc").as_deref() {
+        Some("1") => return true,
+        Some("0") => return false,
+        _ => {}
+    }
+    let ua = req.header("user-agent").unwrap_or("");
+    ua.contains("AppleCoreMedia") || ua.contains("AppleTV") || (ua.contains("Safari") && ua.contains("Version/") && !ua.contains("Chrome") && !ua.contains("Chromium") && !ua.contains("Android"))
 }
 
 /// The nearest finished rendition. Rungs that aren't smaller than the
@@ -750,7 +804,19 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
                 let text = if qs.is_empty() {
                     text
                 } else {
-                    text.lines().map(|l| if l.starts_with("seg_") && l.ends_with(".ts") { format!("{l}{qs}") } else { l.to_string() }).collect::<Vec<_>>().join("\n") + "\n"
+                    text.lines()
+                        .map(|l| {
+                            if l.starts_with("seg_") && (l.ends_with(".ts") || l.ends_with(".m4s")) {
+                                format!("{l}{qs}")
+                            } else if l == "#EXT-X-MAP:URI=\"init.mp4\"" {
+                                format!("#EXT-X-MAP:URI=\"init.mp4{qs}\"")
+                            } else {
+                                l.to_string()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        + "\n"
                 };
                 let cc = if public && video::variant_ready(&dir) { "public, max-age=31536000, immutable" } else { "no-cache" };
                 return Ok(Reply::text(200, text, M3U8).header("Cache-Control", cc));
@@ -784,7 +850,10 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let quality = video::normalize_quality(Some(&req.p("quality")));
     let seg = req.p("segment");
-    let valid = seg.strip_prefix("seg_").and_then(|r| r.strip_suffix(".ts")).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let numbered = |ext: &str| seg.strip_prefix("seg_").and_then(|r| r.strip_suffix(ext)).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    // .ts for H.264 rungs; fMP4 (.m4s + init.mp4) for the HEVC ones.
+    let fmp4 = numbered(".m4s") || seg == "init.mp4";
+    let valid = numbered(".ts") || fmp4;
     if !valid {
         return Err(Reply::err(404, "Not found."));
     }
@@ -816,7 +885,7 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     if seg.get(4..9).and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 3) {
         video::mark_watched(&dir);
     }
-    file_reply(&req, &path, "video/mp2t", &[("Cache-Control", format!("{}, max-age=86400", if public { "public" } else { "private" }))], false).await
+    file_reply(&req, &path, if fmp4 { "video/mp4" } else { "video/mp2t" }, &[("Cache-Control", format!("{}, max-age=86400", if public { "public" } else { "private" }))], false).await
 }
 
 // ---- custom video thumbnails ------------------------------------------------------------------------

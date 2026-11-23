@@ -11,6 +11,10 @@ struct MediaActionBar: View {
     let onReport: () -> Void
     let onOpenOriginal: () -> Void
     let onDownload: () -> Void
+    /// Videos: "Save offline" (Rust core OfflineLibrary); its label shows
+    /// the saved state ("Saved offline", "Saving 40%").
+    var offlineLabel: String? = nil
+    var onSaveOffline: (() -> Void)? = nil
 
     @State private var likeBounce = false
     @State private var showingCollect = false
@@ -45,6 +49,9 @@ struct MediaActionBar: View {
                 Menu {
                     Button(action: onOpenOriginal) { Label("Open original", systemImage: "arrow.up.forward.square") }
                     Button(action: onDownload) { Label("Download to device", systemImage: "square.and.arrow.down") }
+                    if let onSaveOffline {
+                        Button(action: onSaveOffline) { Label(offlineLabel ?? "Save offline", systemImage: "arrow.down.circle") }
+                    }
                     Button(role: .destructive, action: onReport) { Label("Report", systemImage: "flag") }
                 } label: {
                     Image(systemName: "ellipsis")

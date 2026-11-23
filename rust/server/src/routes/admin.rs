@@ -233,9 +233,19 @@ pub async fn storage(req: Req) -> R<Reply> {
         )
         .await;
     let o = walk_caches(&req).await?;
+    let (large_bytes, large_root) = crate::storage::large();
+    let drives: Vec<Value> = crate::storage::space()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (root, avail, total))| json!({ "index": i, "root": root, "available": avail, "total": total, "primary": i == 0, "large": large_root.as_deref() == Some(root.as_str()) }))
+        .collect();
+    let quarantine = tokio::task::spawn_blocking(crate::cleanup::quarantine_list).await.unwrap_or_default();
+    let q_bytes: u64 = quarantine.iter().filter_map(|q| q["bytes"].as_u64()).sum();
     Ok(Reply::ok(json!({
         "total_bytes": totals.i("total_bytes").unwrap_or(0), "total_items": totals.i("total_items").unwrap_or(0), "by_user": by_user,
         "cache_total_bytes": o.total_bytes, "cache_total_files": o.total_files, "orphan_bytes": o.orphan_bytes, "orphan_count": o.files.len(),
+        "drives": drives, "large_file_bytes": large_bytes, "hls": crate::jobs::hls_usage(),
+        "quarantine": quarantine.into_iter().take(300).collect::<Vec<_>>(), "quarantine_bytes": q_bytes,
     })))
 }
 
@@ -723,4 +733,84 @@ pub async fn delete_user(req: Req) -> R<Reply> {
     audit(&req.app, Some(o), "delete_user", "user", Some(id), Some(format!("@{name} permanently deleted: {} posts, {} comments, {} likes, {} collections", n("posts"), n("comments"), n("likes"), n("collections")))).await;
     tokio::spawn(purge_user_files(req.app.clone(), rows, id));
     Ok(Reply::ok(json!({ "deleted": true, "username": name, "removed": counts })))
+}
+
+// ---- speed (Admin > Speed) ------------------------------------------------------------------------
+/// Where the server's time goes: the heaviest statements (measured in
+/// process, see db::query_stats), requests slower than 250 ms, and
+/// Postgres's own pg_stat_statements when the extension is loaded
+/// (web-stack compose preloads it; scripts/pg_add_speed.sql creates it).
+pub async fn speed(req: Req) -> R<Reply> {
+    req.require_site_owner().await?;
+    let queries: Vec<Value> = crate::db::query_stats(40)
+        .into_iter()
+        .map(|(sql, q)| {
+            json!({
+                "sql": sql, "calls": q.calls, "rows": q.rows, "errors": q.errors,
+                "total_ms": (q.total_us as f64 / 100.0).round() / 10.0,
+                "mean_ms": if q.calls > 0 { (q.total_us as f64 / q.calls as f64 / 100.0).round() / 10.0 } else { 0.0 },
+                "max_ms": (q.max_us as f64 / 100.0).round() / 10.0,
+            })
+        })
+        .collect();
+    let pg = req
+        .app
+        .db
+        .query(
+            "SELECT left(regexp_replace(query, '\\s+', ' ', 'g'), 600) AS sql, calls, round(total_exec_time::numeric, 1)::float8 AS total_ms, \
+             round(mean_exec_time::numeric, 2)::float8 AS mean_ms, round(max_exec_time::numeric, 1)::float8 AS max_ms, rows, \
+             shared_blks_read AS disk_blocks, shared_blks_hit AS cache_blocks \
+             FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+             ORDER BY total_exec_time DESC LIMIT 30",
+            &[],
+        )
+        .await;
+    let (pg_available, pg_rows) = match pg {
+        Ok(rows) => (true, rows),
+        Err(_) => (false, Vec::new()),
+    };
+    Ok(Reply::ok(json!({
+        "queries": queries,
+        "slow_requests": crate::http::slow_requests(),
+        "pg_stat_statements": pg_rows,
+        "pg_stat_statements_available": pg_available,
+        "uptime_seconds": req.app.started.elapsed().as_secs(),
+    })))
+}
+
+/// Start the in-process counters (and pg_stat_statements, if loaded) over.
+pub async fn speed_reset(req: Req) -> R<Reply> {
+    let owner = req.require_site_owner().await?;
+    crate::db::reset_query_stats();
+    crate::http::clear_slow_requests();
+    let _ = req.app.db.query("SELECT pg_stat_statements_reset()", &[]).await;
+    audit(&req.app, Some(uid(&owner)), "speed_reset", "site", None, None).await;
+    Ok(Reply::ok(json!({ "ok": true })))
+}
+
+// ---- quarantine ---------------------------------------------------------------------------------
+fn quarantine_target(req: &Req) -> Result<(usize, String), Reply> {
+    let root = req.ji("root").filter(|r| *r >= 0).ok_or_else(|| Reply::err(400, "root is required"))? as usize;
+    let path = req.js("path").filter(|p| !p.is_empty()).ok_or_else(|| Reply::err(400, "path is required"))?;
+    Ok((root, path))
+}
+
+/// Puts a file the storage doctor quarantined back in place.
+pub async fn quarantine_restore(req: Req) -> R<Reply> {
+    let owner = req.require_site_owner().await?;
+    let (root, path) = quarantine_target(&req)?;
+    let p2 = path.clone();
+    let bytes = tokio::task::spawn_blocking(move || crate::cleanup::quarantine_restore(root, &p2)).await.map_err(|_| Reply::err(500, "Restore failed"))?.map_err(|e| Reply::err(409, e))?;
+    audit(&req.app, Some(uid(&owner)), "quarantine_restore", "storage", None, Some(format!("{root}:{path}"))).await;
+    Ok(Reply::ok(json!({ "restored": true, "bytes": bytes })))
+}
+
+/// Deletes a quarantined file now.
+pub async fn quarantine_delete(req: Req) -> R<Reply> {
+    let owner = req.require_site_owner().await?;
+    let (root, path) = quarantine_target(&req)?;
+    let p2 = path.clone();
+    let bytes = tokio::task::spawn_blocking(move || crate::cleanup::quarantine_delete(root, &p2)).await.map_err(|_| Reply::err(500, "Delete failed"))?.map_err(|e| Reply::err(409, e))?;
+    audit(&req.app, Some(uid(&owner)), "quarantine_delete", "storage", None, Some(format!("{root}:{path}"))).await;
+    Ok(Reply::ok(json!({ "deleted": true, "freed_bytes": bytes })))
 }

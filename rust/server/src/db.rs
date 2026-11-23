@@ -352,6 +352,88 @@ pub fn row_json(row: &Row) -> Value {
     Value::Object(m)
 }
 
+// ---- query timing ----------------------------------------------------------------------------
+tokio::task_local! {
+    /// Database time (µs) and query count for the request being served; the
+    /// request middleware opens the scope and turns it into a Server-Timing
+    /// header. Queries outside a request (jobs) skip it.
+    pub static REQ_DB: std::cell::Cell<(u64, u32)>;
+}
+
+/// Per-statement totals since start (or the last reset), keyed by the
+/// statement text with whitespace collapsed: Admin > Speed shows the
+/// heaviest. Works without pg_stat_statements; that view (when loaded)
+/// adds Postgres's own side.
+#[derive(Clone, Default, serde::Serialize)]
+pub struct QueryStat {
+    pub calls: u64,
+    pub total_us: u64,
+    pub max_us: u64,
+    pub rows: u64,
+    pub errors: u64,
+}
+
+static QUERY_STATS: std::sync::LazyLock<Mutex<HashMap<String, QueryStat>>> = std::sync::LazyLock::new(Default::default);
+const QUERY_STATS_MAX: usize = 800;
+
+fn statement_key(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len().min(600));
+    let mut space = false;
+    for c in sql.chars() {
+        if c.is_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(c);
+        if out.len() >= 600 {
+            break;
+        }
+    }
+    out
+}
+
+fn note_query(sql: &str, started: Instant, rows: usize, ok: bool) {
+    let us = started.elapsed().as_micros() as u64;
+    let _ = REQ_DB.try_with(|c| {
+        let (t, n) = c.get();
+        c.set((t + us, n + 1));
+    });
+    let key = statement_key(sql);
+    let mut m = QUERY_STATS.lock().unwrap_or_else(|e| e.into_inner());
+    if m.len() >= QUERY_STATS_MAX && !m.contains_key(&key) {
+        // Forget the lightest half (one-off statement texts pile up).
+        let mut totals: Vec<u64> = m.values().map(|q| q.total_us).collect();
+        totals.sort_unstable();
+        let cut = totals[totals.len() / 2];
+        m.retain(|_, q| q.total_us > cut);
+    }
+    let e = m.entry(key).or_default();
+    e.calls += 1;
+    e.total_us += us;
+    e.max_us = e.max_us.max(us);
+    e.rows += rows as u64;
+    if !ok {
+        e.errors += 1;
+    }
+}
+
+/// The `limit` heaviest statements by total time.
+pub fn query_stats(limit: usize) -> Vec<(String, QueryStat)> {
+    let m = QUERY_STATS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<(String, QueryStat)> = m.iter().map(|(k, q)| (k.clone(), q.clone())).collect();
+    v.sort_by(|a, b| b.1.total_us.cmp(&a.1.total_us));
+    v.truncate(limit);
+    v
+}
+
+pub fn reset_query_stats() {
+    QUERY_STATS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 // ---- pools ----------------------------------------------------------------------------------
 pub struct Db {
     pool: Pool,
@@ -401,6 +483,13 @@ impl Db {
 
     /// Rows as JSON objects; Err(message) on failure.
     pub async fn query(&self, sql: &str, params: &[P]) -> Result<Rows, String> {
+        let started = Instant::now();
+        let r = self.query_inner(sql, params).await;
+        note_query(sql, started, r.as_ref().map(Vec::len).unwrap_or(0), r.is_ok());
+        r
+    }
+
+    async fn query_inner(&self, sql: &str, params: &[P]) -> Result<Rows, String> {
         let client = self.client().await?;
         trim_statement_cache(&client);
         let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
@@ -454,6 +543,13 @@ impl Db {
     }
     /// Rows affected.
     pub async fn exec(&self, sql: &str, params: &[P]) -> Result<u64, String> {
+        let started = Instant::now();
+        let r = self.exec_inner(sql, params).await;
+        note_query(sql, started, r.as_ref().map(|n| *n as usize).unwrap_or(0), r.is_ok());
+        r
+    }
+
+    async fn exec_inner(&self, sql: &str, params: &[P]) -> Result<u64, String> {
         let client = self.client().await?;
         trim_statement_cache(&client);
         let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
@@ -466,6 +562,13 @@ impl Db {
     }
     /// Run several statements in one transaction (each with its own params).
     pub async fn transaction(&self, stmts: &[(&str, Vec<P>)]) -> Result<(), String> {
+        let started = Instant::now();
+        let r = self.transaction_inner(stmts).await;
+        note_query(stmts.first().map(|(s, _)| *s).unwrap_or("BEGIN"), started, stmts.len(), r.is_ok());
+        r
+    }
+
+    async fn transaction_inner(&self, stmts: &[(&str, Vec<P>)]) -> Result<(), String> {
         let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(|e| pg_err(&e))?;
         for (sql, params) in stmts {

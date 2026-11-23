@@ -1,7 +1,7 @@
 //! Admin (/admin, site owner): tabs loaded on first open — overview,
 //! users (search, sort, paging, manage drawer: ban / unban / delete),
 //! reports, flagged media, background music, storage + the storage doctor,
-//! audit log — plus the site settings / incident / music / tag forms.
+//! speed (slow requests, heaviest statements), audit log — plus the site settings / incident / music / tag forms.
 
 use crate::dom::*;
 use crate::util::*;
@@ -201,12 +201,130 @@ async fn load_storage() -> Result<(), ApiErr> {
             });
         });
     }
+    // Drives, HLS cache, quarantine.
+    let drives: String = arr(&d["drives"])
+        .iter()
+        .map(|dr| {
+            let (avail, total) = (n(dr, "available"), n(dr, "total"));
+            let used_pct = if total > 0.0 { (100.0 - avail / total * 100.0).clamp(0.0, 100.0) } else { 0.0 };
+            let tags = format!("{}{}", if truthy(&dr["primary"]) { r#" <span class="pill">uploads</span>"# } else { "" }, if truthy(&dr["large"]) { r#" <span class="pill">big files</span>"# } else { "" });
+            format!(
+                r#"<div class="drive"><div class="row"><code>{}</code>{tags}<span class="grow"></span><span class="{}">{} free of {}</span></div><div class="meter"><i style="width:{used_pct:.1}%"></i></div></div>"#,
+                esc(s(dr, "root")),
+                if used_pct >= 92.0 { "bad" } else { "dim" },
+                bytes(avail),
+                bytes(total)
+            )
+        })
+        .collect();
+    let hls = &d["hls"];
+    let hls_line = if hls.is_null() {
+        r#"<p class="dim">HLS cache: measured on the next trim pass (every 30 minutes).</p>"#.to_string()
+    } else {
+        let per: Vec<String> = arr(&hls["roots"]).iter().map(|r| format!("{} on <code>{}</code>", bytes(n(r, "hls_bytes")), esc(s(r, "root")))).collect();
+        format!(
+            r#"<p class="dim">HLS cache: {} ({}). Floor {}% free per drive{}; last pass trimmed {} rendition(s), {}.</p>"#,
+            bytes(n(hls, "hls_total_bytes")),
+            per.join(", "),
+            n(hls, "floor_pct"),
+            if n(hls, "cap_bytes") > 0.0 { format!(", cap {}", bytes(n(hls, "cap_bytes"))) } else { String::new() },
+            id(hls, "trimmed"),
+            bytes(n(hls, "freed_bytes"))
+        )
+    };
+    let q_rows: Vec<String> = arr(&d["quarantine"])
+        .iter()
+        .map(|f| {
+            format!(
+                r#"<div class="tr"><span><code>{}</code><br><span class="dim small">{}</span></span><span class="num">{}</span><span class="num">{} days</span><span class="row"><button class="btn sm" data-q-restore="{}" data-q-root="{}">Restore</button><button class="btn sm danger" data-q-delete="{}" data-q-root="{}">Delete</button></span></div>"#,
+                esc(s(f, "path")),
+                esc(s(f, "drive")),
+                bytes(n(f, "bytes")),
+                id(f, "days_left"),
+                esc(s(f, "path")),
+                id(f, "root"),
+                esc(s(f, "path")),
+                id(f, "root")
+            )
+        })
+        .collect();
+    let extra = make("div", "");
+    extra.set_inner_html(&format!(
+        r#"<h3>Drives</h3>{drives}{hls_line}<h3>Quarantine</h3><p class="dim">{} file(s), {}. Files no post pointed at; the storage doctor deletes each 30 days after it was quarantined.</p>{}"#,
+        arr(&d["quarantine"]).len(),
+        bytes(n(&d, "quarantine_bytes")),
+        table(&["File", "Size", "Left", ""], q_rows)
+    ));
+    let _ = bx.prepend_with_node_1(&extra);
+    for b in qall_in(&extra, "[data-q-restore], [data-q-delete]") {
+        let b2 = b.clone();
+        on(&b, "click", move |_| {
+            let restore = b2.has_attribute("data-q-restore");
+            let path = data(&b2, if restore { "q-restore" } else { "q-delete" }).unwrap_or_default();
+            let root: i64 = data(&b2, "q-root").and_then(|r| r.parse().ok()).unwrap_or(-1);
+            if !restore && !confirm(&format!("Delete {path} now? This can't be undone.")) {
+                return;
+            }
+            set_disabled(&b2, true);
+            guard(async move {
+                let url = if restore { "/api/admin/quarantine/restore" } else { "/api/admin/quarantine/delete" };
+                post(url, json!({ "root": root, "path": path })).await?;
+                toast_kind(if restore { "Restored." } else { "Deleted." }, "good");
+                load_storage().await
+            });
+        });
+    }
     let doc_el = make("div", "");
     doc_el.set_id("storage-doctor");
     let _ = bx.prepend_with_node_1(&doc_el);
     let dr = get("/api/admin/cleanup").await?;
     render_doctor(&doc_el, &dr["report"], truthy(&dr["running"]));
     wire_doctor(doc_el);
+    Ok(())
+}
+
+async fn load_speed() -> Result<(), ApiErr> {
+    let d = get("/api/admin/speed").await?;
+    let Some(bx) = q("#admin-speed") else { return Ok(()) };
+    let ms = |v: f64| if v >= 100.0 { format!("{:.0} ms", v) } else { format!("{:.1} ms", v) };
+    let queries: Vec<String> = arr(&d["queries"])
+        .iter()
+        .map(|x| format!(r#"<div class="tr"><code class="sql">{}</code><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span></div>"#, esc(s(x, "sql")), compact(n(x, "calls")), ms(n(x, "total_ms")), ms(n(x, "mean_ms")), ms(n(x, "max_ms"))))
+        .collect();
+    let slow: Vec<String> = arr(&d["slow_requests"])
+        .iter()
+        .map(|x| format!(r#"<div class="tr"><span class="dim">{}</span><code>{} {}</code><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span></div>"#, esc(s(x, "at")), esc(s(x, "method")), esc(s(x, "path")), id(x, "status"), ms(n(x, "ms")), ms(n(x, "db_ms")), id(x, "queries")))
+        .collect();
+    let pg = if truthy(&d["pg_stat_statements_available"]) {
+        let rows: Vec<String> = arr(&d["pg_stat_statements"])
+            .iter()
+            .map(|x| format!(r#"<div class="tr"><code class="sql">{}</code><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span><span class="num">{}</span></div>"#, esc(s(x, "sql")), compact(n(x, "calls")), ms(n(x, "total_ms")), ms(n(x, "mean_ms")), compact(n(x, "disk_blocks"))))
+            .collect();
+        format!("<h3>Postgres (pg_stat_statements)</h3>{}", table(&["Statement", "Calls", "Total", "Mean", "Disk reads"], rows))
+    } else {
+        r#"<h3>Postgres</h3><p class="dim">pg_stat_statements isn't installed in this database yet (run scripts/pg_add_speed.sql).</p>"#.to_string()
+    };
+    let up = n(&d, "uptime_seconds");
+    bx.set_inner_html(&format!(
+        r#"<div class="row"><span class="dim">Counting for {}</span><span class="grow"></span><button class="btn sm" id="speed-refresh">Refresh</button><button class="btn sm" id="speed-reset">Reset</button></div><h3>Slow requests (over 250 ms)</h3>{}<h3>Heaviest statements</h3>{}{pg}"#,
+        if up >= 3600.0 { format!("{:.1} h", up / 3600.0) } else { format!("{:.0} min", up / 60.0) },
+        table(&["When", "Request", "Status", "Time", "Database", "Queries"], slow),
+        table(&["Statement", "Calls", "Total", "Mean", "Max"], queries)
+    ));
+    if let Some(b) = q("#speed-refresh") {
+        on(&b, "click", |_| guard(load_speed()));
+    }
+    if let Some(b) = q("#speed-reset") {
+        on(&b, "click", |_| {
+            if !confirm("Reset the speed counters?") {
+                return;
+            }
+            guard(async {
+                post("/api/admin/speed/reset", json!({})).await?;
+                load_speed().await
+            });
+        });
+    }
     Ok(())
 }
 
@@ -246,6 +364,7 @@ fn load_tab(a: &Rc<A>, tab: &str) {
             .await,
             "music" => load_music().await,
             "storage" => load_storage().await,
+            "speed" => load_speed().await,
             "audit" => async {
                 let d = get("/api/admin/audit-log?limit=100").await?;
                 let rows: Vec<String> = arr(&d["entries"])

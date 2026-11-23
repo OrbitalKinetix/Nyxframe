@@ -25,6 +25,13 @@ final class QuickActionRouter: ObservableObject {
     }
 
     @Published var pendingDestination: Destination?
+    /// A link the app was opened with (`nyxframe://...`), shown by AppShellView.
+    @Published var pendingLink: DeepLink?
+
+    /// `.onOpenURL`: links the Rust core understands become `pendingLink`.
+    func open(url: URL) {
+        if let link = parseDeepLink(url: url.absoluteString) { pendingLink = link }
+    }
 
     func handle(shortcutType: String) {
         switch shortcutType {
@@ -63,6 +70,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // deliver those events (see the method below) could race the first
         // screen that happens to touch BackgroundUploadManager.shared.
         _ = BackgroundUploadManager.shared
+
+        // Upload progress on the Lock Screen / Dynamic Island.
+        if #available(iOS 16.2, *) {
+            Task { @MainActor in UploadActivityController.shared.start() }
+        }
 
         return true
     }

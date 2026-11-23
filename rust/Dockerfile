@@ -11,6 +11,7 @@ COPY core core
 COPY player player
 COPY forms forms
 COPY web web
+COPY ml ml
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 

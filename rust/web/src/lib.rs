@@ -11,6 +11,10 @@
 //! | `site` | shell: menus, likes, comments, sign in, prefetch, previews, hero, music start |
 //! | `jump` | quick jump (Ctrl/Cmd+K) |
 //! | `app` (+ `messages`, `playlists`, `upload`, `studio`, `settings`, `admin`) | the app pages |
+//!
+//! The six signed-in page modules are behind the `members` feature: the
+//! server loads the full module on those pages and the smaller public one
+//! (built without the feature) everywhere else.
 //! | `ui` (+ `engine`, `stream`, `addons`) | the video player |
 //! | `music` | background music |
 //! | `page`, `party`, `gallery` | share menu, constellation, watch parties, Night Gallery |
@@ -19,24 +23,32 @@
 //! clip ranges, form rules, looks) live in `nyxframe-player` and
 //! `nyxframe-forms`, shared with the server and the apps.
 
+#![cfg_attr(not(feature = "members"), allow(dead_code, unused_imports))]
+
 mod addons;
+#[cfg(feature = "members")]
 mod admin;
 mod app;
 mod dom;
 mod engine;
 mod gallery;
 mod jump;
+#[cfg(feature = "members")]
 mod messages;
 mod music;
 mod page;
 mod party;
+#[cfg(feature = "members")]
 mod playlists;
 mod select;
+#[cfg(feature = "members")]
 mod settings;
 mod site;
 mod stream;
+#[cfg(feature = "members")]
 mod studio;
 mod ui;
+#[cfg(feature = "members")]
 mod upload;
 mod util;
 
@@ -54,18 +66,21 @@ pub fn boot() {
     if has("embed") {
         // An embedded player: just the player.
         ui::start();
-        return;
-    }
-    if has("nightgallery") {
+    } else if has("nightgallery") {
         dom::spawn(music::start());
         gallery::start();
-        return;
+    } else {
+        select::start();
+        site::start();
+        jump::start();
+        app::start();
+        ui::start();
+        page::start();
+        party::start();
     }
-    select::start();
-    site::start();
-    jump::start();
-    app::start();
-    ui::start();
-    page::start();
-    party::start();
+    // Marks the page as wired ("full" or "public" module): the end-to-end
+    // checks (rust/e2e) wait for it.
+    if let Some(root) = dom::doc().document_element() {
+        let _ = root.set_attribute("data-nyx-boot", if cfg!(feature = "members") { "full" } else { "public" });
+    }
 }

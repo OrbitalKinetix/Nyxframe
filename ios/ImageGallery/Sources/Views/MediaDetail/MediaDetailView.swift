@@ -30,7 +30,9 @@ struct MediaDetailView: View {
     @State private var clipAt: (position: Double, duration: Double)?
     @State private var party: WatchPartyController?
     @State private var partyProblem: String?
+    @ObservedObject private var offline = OfflineStore.shared
     private let joinPartyCode: String?
+    private let linkStart: Double?
 
     /// Until the server's list loads. There is no "Original" choice: the
     /// server names the full-quality stream by its size ("1080p", key
@@ -45,9 +47,11 @@ struct MediaDetailView: View {
     ]
 
     /// `partyCode`: join that watch party once the video is ready.
-    init(mediaId: Int, partyCode: String? = nil) {
+    /// `startAt`: start there (clip links, `nyxframe://media/ID?t=65`).
+    init(mediaId: Int, partyCode: String? = nil, startAt: Double? = nil) {
         _viewModel = StateObject(wrappedValue: MediaDetailViewModel(mediaId: mediaId))
         joinPartyCode = partyCode
+        linkStart = startAt
     }
 
     @Environment(\.nyxTabIsActive) private var tabIsActive
@@ -251,7 +255,9 @@ struct MediaDetailView: View {
                 onBookmark: { Task { await viewModel.toggleBookmark() } },
                 onReport: { showingReport = true },
                 onOpenOriginal: { openOriginal(media) },
-                onDownload: { viewModel.downloadToDevice() }
+                onDownload: { viewModel.downloadToDevice() },
+                offlineLabel: offlineLabel(media),
+                onSaveOffline: media.isVideo ? { OfflineStore.shared.save(media) } : nil
             )
 
             // Description card, like the website's: stats line, text, tags.
@@ -561,13 +567,26 @@ struct MediaDetailView: View {
         }
     }
 
+    /// "Saved offline" / "Saving 40%" / nil (not saved: "Save offline").
+    private func offlineLabel(_ media: MediaItem) -> String? {
+        guard let item = offline.item(media.id) else { return nil }
+        switch item.state {
+        case .ready: return "Saved offline"
+        case .downloading: return "Saving offline · \(Int(item.progress * 100))%"
+        case .failed: return "Save offline (try again)"
+        default: return "Saving offline…"
+        }
+    }
+
     private func setUpVideoControllerIfNeeded() {
         guard videoController == nil, let media = viewModel.media, media.isVideo else { return }
-        guard let url = videoQualityURL(media, quality: videoQuality) else { return }
+        // A saved copy plays from the phone (no connection needed).
+        let local = OfflineStore.shared.localURL(media.id)
+        guard let url = local ?? videoQualityURL(media, quality: videoQuality) else { return }
         videoController = VideoPlayerController(
             url: url,
             mediaId: media.id,
-            quality: videoQuality,
+            quality: local == nil ? videoQuality : "original",
             title: media.title?.nilIfEmpty ?? "Nyxframe video",
             author: media.displayName ?? media.username,
             // Doubles as the lock screen's artwork. The thumbnail, not
@@ -575,9 +594,10 @@ struct MediaDetailView: View {
             // gets fetched on every video, so the multi-MB source would
             // be pure waste.
             artworkURL: media.thumbUrl.flatMap(URL.init(string:)),
-            preflightURL: variantPlaylistURL(media, quality: videoQuality)
+            preflightURL: local == nil ? variantPlaylistURL(media, quality: videoQuality) : nil
         )
         if media.directPlay == true { videoController?.fallbackURL = media.url.flatMap(URL.init(string:)) }
+        if let t = linkStart, t > 0 { videoController?.seek(to: t) }
     }
 
     private func changeQuality(_ quality: String, media: MediaItem) {

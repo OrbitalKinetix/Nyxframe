@@ -16,6 +16,7 @@ mod discord;
 mod extras;
 mod http;
 mod jobs;
+mod localai;
 mod media;
 mod media_files;
 mod pages;
@@ -179,6 +180,8 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/upload/job/{job_id}", get(upload::job_status))
         .route("/api/media/upload/diagnostics", post(diag::upload_diagnostic))
         .route("/api/search/visual", post(upload::visual_search))
+        .route("/api/search/meaning", get(localai::meaning))
+        .route("/api/ai/local/status", get(localai::status))
         .route("/api/media/{media_id}/visual-similar", get(upload::visual_search_from_media))
         .route("/api/media/{media_id}/ai/train", post(air::train_media))
         .route("/api/media/{media_id}/diagnostics/load", post(diag::media_load))
@@ -203,6 +206,10 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/storage/purge-orphans", post(adm::purge_orphans))
         .route("/api/admin/cleanup", get(adm::cleanup_report))
         .route("/api/admin/cleanup/run", post(adm::cleanup_run))
+        .route("/api/admin/quarantine/restore", post(adm::quarantine_restore))
+        .route("/api/admin/quarantine/delete", post(adm::quarantine_delete))
+        .route("/api/admin/speed", get(adm::speed))
+        .route("/api/admin/speed/reset", post(adm::speed_reset))
         .route("/api/admin/incidents", post(adm::create_incident))
         .route("/api/admin/incidents/{incident_id}/resolve", post(adm::resolve_incident))
         .route("/api/admin/tags/{tag}/usage", get(adm::tag_usage))
@@ -295,6 +302,8 @@ async fn main() -> anyhow::Result<()> {
     let settings = config::Settings::load();
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
     let app = app::App::new(settings);
+    pages::assets::warm();
+    localai::init();
     // Fast-disk tier: new originals land here and are read from here first.
     storage::init(&app.settings.uploads_dir, &app.settings.extra_roots);
     storage::init_large(app.settings.large_file_bytes as u64, &app.settings.large_file_root);
@@ -313,12 +322,23 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     upload::configure(&app).await;
+    let parties = nocturne::party::restore(&format!("{}/_parties.json", app.settings.uploads_dir));
+    if parties > 0 {
+        println!("[nyxframe] watch parties: restored {parties} room(s)");
+    }
     if std::env::var("GALLERY_DISABLE_JOBS").is_err() {
         jobs::start(&app);
     }
     match app.db.one("SELECT now()::text AS now", &[]).await {
         Ok(Some(r)) => println!("[nyxframe] Postgres reachable (server time: {})", r["now"].as_str().unwrap_or("?")),
         other => println!("[nyxframe] WARNING: Postgres not reachable at startup: {:?}", other.err()),
+    }
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            pages::warm_public(app).await;
+        });
     }
     let router = api_routes()
         .route_layer(axum::middleware::from_fn(http::tag_pattern))
@@ -336,5 +356,7 @@ async fn main() -> anyhow::Result<()> {
             }
         })
         .await?;
+    // Rooms survive the restart (see nocturne::party).
+    nocturne::party::save_now();
     Ok(())
 }

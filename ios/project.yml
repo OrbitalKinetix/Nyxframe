@@ -57,6 +57,10 @@ targets:
         embed: false
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+      # Home-screen widget + upload Live Activity (PlugIns/NyxframeWidgets.appex).
+      - target: NyxframeWidgets
+        embed: true
+        codeSign: true
     scheme:
       buildAction:
         targets:
@@ -73,6 +77,35 @@ targets:
         config: Debug
       testTargets:
         - ImageGalleryTests
+
+  # Widget extension: draws the shelf the Rust core writes into the App
+  # Group (rust/core/src/widget.rs) and the upload Live Activity. SwiftUI
+  # only (WidgetKit/ActivityKit have no other API); no Rust linked in, so
+  # the extension stays small. 16.2: the first iOS with ActivityContent.
+  NyxframeWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: NyxframeWidgets/Sources
+      - path: ImageGallery/Sources/Services/AppGroup.swift
+      - path: ImageGallery/Sources/Services/UploadActivity.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.imagegallery.ios.widgets
+        PRODUCT_NAME: NyxframeWidgets
+        INFOPLIST_FILE: NyxframeWidgets/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NyxframeWidgets/Resources/NyxframeWidgets.entitlements
+        IPHONEOS_DEPLOYMENT_TARGET: "16.2"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: ActivityKit.framework
 
   ImageGalleryTests:
     type: bundle.unit-test
@@ -108,6 +141,11 @@ targets:
           - PendingUploadJobStore.swift
           - QuickActionRouter.swift
           - UploadRecoveryService.swift
+          # iPhone/iPad only: offline saves, widget, Live Activity.
+          - OfflineStore.swift
+          - UploadActivity.swift
+          - UploadActivityController.swift
+          - WidgetRefresher.swift
       - path: ImageGallery/Sources/ViewModels
         excludes:
           - UploadViewModel.swift

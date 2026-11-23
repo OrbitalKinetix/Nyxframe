@@ -75,6 +75,7 @@ struct AppShellView: View {
     @State private var inboxSegment: InboxView.Segment = .activity
     @State private var showingCreate = false
     @State private var keyboardVisible = false
+    @State private var linkTarget: LinkTarget?
 
     var body: some View {
         ZStack {
@@ -121,6 +122,21 @@ struct AppShellView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardVisible = false
         }
+        .sheet(item: $linkTarget) { target in
+            NavigationStack {
+                LinkDestination(link: target.link)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { linkTarget = nil }
+                        }
+                    }
+            }
+        }
+        .onChange(of: quickActionRouter.pendingLink) { link in
+            guard let link else { return }
+            linkTarget = LinkTarget(link: link)
+            quickActionRouter.pendingLink = nil
+        }
         .onChange(of: quickActionRouter.pendingDestination) { destination in
             guard let destination else { return }
             route(to: destination)
@@ -132,6 +148,11 @@ struct AppShellView: View {
             if let destination = quickActionRouter.pendingDestination {
                 route(to: destination)
                 quickActionRouter.pendingDestination = nil
+            }
+            // A link that launched the app (or arrived before sign-in).
+            if let link = quickActionRouter.pendingLink {
+                linkTarget = LinkTarget(link: link)
+                quickActionRouter.pendingLink = nil
             }
         }
     }

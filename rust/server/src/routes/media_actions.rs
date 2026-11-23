@@ -124,6 +124,33 @@ pub async fn compute_similar(req: &Req, id: i64, item: &Value, adult: bool, limi
         )
     };
     let mut rows = req.app.db.all(&sql, &q.params).await;
+    // On the first page, posts whose pictures look alike (local CLIP
+    // embeddings, localai.rs) join the tag matches, alternating with them.
+    if offset == 0 {
+        let have: std::collections::HashSet<i64> = rows.iter().filter_map(|r| r.i("id")).collect();
+        let near: Vec<i64> = crate::localai::neighbours(id, limit as usize, 0.82).into_iter().map(|(i, _)| i).filter(|i| !have.contains(i)).collect();
+        if !near.is_empty() {
+            let order = format!("array_position(ARRAY[{}]::bigint[], m.id)", near.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+            let looks = req
+                .app
+                .db
+                .all(
+                    &format!("{cols} WHERE m.id = ANY($1) AND m.deleted_at IS NULL AND m.visibility='public' AND (m.publish_at IS NULL OR m.publish_at <= now()) {adult_clause} ORDER BY {order}"),
+                    &[crate::db::P::IntArray(near)],
+                )
+                .await;
+            let mut merged = Vec::with_capacity(rows.len() + looks.len());
+            let (mut a, mut b) = (rows.into_iter(), looks.into_iter());
+            loop {
+                match (a.next(), b.next()) {
+                    (None, None) => break,
+                    (x, y) => merged.extend(x.into_iter().chain(y)),
+                }
+            }
+            merged.truncate(limit as usize);
+            rows = merged;
+        }
+    }
     for r in &mut rows {
         bools(r, &["is_adult"]);
         if r.get("is_adult").is_none() {

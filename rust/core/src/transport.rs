@@ -109,7 +109,7 @@ pub(crate) enum Payload {
 }
 
 impl Inner {
-    fn url(&self, path: &str, query: &HashMap<String, String>) -> Result<String, CoreError> {
+    pub(crate) fn url(&self, path: &str, query: &HashMap<String, String>) -> Result<String, CoreError> {
         let base = self.base.read().unwrap().trim_end_matches('/').to_string();
         if base.is_empty() {
             return Err(CoreError::Network { message: "No server is set up yet.".into() });

@@ -18,7 +18,7 @@ drift correction), Night Gallery deck, look-alikes, palettes, moon phase. Swift 
 - [x] Checked on Linux: core tests + live party test against the server; Swift type-check of the bindings,
       HeatReporter, WatchPartyController and every new core call site (swift:6.0-jammy). SwiftUI views compile in CI only
 - [ ] Check on a device: party sync feel (nudge vs seek), scene strip crops on a 4K sprite, Night Gallery on the TV
-- [ ] Join a party from an invite link (universal links aren't set up; today: type the code)
+- [x] Join a party from an invite link: `nyxframe://party/CODE` and `nyxframe://media/ID?party=CODE` (2026-11-22; universal links need a paid team)
 
 ## Done in v1.48.0
 - [x] Player: chapters, Auto quality + server's real rendition list, 0.25x-3x speeds, hold for 2x, growing double-tap skip, frame steps, A-B repeat, caption sizes
@@ -79,7 +79,7 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [x] `NyxField`: whole capsule is the touch target (tap anywhere focuses, haptic tick), enum focus state, show/hide password toggle that keeps focus + text, Go/Next return keys
 - [x] Primary button: full-capsule hit area + pressed dim
 - [x] Releases/CI IPAs are ad-hoc signed (`ios/scripts/adhoc-sign.sh`: frameworks/dylibs, then every .appex/Watch app, then the app; App Group `group.com.imagegallery` from `ios/scripts/adhoc/*.adhoc.entitlements`) and verified (`codesign --verify --strict` + App Group check) -- the build fails otherwise. 1.52.0 shipped as a bare unsigned zip; to be fixed in 1.52.1
-- [ ] The app does not use an App Group yet; if a widget/extension is added, read the group via an AppGroup.swift helper that accepts both `group.com.imagegallery` and the `.<TeamID>` suffixed ID
+- [x] App Group `group.com.imagegallery` in use (widget, 2026-11-22) through `Services/AppGroup.swift` (literal or `.<TeamID>` suffixed)
 - [x] Watch feed oversized: the poster backdrop (scaledToFill) sat directly in the page ZStack and sized the page wider than the screen; now in an overlay on Color.clear, page frame capped + clipped
 - [x] Media page: audio but spinner, then a duplicate stream: onChange(media id) replaced the controller the .task had just made; the old one kept playing off screen and the new one never started (same view, no onAppear). Keep the controller for the same id, VideoPlayerController.shutdown() for real replacements, player view keyed by controller identity
 
@@ -90,3 +90,25 @@ Every screen redone in one visual language: an art-gallery magazine printed on t
 - [ ] Check the Playlists tab on a device
 - [x] 1.54: Playlists tab says you can leave once the playlist is added; Analyze shows site-wide duplicates ("Already on Nyxframe")
 - [x] 1.55: Playlists — schedule, filters, title cleanup, collection, notify toggle, channels, saved (archived) playlists with restore, check all, per-video Next/Skip/Retry; playlist_import notifications
+
+## 2026-11-22 — offline videos, app links, widget, Live Activity (code written; CI build pending)
+Swift stays the view layer; the work is in the Rust core.
+- [x] **Offline videos**: core `offline.rs` `OfflineLibrary` (queue, resumable Range downloads from
+      `/api/media/:id/download?quality=`, index `offline.json` in Application Support/Offline, storage limit dropping
+      the longest-unwatched first, default quality 720p, `revalidate()` removes copies the owner made private /
+      deleted / closed to downloads). Swift: `Services/OfflineStore.swift`, `Views/Library/OfflineView.swift` (orb in
+      the Library masthead), "Save offline" in the post ··· menu, saved videos play from the phone
+- [x] **App links**: core `links.rs` (`parseDeepLink`, `appLinkForMedia`); Info.plist `nyxframe` URL scheme;
+      `.onOpenURL` → `QuickActionRouter.pendingLink` → `AppShellView` sheet (`Views/Shell/LinkDestination.swift`):
+      media (clip start), party, user, collection; search opens Search. Website: "Open in app" on watch pages (iOS only)
+- [x] **Widget** (new target `NyxframeWidgets`, iOS 16.2+): core `widget.rs` `refreshWidget(directory:)` writes
+      widget.json + posters to the App Group; `Services/WidgetRefresher.swift` calls it on launch / sign-in / going to
+      the background, then reloads timelines. Small / medium / large / lock-screen rectangular; taps open nyxframe://
+- [x] **Upload Live Activity**: `Services/UploadActivity.swift` (attributes, shared with the widget) +
+      `UploadActivityController.swift` (follows BackgroundUploadManager.progress); Info.plist NSSupportsLiveActivities
+- [x] project.yml: widget target embedded in the app; tvOS excludes the new iOS-only services; app + widget
+      entitlements carry the App Group; ad-hoc signing uses scripts/adhoc/Extension.adhoc.entitlements for the appex
+- [ ] Linux Swift type-check of every changed file against the regenerated NyxframeCore.swift, then CI build
+- [ ] On a device: widget fills after opening the app; Live Activity during an upload; Save offline in airplane
+      mode; `nyxframe://party/CODE` from Safari
+- [ ] Search links could prefill SearchView's query (needs an initial-query init)

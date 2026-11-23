@@ -49,6 +49,7 @@ struct ImageGalleryApp: App {
                 .environmentObject(uploadRecovery)
                 .environmentObject(backgroundUploads)
                 .environmentObject(backgroundDownloads)
+                .onOpenURL { url in quickActionRouter.open(url: url) }
         }
     }
 }
@@ -111,9 +112,11 @@ struct RootView: View {
             await ServerConfig.shared.refresh()
             BackgroundMusicService.shared.startIfNeeded()
             await uploadRecovery.checkPendingJobs()
+            WidgetRefresher.refresh()
         }
         .onChange(of: session.currentUser?.id) { _ in
             updatePolling()
+            WidgetRefresher.refresh()
         }
         // A chunked upload's transfer finishing (BackgroundUploadManager
         // hands off a job id to PendingUploadJobStore right as this fires)
@@ -130,9 +133,13 @@ struct RootView: View {
                     await biometricLock.attemptUnlock()
                     await unreadCounts.refresh()
                     await uploadRecovery.checkPendingJobs()
+                    // Offline copies the owner has since removed or made private go.
+                    await OfflineStore.shared.revalidate()
                 }
             } else if newPhase == .background {
                 biometricLock.lock()
+                // The home-screen widget shows what was just watched.
+                WidgetRefresher.refresh()
             }
         }
         .alert(

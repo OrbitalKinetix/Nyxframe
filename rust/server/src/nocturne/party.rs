@@ -1,6 +1,9 @@
 //! Watch parties: a room code everyone opens to watch one video together.
 //!
-//! Rooms live in memory (one server process; a restart ends them). Each
+//! Rooms live in memory and are saved to `<uploads>/_parties.json` (every
+//! 10 s while something changes, and at shutdown), so a deploy or restart
+//! no longer ends them: after a restart each room comes back paused where
+//! it was, its chat intact, and guests' streams reconnect on their own. Each
 //! guest holds a Server-Sent Events stream: the room's playback state,
 //! the member list, chat and reactions arrive on it. Whoever controls the
 //! room (the host, or anyone once the host allows it) posts state changes;
@@ -15,7 +18,8 @@ use nyxframe_player::party::{self, State};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
-use std::sync::{Arc, LazyLock, Mutex, Once};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
@@ -82,11 +86,110 @@ fn snapshot(code: &str, r: &Room) -> Value {
 }
 
 fn send(r: &Room, name: &str, data: &Value) {
+    DIRTY.store(true, Ordering::Relaxed);
     let _ = r.tx.send(Arc::new(event(name, data)));
+}
+
+// ---- saving rooms across restarts ------------------------------------------------------------
+static DIRTY: AtomicBool = AtomicBool::new(false);
+static SAVE_PATH: OnceLock<String> = OnceLock::new();
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedRoom {
+    code: String,
+    media_id: i64,
+    title: String,
+    host_key: String,
+    age_secs: u64,
+    position: f64,
+    rate: f64,
+    anyone_controls: bool,
+    next_member: u64,
+    next_chat: u64,
+    chat: Vec<Value>,
+}
+
+/// Where the room playhead is right now (a playing room moves on).
+fn position_now(s: &State) -> f64 {
+    if s.playing { s.position + ((super::now_ms() - s.at_ms).max(0.0) / 1000.0) * s.rate } else { s.position }
+}
+
+/// Writes every room to the save file (atomic rename). Cheap: rooms are small.
+pub fn save_now() {
+    let Some(path) = SAVE_PATH.get() else { return };
+    let saved: Vec<SavedRoom> = rooms()
+        .iter()
+        .map(|(code, r)| SavedRoom {
+            code: code.clone(),
+            media_id: r.media_id,
+            title: r.title.clone(),
+            host_key: r.host_key.clone(),
+            age_secs: r.created.elapsed().as_secs(),
+            position: position_now(&r.state).clamp(0.0, 86_400.0),
+            rate: r.state.rate,
+            anyone_controls: r.anyone_controls,
+            next_member: r.next_member,
+            next_chat: r.next_chat,
+            chat: r.chat.iter().cloned().collect(),
+        })
+        .collect();
+    let Ok(body) = serde_json::to_vec(&saved) else { return };
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, body).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// At startup: brings back the rooms saved before the restart, each
+/// paused at the moment it was saved, with 15 minutes for people to come
+/// back. Rooms past their 12 h limit are dropped.
+pub fn restore(path: &str) -> usize {
+    let _ = SAVE_PATH.set(path.to_string());
+    let saved: Vec<SavedRoom> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut n = 0;
+    {
+        let mut all = rooms();
+        for s in saved {
+            let age = Duration::from_secs(s.age_secs);
+            if age >= MAX_AGE || party::normalize_code(&s.code).as_deref() != Some(s.code.as_str()) {
+                continue;
+            }
+            let (tx, _) = broadcast::channel(256);
+            let created = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+            all.insert(
+                s.code,
+                Room {
+                    media_id: s.media_id,
+                    title: s.title,
+                    host_key: s.host_key,
+                    created,
+                    empty_since: Some(Instant::now()),
+                    state: State { playing: false, position: s.position, rate: s.rate.clamp(0.25, 3.0), at_ms: super::now_ms() },
+                    anyone_controls: s.anyone_controls,
+                    members: BTreeMap::new(),
+                    next_member: s.next_member.max(1),
+                    next_chat: s.next_chat.max(1),
+                    chat: s.chat.into_iter().rev().take(CHAT_KEEP).rev().collect(),
+                    tx,
+                },
+            );
+            n += 1;
+        }
+    }
+    start_sweeper();
+    n
 }
 
 fn start_sweeper() {
     SWEEPER.call_once(|| {
+        tokio::spawn(async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                if DIRTY.swap(false, Ordering::Relaxed) {
+                    tokio::task::spawn_blocking(save_now).await.ok();
+                }
+            }
+        });
         tokio::spawn(async {
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
@@ -98,6 +201,7 @@ fn start_sweeper() {
                     }
                     keep
                 });
+                drop(all);
             }
         });
     });
@@ -158,6 +262,7 @@ pub async fn create(req: Req) -> R<Reply> {
             tx,
         },
     );
+    DIRTY.store(true, Ordering::Relaxed);
     Ok(Reply::ok(json!({ "code": code, "host_key": host_key, "url": format!("{}/party/{code}", req.origin()), "watch_url": format!("/media/{id}?party={code}") })))
 }
 

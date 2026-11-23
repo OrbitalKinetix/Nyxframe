@@ -245,6 +245,14 @@ fn start_media_warmer(app: &AppRef) {
                             ready.insert(dir);
                             continue;
                         }
+                        // Trimmed to make room: made again only when watched.
+                        if video::evicted(&dir) {
+                            ready.insert(dir);
+                            continue;
+                        }
+                        if pool_low() {
+                            break 'pass "busy";
+                        }
                         if !video::slot_available(&app) || video::someone_is_watching(&app, watch_idle.max(60)) {
                             break 'pass "busy";
                         }
@@ -633,6 +641,173 @@ async fn rebalance(app: AppRef) -> Option<Value> {
     Some(json!({ "moved": res.0, "bytes": res.1, "large_originals": res.2, "large_original_bytes": res.3 }))
 }
 
+// ---- HEVC warmer -----------------------------------------------------------------------------------
+/// Makes the HEVC rungs (video::HEVC_RUNGS) of the week's most watched
+/// videos (3+ viewers in 7 days), one encode at a time, only while the GPU
+/// is idle, nobody is watching, the drives have room and HEVC works here.
+/// Apple players then stream those videos at ~60% of the bits.
+fn start_hevc_warmer(app: &AppRef) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(secs(900)).await;
+        let max_load = env_num("GALLERY_WARMER_MAX_LOAD", 4.0);
+        loop {
+            let launched = 'pass: {
+                if !serve::hevc_enabled() || video::hevc_broken() || !video::vaapi_available(&app) {
+                    break 'pass false;
+                }
+                if load1().is_some_and(|l| l > max_load) || video::active_slots(&app) > 0 || io_stalled() || pool_low() || video::someone_is_watching(&app, 120) {
+                    break 'pass false;
+                }
+                let rows = app
+                    .db
+                    .all(
+                        "SELECT m.id, m.user_id, m.storage_path, m.mime_type, m.original_filename, m.file_size, m.media_kind, m.updated_at, m.created_at, m.content_sha256, m.video_codecs \
+                         FROM media_items m JOIN (SELECT media_id, COUNT(*) AS n FROM media_views WHERE created_at > now() - interval '7 days' GROUP BY media_id HAVING COUNT(*) >= 3) v ON v.media_id = m.id \
+                         WHERE m.media_kind='video' AND m.deleted_at IS NULL ORDER BY v.n DESC, m.id DESC LIMIT 40",
+                        &[],
+                    )
+                    .await;
+                for item in rows {
+                    let id = item.i("id").unwrap_or(0);
+                    let size = item.i("file_size").unwrap_or(0);
+                    if size <= 0 || size > video::transcode_limit(&app) {
+                        continue;
+                    }
+                    let info = video::source_info(&app, id, &item).await;
+                    let seed = video::digest_seed(id, &item);
+                    for base in video::HEVC_RUNGS {
+                        if info.is_some_and(|i| video::upscale_or_same(base, &i)) {
+                            continue;
+                        }
+                        let q = format!("{base}-hevc");
+                        let dir = video::variant_dir(&app, id, &q, &seed);
+                        if video::variant_ready(&dir) || video::evicted(&dir) {
+                            continue;
+                        }
+                        let _ = video::ensure_hls_variant(&app, id, &item, &q, HlsOpts { warmer: true, source_path: serve::source_path(&app, &item) }).await;
+                        break 'pass true;
+                    }
+                }
+                false
+            };
+            tokio::time::sleep(secs(if launched { 120 } else { 600 })).await;
+        }
+    });
+}
+
+// ---- HLS cache trim --------------------------------------------------------------------------------
+/// Every drive in the pool is under the floor (rebalancing has nowhere to
+/// move renditions): the warmer stops adding more.
+fn pool_low() -> bool {
+    let floor = env_num("GALLERY_HLS_MIN_FREE_PCT", 8.0) / 100.0;
+    let sp = crate::storage::space();
+    !sp.is_empty() && sp.iter().all(|(_, a, t)| *t == 0 || (*a as f64) < (*t as f64) * floor)
+}
+
+/// Last trim pass: per-root HLS cache size and what was trimmed (Admin > Storage).
+static HLS_USAGE: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+pub fn hls_usage() -> Value {
+    HLS_USAGE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(Value::Null)
+}
+
+/// Keeps the HLS cache inside its limits, least-recently-watched first:
+/// * a drive under `GALLERY_HLS_MIN_FREE_PCT` free (default 8%) that
+///   rebalancing can't relieve (every drive is low) sheds renditions until
+///   it is back over the floor + 4 points;
+/// * `GALLERY_HLS_CACHE_MAX_GB` (default 0 = no cap) caps the cache across
+///   all drives (trimmed to 90% of it).
+///
+/// Renditions watched in the last 24 h, being written (.pid / .pending) or
+/// mid-move stay. Trimmed ones are remembered (video::mark_evicted) so the
+/// warmer doesn't re-encode them; a viewer makes them again on demand.
+async fn hls_trim(app: AppRef) -> Option<Value> {
+    let _ = &app;
+    let res = tokio::task::spawn_blocking(move || {
+        let floor = env_num("GALLERY_HLS_MIN_FREE_PCT", 8.0) / 100.0;
+        let cap = (env_num("GALLERY_HLS_CACHE_MAX_GB", 0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
+        let keep_recent = env_num("GALLERY_HLS_KEEP_WATCHED_HOURS", 24.0) as i64 * 3600;
+        crate::storage::invalidate();
+        let space = crate::storage::space();
+        let now = crate::util::now();
+        // (last watched, root, name, path, size)
+        let mut all: Vec<(i64, String, String, String, u64)> = Vec::new();
+        let mut per_root: HashMap<String, u64> = HashMap::new();
+        for (root, _, _) in &space {
+            let Ok(rd) = std::fs::read_dir(format!("{root}/_hls_cache")) else { continue };
+            for e in rd.flatten() {
+                if !e.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().to_string();
+                let p = e.path();
+                let size = dir_size(&p);
+                *per_root.entry(root.clone()).or_default() += size;
+                if name.ends_with(".moving") || p.join(".pid").exists() || std::path::Path::new(&format!("{}.pending", p.display())).exists() {
+                    continue;
+                }
+                let watched = std::fs::read_to_string(p.join(".last_watched"))
+                    .ok()
+                    .and_then(|t| t.trim().chars().take_while(|c| c.is_ascii_digit()).take(10).collect::<String>().parse::<i64>().ok())
+                    .or_else(|| std::fs::metadata(&p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64))
+                    .unwrap_or(0);
+                if now - watched < keep_recent {
+                    continue;
+                }
+                all.push((watched, root.clone(), name, p.to_string_lossy().to_string(), size));
+            }
+        }
+        all.sort_by_key(|c| c.0);
+        let total: u64 = per_root.values().sum();
+        let every_low = !space.is_empty() && space.iter().all(|(_, a, t)| *t == 0 || (*a as f64) < (*t as f64) * floor);
+        // Bytes each root must free.
+        let mut need: HashMap<String, u64> = HashMap::new();
+        if every_low || space.len() == 1 {
+            for (root, avail, t) in &space {
+                let target = ((*t as f64) * (floor + 0.04)) as u64;
+                if (*avail as f64) < (*t as f64) * floor {
+                    need.insert(root.clone(), target.saturating_sub(*avail));
+                }
+            }
+        }
+        let mut over_cap = if cap > 0 && total > cap { total - cap * 9 / 10 } else { 0 };
+        let (mut trimmed, mut freed) = (Vec::new(), 0u64);
+        for (_, root, name, path, size) in all {
+            let root_need = need.get(&root).copied().unwrap_or(0);
+            if root_need == 0 && over_cap == 0 {
+                if need.values().all(|n| *n == 0) {
+                    break;
+                }
+                continue;
+            }
+            if std::fs::remove_dir_all(&path).is_err() {
+                continue;
+            }
+            if let Some(n) = need.get_mut(&root) {
+                *n = n.saturating_sub(size);
+            }
+            over_cap = over_cap.saturating_sub(size);
+            freed += size;
+            if let Some(v) = per_root.get_mut(&root) {
+                *v = v.saturating_sub(size);
+            }
+            trimmed.push(name);
+        }
+        video::mark_evicted(&trimmed);
+        crate::storage::invalidate();
+        let roots: Vec<Value> = crate::storage::space().into_iter().map(|(r, a, t)| json!({ "root": r, "available": a, "total": t, "hls_bytes": per_root.get(&r).copied().unwrap_or(0) })).collect();
+        let usage = json!({ "measured_at": now, "roots": roots, "hls_total_bytes": per_root.values().sum::<u64>(), "trimmed": trimmed.len(), "freed_bytes": freed, "cap_bytes": cap, "floor_pct": floor * 100.0 });
+        *HLS_USAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(usage);
+        (!trimmed.is_empty()).then_some((trimmed.len(), freed))
+    })
+    .await
+    .ok()
+    .flatten()?;
+    println!("[nyxframe] hls cache trim: removed {} rendition(s), {} bytes", res.0, res.1);
+    Some(json!({ "trimmed": res.0, "freed_bytes": res.1 }))
+}
+
 async fn expiry_sweep(app: AppRef) -> Option<Value> {
     let rows = app.db.all("UPDATE media_items SET deleted_at=now(), visibility='private' WHERE expires_at IS NOT NULL AND expires_at <= now() AND deleted_at IS NULL RETURNING id", &[]).await;
     (!rows.is_empty()).then(|| {
@@ -737,6 +912,7 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "clip_cleanup", 600, 1800, crate::nocturne::clips::sweep);
     if s.media_warmer_enabled {
         start_media_warmer(app);
+        start_hevc_warmer(app);
     }
     if s.transcode_cleanup_enabled {
         spawn_loop(app, "stale_transcode_cleanup", 60, 1800, stale_cleanup);
@@ -753,6 +929,11 @@ pub fn start(app: &AppRef) {
     if !s.extra_roots.is_empty() {
         spawn_loop(app, "storage_rebalance", 300, 1800, rebalance);
     }
+    // Local AI (localai.rs): captions + transcripts, CLIP embeddings.
+    spawn_loop(app, "auto_captions", 1200, 120, crate::localai::captions_sweep);
+    spawn_loop(app, "clip_embeddings", 300, 900, crate::localai::embed_sweep);
+    // After the first rebalance: keeps the HLS cache under its floor / cap.
+    spawn_loop(app, "hls_cache_trim", 420, 1800, hls_trim);
     // Checks every file on every drive against the database (cleanup.rs).
     if std::env::var("GALLERY_STORAGE_DOCTOR").map(|v| !matches!(v.to_lowercase().as_str(), "false" | "0" | "no")).unwrap_or(true) {
         spawn_loop(app, "storage_doctor", 1800, 21600, crate::cleanup::scheduled);

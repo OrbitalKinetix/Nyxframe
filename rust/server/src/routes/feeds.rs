@@ -55,8 +55,14 @@ pub async fn category(req: Req) -> R<Reply> {
 
 pub async fn user(req: Req) -> R<Reply> {
     let name = strip_xml(&req.p("file"));
-    let u = req.app.db.opt("SELECT id, username, public_profile FROM users WHERE username=$1", &[name.as_str().into()]).await.filter(|u| tobool(u.get("public_profile")));
-    let Some(u) = u else { return Err(not_found("User not found.")) };
+    let found = req.app.db.opt("SELECT id, username, public_profile FROM users WHERE username=$1", &[name.as_str().into()]).await;
+    if found.is_none() {
+        // Feed readers follow a permanent redirect to the renamed user's feed.
+        if let Some(now) = crate::routes::social::renamed_to(&req.app, &name).await {
+            return Ok(Reply::redirect(&format!("/feed/user/{}.xml", urlencoding::encode(&now))).status(301));
+        }
+    }
+    let Some(u) = found.filter(|u| tobool(u.get("public_profile"))) else { return Err(not_found("User not found.")) };
     let un = u.s("username").unwrap_or_default();
     let rows = req.app.db.all(&format!("{SELECT} WHERE {PUBLIC} AND m.user_id=$1 ORDER BY m.created_at DESC LIMIT 50"), &[u.i("id").unwrap_or(0).into()]).await;
     Ok(feed(&req.origin(), &format!("Nyxframe: @{un}"), &format!("Recent public uploads by @{un}"), &format!("/feed/user/{name}.xml"), &rows))

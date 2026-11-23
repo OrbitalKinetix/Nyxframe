@@ -1037,7 +1037,16 @@ async fn load(p: Rc<P>) {
             // Safari: its own HLS, our quality names on top (from the master).
             p.native.set(true);
             let names = match crate::util::get_text(&p.master_url()).await {
-                Some(t) => t.lines().filter(|l| l.starts_with("#EXT-X-STREAM-INF")).filter_map(|l| l.split("NAME=\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_string)).collect(),
+                // Once per name: Safari's master can list a size twice (H.264 + HEVC).
+                Some(t) => {
+                    let mut names: Vec<String> = Vec::new();
+                    for n in t.lines().filter(|l| l.starts_with("#EXT-X-STREAM-INF")).filter_map(|l| l.split("NAME=\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_string)) {
+                        if !names.contains(&n) {
+                            names.push(n);
+                        }
+                    }
+                    names
+                }
                 None => Vec::new(),
             };
             *p.quality_names.borrow_mut() = names;

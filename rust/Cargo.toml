@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["server", "core", "player", "forms", "web"]
+members = ["server", "core", "player", "forms", "web", "ml"]
+# The end-to-end checks drive a real Chromium (chromiumoxide): kept out of
+# the workspace so server / app builds never compile them. Own Cargo.lock.
+exclude = ["e2e"]
 
 [profile.release]
 opt-level = 3

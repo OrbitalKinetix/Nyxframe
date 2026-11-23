@@ -183,7 +183,14 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
     let mut qt = None;
     if !f.q.is_empty() {
         let t = q.bind(f.q.as_str());
-        c.push(format!("(m.text_search @@ plainto_tsquery('english', {t}) OR m.tags ILIKE {})", q.bind(like_escape(&f.q))));
+        // What is said in a video counts too (local Whisper transcripts,
+        // scripts/pg_add_local_ai.sql), once that table exists.
+        let spoken = if req.app.db.table_exists("media_transcripts").await {
+            format!(" OR EXISTS (SELECT 1 FROM media_transcripts tr WHERE tr.media_id = m.id AND tr.text_search @@ plainto_tsquery('simple', {t}))")
+        } else {
+            String::new()
+        };
+        c.push(format!("(m.text_search @@ plainto_tsquery('english', {t}) OR m.tags ILIKE {}{spoken})", q.bind(like_escape(&f.q))));
         qt = Some(t);
     }
     if !f.uploader.is_empty() {
@@ -223,7 +230,19 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
         let tol = f.color_tolerance;
         let byte = |n: usize| format!("get_byte(decode(substring(m.dominant_color from 2), 'hex'), {n})");
         let (r, g, b, t1, t2, t3) = (q.bind(ch(0)), q.bind(ch(2)), q.bind(ch(4)), q.bind(tol), q.bind(tol), q.bind(tol));
-        c.push(format!("m.dominant_color IS NOT NULL AND ABS({} - {r}) <= {t1} AND ABS({} - {g}) <= {t2} AND ABS({} - {b}) <= {t3}", byte(0), byte(1), byte(2)));
+        let dominant = format!("(m.dominant_color IS NOT NULL AND ABS({} - {r}) <= {t1} AND ABS({} - {g}) <= {t2} AND ABS({} - {b}) <= {t3})", byte(0), byte(1), byte(2));
+        // Any colour of the post's palette (nocturne::palette, "#hex:pct,...")
+        // that covers at least 8% of the picture, not only the dominant one.
+        // CASE keeps malformed swatches away from decode().
+        let sw = |n: usize| format!("get_byte(decode(substring(sw from 2 for 6), 'hex'), {n})");
+        let swatch = format!(
+            "(m.palette IS NOT NULL AND m.palette <> '' AND EXISTS (SELECT 1 FROM unnest(string_to_array(m.palette, ',')) AS sw WHERE \
+             CASE WHEN sw ~ '^#[0-9a-fA-F]{{6}}:[0-9]+$' THEN split_part(sw, ':', 2)::int >= 8 AND ABS({} - {r}) <= {t1} AND ABS({} - {g}) <= {t2} AND ABS({} - {b}) <= {t3} ELSE false END))",
+            sw(0),
+            sw(1),
+            sw(2)
+        );
+        c.push(format!("({dominant} OR {swatch})"));
     }
     let (mut order, mut sort) = (order_for(&f.sort).to_string(), f.sort.clone());
     if let Some(t) = qt.filter(|_| f.sort.is_empty() || f.sort == "new") {

@@ -208,9 +208,33 @@ pub async fn public_profile_row(req: &Req, username: &str, viewer: Option<i64>) 
     Some(row)
 }
 
+/// The current username of whoever last held `name` before a rename
+/// (scripts/pg_add_username_history.sql: `resolve_username`). None when
+/// `name` is someone's name now, was never used, or the database lacks the
+/// history function.
+pub async fn renamed_to(app: &crate::app::App, name: &str) -> Option<String> {
+    let name = cut(name.trim(), 40);
+    if name.is_empty() {
+        return None;
+    }
+    app.db
+        .opt("SELECT u.username FROM users u WHERE u.id = resolve_username($1) AND LOWER(u.username) <> LOWER($1)", &[name.into()])
+        .await
+        .and_then(|r| r.s("username"))
+}
+
 async fn visible_profile(req: &Req, viewer: Option<i64>) -> R<Value> {
     let username = crate::http::url_decode(&req.p("username"));
-    let p = public_profile_row(req, &username, viewer).await.ok_or_else(|| Reply::err(404, "User not found."))?;
+    // Old profile links keep working after a rename.
+    let p = match public_profile_row(req, &username, viewer).await {
+        Some(p) => p,
+        None => {
+            let now = renamed_to(&req.app, &username).await.ok_or_else(|| Reply::err(404, "User not found."))?;
+            let mut p = public_profile_row(req, &now, viewer).await.ok_or_else(|| Reply::err(404, "User not found."))?;
+            p["renamed_from"] = json!(username);
+            p
+        }
+    };
     if let Some(v) = viewer {
         if notify::is_blocked_either_way(&req.app, v, p.i("id").unwrap_or(0)).await {
             return Err(Reply::err(404, "User not found."));

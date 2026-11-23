@@ -47,14 +47,65 @@ where
 }
 
 /// Signed-out page cache: public pages are the same for every anonymous
-/// visitor, so the rendered HTML is reused for a few seconds. Anyone with a
-/// session (or an API key) always gets a fresh, personal page.
-static PAGE_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>> = std::sync::LazyLock::new(Default::default);
+/// visitor, so the rendered HTML is reused. Fresh for `ttl`; after that
+/// (or after any write) it is served stale, at once, for up to 10 minutes
+/// while ONE background render replaces it, so signed-out visitors almost
+/// never wait on a cold render (/ took ~90 ms cold, <1 ms cached). Anyone
+/// with a session (or an API key) always gets a fresh, personal page.
+struct CachedPage {
+    at: std::time::Instant,
+    html: String,
+    refreshing: bool,
+    dirty: bool,
+}
+
+static PAGE_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, CachedPage>>> = std::sync::LazyLock::new(Default::default);
+const STALE_MAX: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// After a write anywhere on the site: every cached page re-renders on its
+/// next visit (the visitor still gets the cached copy right away).
+pub fn mark_pages_stale() {
+    for p in PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).values_mut() {
+        p.dirty = true;
+    }
+}
+
+/// A signed-out GET for `path` made by the server itself (background
+/// refreshes, startup warm-up). Keeps the visitor's non-identifying headers
+/// (Host, Accept-Language...) so absolute URLs render the same.
+pub(crate) fn anon_request(app: crate::app::AppRef, path: &str, query: std::collections::HashMap<String, String>, params: std::collections::HashMap<String, String>, headers: &axum::http::HeaderMap) -> Req {
+    let mut headers = headers.clone();
+    for h in ["cookie", "authorization", "sec-purpose", "purpose", "x-moz", "if-none-match"] {
+        headers.remove(h);
+    }
+    Req {
+        app,
+        method: axum::http::Method::GET,
+        path: path.to_string(),
+        query,
+        params,
+        headers,
+        cookies: Default::default(),
+        raw_body: Default::default(),
+        json: json!({}),
+        form: Default::default(),
+        files: vec![],
+        client_ip: "127.0.0.1".into(),
+    }
+}
+
+fn store_page(key: String, html: String, ttl: std::time::Duration) {
+    let mut c = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if c.len() > 500 {
+        c.retain(|_, p| p.at.elapsed() < ttl);
+    }
+    c.insert(key, CachedPage { at: std::time::Instant::now(), html, refreshing: false, dirty: false });
+}
 
 pub async fn anon_cached<F, Fut>(req: Req, ttl_secs: u64, f: F) -> R<Reply>
 where
-    F: FnOnce(Req) -> Fut,
-    Fut: std::future::Future<Output = R<Reply>>,
+    F: Fn(Req) -> Fut + Copy + Send + 'static,
+    Fut: std::future::Future<Output = R<Reply>> + Send + 'static,
 {
     let signed = req.cookies.get(crate::app::SESSION_COOKIE).is_some_and(|c| !c.is_empty()) || req.header("authorization").is_some();
     if signed || req.method != axum::http::Method::GET {
@@ -64,20 +115,51 @@ where
     q.sort();
     let key = format!("{}?{}", req.path, q.join("&"));
     let ttl = std::time::Duration::from_secs(ttl_secs);
-    if let Some((_, html)) = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(at, _)| at.elapsed() < ttl) {
-        return Ok(Reply::html(html.clone()).header("Cache-Control", page_cache_control(&req)));
+    let hit = {
+        let mut c = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        match c.get_mut(&key) {
+            Some(p) if !p.dirty && p.at.elapsed() < ttl => Some((p.html.clone(), "hit", false)),
+            Some(p) if p.at.elapsed() < STALE_MAX => {
+                let start = !p.refreshing;
+                p.refreshing = true;
+                Some((p.html.clone(), "stale", start))
+            }
+            _ => None,
+        }
+    };
+    if let Some((html, how, refresh)) = hit {
+        if refresh {
+            let sub = anon_request(req.app.clone(), &req.path, req.query.clone(), req.params.clone(), &req.headers);
+            let key = key.clone();
+            tokio::spawn(async move {
+                match f(sub).await {
+                    Ok(Reply { status: 200, payload: crate::http::Payload::Html(h), .. }) => store_page(key, h, ttl),
+                    // Gone (deleted post, renamed user...): next visitor renders it.
+                    _ => {
+                        PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    }
+                }
+            });
+        }
+        return Ok(Reply::html(html).header("Cache-Control", page_cache_control(&req)).header("X-Nyx-Cache", how));
     }
     let r = f(req).await?;
     if r.status == 200 {
         if let crate::http::Payload::Html(h) = &r.payload {
-            let mut c = PAGE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-            if c.len() > 500 {
-                c.retain(|_, (at, _)| at.elapsed() < ttl);
-            }
-            c.insert(key, (std::time::Instant::now(), h.clone()));
+            store_page(key, h.clone(), ttl);
         }
     }
-    Ok(r)
+    Ok(r.header("X-Nyx-Cache", "miss"))
+}
+
+/// Renders the busiest signed-out pages once at startup, so the first
+/// visitors after a deploy don't pay for cold renders.
+pub async fn warm_public(app: crate::app::AppRef) {
+    let h = axum::http::HeaderMap::new();
+    let none = std::collections::HashMap::new;
+    let _ = home_c(anon_request(app.clone(), "/", none(), none(), &h)).await;
+    let _ = browse_c(anon_request(app.clone(), "/browse", none(), none(), &h)).await;
+    let _ = trending_c(anon_request(app.clone(), "/trending", none(), none(), &h)).await;
 }
 
 pub async fn home_c(req: Req) -> R<Reply> {
@@ -313,7 +395,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                     a href="/night-gallery" data-no-prefetch { "Night Gallery" }
                     a href="/feed.xml" { "RSS" }
                 }
-                (assets::web_boot())
+                (assets::web_boot_for(assets::needs_members(&req.path)))
             }
         }
     };
@@ -665,6 +747,15 @@ pub async fn watch(req: Req) -> R<Reply> {
                         }
                     }
                     @if tobool(item.get("downloads_enabled")) && !locked { a.btn href=(item.s("download_url").unwrap_or_default()) { (icon("download")) "Download" } }
+                    // iPhone / iPad only (the page module shows it there): the
+                    // app's nyxframe:// link, keeping a clip's ?t= / party code.
+                    @let app_link = {
+                        let mut l = format!("nyxframe://media/{id}");
+                        let q: Vec<String> = ["t", "end", "party"].iter().filter_map(|k| req.q(k).filter(|v| !v.is_empty()).map(|v| format!("{k}={}", urlencoding::encode(&v)))).collect();
+                        if !q.is_empty() { l.push('?'); l.push_str(&q.join("&")); }
+                        l
+                    };
+                    a.btn.open-app href=(app_link) hidden data-no-prefetch { (icon("play")) "Open in app" }
                     @if !locked { @if let Some(link) = image_link(&item) {
                         button.iconbtn data-copy-image=(link) title="Copy image link (for backgrounds, banners and avatars on other sites)" aria-label="Copy image link" { (icon("link")) }
                     } }
@@ -989,6 +1080,14 @@ pub async fn search(req: Req) -> R<Reply> {
             (sort_chips(&req, user.as_ref()))
             (grid(&rows))
             (pager(&req, offset, limit, rows.len()))
+            // Search by meaning (localai.rs): filled in by the page module
+            // from /api/search/meaning, so the words results never wait on it.
+            @if !q.trim().is_empty() && offset == 0 && crate::localai::search_ready() {
+                section.meaning #meaning data-q=(q.trim()) hidden {
+                    div.page-head { div.grow { h2 { (icon("sparkle")) " By what's in the picture" } p { "Posts that look like “" (q.trim()) "”, even without those words." } } }
+                    div.grid #meaning-grid {}
+                }
+            }
         }
     };
     Ok(layout(&req, user.as_ref(), "search", Head { title: heading.clone(), description: None, image: None }, body))
@@ -1015,7 +1114,15 @@ pub async fn profile(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
     let viewer = user.as_ref().map(uid);
     let username = crate::http::url_decode(&req.p("username"));
-    let Some(p) = crate::routes::social::public_profile_row(&req, &username, viewer).await else { return not_found(&req).await };
+    let Some(p) = crate::routes::social::public_profile_row(&req, &username, viewer).await else {
+        // A former name: send old links and bookmarks to the current one.
+        if let Some(now) = crate::routes::social::renamed_to(&req.app, &username).await {
+            let qs: Vec<String> = req.query.iter().map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v))).collect();
+            let to = format!("/users/{}{}", urlencoding::encode(&now), if qs.is_empty() { String::new() } else { format!("?{}", qs.join("&")) });
+            return Ok(Reply::redirect(&to).status(301));
+        }
+        return not_found(&req).await;
+    };
     if let Some(v) = viewer {
         if crate::routes::notify::is_blocked_either_way(&req.app, v, p.i("id").unwrap_or(0)).await {
             return not_found(&req).await;

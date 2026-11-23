@@ -1,7 +1,7 @@
 # web (nyxframe-web) — to do
 
 The website's whole browser side in Rust: WebAssembly + web-sys, built with `sh web/build.sh` from `rust/`
-in the builder image (output: `server/static/web/`, embedded by the server). Updated 2026-11-16.
+in the builder image (output: `server/static/web/`, embedded by the server). Updated 2026-11-22.
 
 ## Done — port of the legacy JS (2026-11-16)
 All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) plus the `player-web` and
@@ -24,10 +24,17 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
 ## Size
 - 937 KB raw / 356 KB gzip (fat LTO, 1 codegen unit, panic=abort, opt-level z, no name section). Spread over ~9.7k
   functions (closures); no single hotspot. wasm-opt -Oz: smaller raw but 2% bigger gzipped (not used).
-- [ ] Possible: split the signed-in pages (upload, studio, settings, admin, playlists, messages ≈ 25-30%) into a
-      second module loaded only on those pages; `select::set_exclude` would then need to live on the element (JS
-      property) since two instances don't share memory.
+- [x] Split (2026-11-22): feature `members` gates the six signed-in page modules; `build.sh` builds the crate twice
+      (nyxframe_web = full, nyxframe_web_public = without). Only one module ever loads per page, so
+      `select::set_exclude` needed no change. [ ] Measure both sizes after the first build
 
 ## Exceptions (browsers require JS)
 - `static/public/service-worker.js` (push notifications): a service worker's entry must be a script file.
 - The wasm-bindgen generated loader + the one-line `boot` call.
+
+## 2026-11-22
+- [x] `<html data-nyx-boot="full|public">` set after boot (e2e harness waits for it)
+- [x] Party: reconnects itself after EventSource gives up (server restart), backoff to 15 s
+- [x] /search "By what's in the picture" (`app::meaning`, from /api/search/meaning), "Open in app" shown on iOS only
+- [x] Admin: Speed tab, drives + HLS cache + quarantine (restore / delete) in Storage
+- [x] Safari quality menu: one entry per name (HEVC rungs repeat sizes)
