@@ -353,5 +353,5 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
       BackgroundMusicService / TVBackgroundMusic are thin wrappers keeping their API
 - [x] Pop-up cards (`web/src/notify.rs`), bell restyle, player mark — deployed 2026-11-22
 - [x] Tests: player 41, core 19 (3 engine tests), Swift call check against generated bindings
-- [ ] Deploy + e2e (mark, music card, soft navigation checks added) + iOS release
-- [ ] Watch the first `music_migrate` pass (log) and listen for level/crossfade quality
+- [x] Deployed 2026-11-23, e2e 22/22, iOS/tvOS v1.58.0 released (AltStore source updated by hand: the release step hit a rebase conflict)
+- [x] `music_migrate`: both tracks moved to files (-13.9 and -15.6 LUFS in, -16 out); [ ] listen for crossfade quality
