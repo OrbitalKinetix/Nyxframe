@@ -152,7 +152,8 @@ async fn home(ctx: &Ctx) -> Check {
     ensure(timing.contains("app;dur=") && timing.contains("db;dur="), format!("Server-Timing missing or odd: {timing:?}"))?;
     let enc = header(&r, "content-encoding");
     ensure(enc == "br" || enc == "gzip", format!("page not compressed (content-encoding {enc:?})"))?;
-    let html = r.text().await.map_err(|e| e.to_string())?;
+    // The client doesn't decompress: read the markup uncompressed.
+    let html = get(ctx, "/", &[]).await?.text().await.map_err(|e| e.to_string())?;
     ensure(html.contains("nyxframe_web_public.js"), "home page doesn't load the public module")?;
     ensure(!html.contains("/nyxframe_web.js?"), "home page loads the full module")?;
     Ok(format!("{enc}; {timing}"))
@@ -244,11 +245,9 @@ async fn launch() -> Result<(Browser, tokio::task::JoinHandle<()>), String> {
     }
     let (browser, mut handler) = Browser::launch(cfg.build()?).await.map_err(|e| format!("launch: {e}"))?;
     let task = tokio::spawn(async move {
-        while let Some(ev) = handler.next().await {
-            if ev.is_err() {
-                break;
-            }
-        }
+        // Newer Chromium sends CDP messages this chromiumoxide can't parse:
+        // those arrive as errors here and must not stop the loop.
+        while handler.next().await.is_some() {}
     });
     Ok((browser, task))
 }
