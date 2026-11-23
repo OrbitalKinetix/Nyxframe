@@ -115,6 +115,7 @@ private struct PlayerStage: View {
                     pipController = AVPictureInPictureController(playerLayer: layer)
                 }
             }
+            NyxPlayerMark(scale: fullscreen ? 1.2 : 1)
             // Taps: show/hide controls. Double taps on the sides skip.
             // Press and hold anywhere: 2x until you let go.
             HStack(spacing: 0) {

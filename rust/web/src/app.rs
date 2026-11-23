@@ -156,32 +156,103 @@ fn note_text(n: &Value) -> (String, String) {
     (format!("{who} {what}"), href)
 }
 
+thread_local! {
+    /// Unread counts at the last poll (None until the first one this page).
+    static LAST_UNREAD: Cell<Option<(i64, i64)>> = const { Cell::new(None) };
+}
+
 pub fn refresh_dots() {
     if !signed_in() {
         return;
     }
     spawn(async {
+        let mut notes = None;
+        let mut msgs = None;
         if let Ok(c) = get("/api/notifications/unread-count").await {
+            let n = id(&c, "unread_count");
+            notes = Some(n);
             if let Some(d) = q("#bell-dot") {
-                let n = id(&c, "unread_count");
                 set_hidden(&d, n == 0);
                 text(&d, &if n > 9 { "9+".into() } else if n > 0 { n.to_string() } else { String::new() });
             }
         }
         if let Ok(t) = get("/api/messages/threads").await {
             let n: i64 = arr(&t["threads"]).iter().map(|x| id(x, "unread_count")).sum();
+            msgs = Some(n);
             if let Some(d) = q("#msg-dot") {
                 set_hidden(&d, n == 0);
                 text(&d, &if n > 9 { "9+".into() } else if n > 0 { n.to_string() } else { String::new() });
             }
         }
+        let (Some(n), Some(m)) = (notes, msgs) else { return };
+        let before = LAST_UNREAD.with(|l| l.replace(Some((n, m))));
+        if n > 0 {
+            pop_new_notes().await;
+        }
+        if let Some((_, m0)) = before {
+            if m > m0 && page() != "messages" {
+                crate::notify::pop(crate::notify::Pop {
+                    art: crate::notify::mark_art(),
+                    kicker: "Messages".into(),
+                    title: if m - m0 == 1 { "New message".into() } else { format!("{} new messages", m - m0) },
+                    body: "Open Messages to read and reply.".into(),
+                    href: Some("/messages".into()),
+                    key: Some("messages".into()),
+                    ..Default::default()
+                });
+            }
+        }
     });
+}
+
+/// Pops a card for every notification newer than the last one seen in this
+/// browser (the very first look only remembers where things stand).
+async fn pop_new_notes() {
+    let Ok(d) = get("/api/notifications?limit=5").await else { return };
+    let list = arr(&d["notifications"]);
+    let newest = list.iter().map(|n| id(n, "id")).max().unwrap_or(0);
+    let seen: Option<i64> = store_get("nyx.note.last").and_then(|v| v.parse().ok());
+    store_set("nyx.note.last", &newest.max(seen.unwrap_or(0)).to_string());
+    let Some(seen) = seen else { return };
+    let fresh: Vec<&Value> = list.iter().filter(|n| id(n, "id") > seen && n["read_at"].is_null()).collect();
+    if fresh.is_empty() {
+        return;
+    }
+    if let Some(b) = q(".menu.bell") {
+        class(&b, "ring", true);
+        let b2 = b.clone();
+        after(1400, move || class(&b2, "ring", false));
+    }
+    for n in fresh.into_iter().take(3).rev() {
+        let (t, href) = note_text(n);
+        let who = n["actor_display_name"].as_str().filter(|x| !x.is_empty()).or(n["actor_username"].as_str()).unwrap_or("");
+        let art = if id(n, "media_id") > 0 {
+            format!(r#"<img src="/api/media/{}/thumb?w=160" alt="">"#, id(n, "media_id"))
+        } else if id(n, "actor_id") > 0 {
+            format!(r#"<div class="nx-art nx-art-face"><span>{}</span><i style="background-image:url('/api/users/{}/avatar')"></i></div>"#, esc(&initials(who)), id(n, "actor_id"))
+        } else {
+            crate::notify::mark_art()
+        };
+        crate::notify::pop(crate::notify::Pop {
+            art,
+            kicker: "Notification".into(),
+            title: t,
+            body: s(n, "preview").chars().take(90).collect(),
+            href: Some(href),
+            ..Default::default()
+        });
+    }
 }
 
 fn bell() {
     if signed_in() {
         refresh_dots();
-        every(60_000, || {
+        every(30_000, || {
+            if !document_hidden() {
+                refresh_dots();
+            }
+        });
+        on(&doc(), "visibilitychange", |_| {
             if !document_hidden() {
                 refresh_dots();
             }

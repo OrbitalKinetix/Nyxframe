@@ -27,6 +27,9 @@ struct M {
     current: Cell<Option<usize>>,
     fade: Cell<i32>,
     waiting: Cell<bool>,
+    /// The track the last "Now playing" card was for (one card per track;
+    /// the track carried over from the previous page gets none).
+    announced: Cell<Option<usize>>,
 }
 
 fn pref_muted() -> bool {
@@ -103,6 +106,42 @@ fn play(m: &Rc<M>, index: usize, at: f64) {
     paint(m);
 }
 
+/// "Now playing" card for the current track (once per track, never while
+/// muted), with Skip and Mute.
+fn announce(m: &Rc<M>) {
+    let Some(i) = m.current.get() else { return };
+    if m.muted.get() || m.announced.get() == Some(i) {
+        return;
+    }
+    m.announced.set(Some(i));
+    let title = s(&m.tracks[i], "title").to_string();
+    let (skip, mute) = (m.clone(), m.clone());
+    crate::notify::pop(crate::notify::Pop {
+        art: crate::notify::track_art(&title),
+        kicker: "Now playing".into(),
+        title: if title.is_empty() { "Background music".into() } else { title },
+        body: format!("Nyxframe background music · {} tracks", m.tracks.len()),
+        actions: vec![
+            ("Skip".into(), std::rc::Rc::new(move || next(&skip)) as std::rc::Rc<dyn Fn()>),
+            ("Mute".into(), std::rc::Rc::new(move || set_muted(&mute, true))),
+        ],
+        key: Some("music".into()),
+        ms: 6000,
+        ..Default::default()
+    });
+}
+
+fn set_muted(m: &Rc<M>, muted: bool) {
+    m.muted.set(muted);
+    store_set("nyx.player.music.muted", if muted { "true" } else { "false" });
+    if muted {
+        let _ = m.audio.pause();
+    } else {
+        let _ = m.audio.play();
+    }
+    paint(m);
+}
+
 fn next(m: &Rc<M>) {
     let i = m.queue.borrow_mut().next();
     if let Some(i) = i {
@@ -140,6 +179,7 @@ pub async fn start() {
         current: Cell::new(None),
         fade: Cell::new(0),
         waiting: Cell::new(false),
+        announced: Cell::new(None),
     });
     {
         let m2 = m.clone();
@@ -156,19 +196,18 @@ pub async fn start() {
         let m2 = m.clone();
         on(&m.audio, ev, move |_| paint(&m2));
     }
+    // A card when a new track actually starts playing (autoplay, after the
+    // first click, or on track change).
+    {
+        let m2 = m.clone();
+        on(&m.audio, "playing", move |_| announce(&m2));
+    }
     {
         let m2 = m.clone();
         on(&m.btn, "click", move |e| {
             e.stop_propagation();
             let muted = !m2.muted.get();
-            m2.muted.set(muted);
-            store_set("nyx.player.music.muted", if muted { "true" } else { "false" });
-            if muted {
-                let _ = m2.audio.pause();
-            } else {
-                let _ = m2.audio.play();
-            }
-            paint(&m2);
+            set_muted(&m2, muted);
         });
     }
     // Duck under any video that plays with sound.
@@ -189,6 +228,7 @@ pub async fn start() {
     let at = m.tracks.iter().position(|t| t["id"] == saved["id"] && !saved["id"].is_null());
     match at {
         Some(i) => {
+            m.announced.set(Some(i));
             m.queue.borrow_mut().start_at(i);
             play(&m, i, saved["t"].as_f64().unwrap_or(0.0));
         }
