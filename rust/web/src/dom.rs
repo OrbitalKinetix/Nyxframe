@@ -46,6 +46,7 @@ pub fn on(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnMut(Event) + 'static)
 fn on_dyn(t: &EventTarget, ev: &str, f: Box<dyn FnMut(Event)>, capture: bool) {
     let c = Closure::wrap(f);
     let _ = t.add_event_listener_with_callback_and_bool(ev, c.as_ref().unchecked_ref(), capture);
+    track_listener(t, ev, c.as_ref(), capture);
     c.forget();
 }
 
@@ -55,7 +56,103 @@ fn listen_opts(t: &EventTarget, ev: &str, f: Box<dyn FnMut(Event)>, opts: &js_sy
     if let Some(add) = add {
         let _ = add.call3(t, &ev.into(), c.as_ref(), opts);
     }
+    track_listener(t, ev, c.as_ref(), false);
     c.forget();
+}
+
+// ---- page lifetime (soft navigation, nav.rs) ----------------------------------------------
+// The site swaps pages without reloading (so background music never stops).
+// Everything a page wires up on objects that outlive it (window, document,
+// <html>, <body>) and every timer is recorded here and undone by
+// `leave_page`; listeners on the page's own elements go with the elements.
+// Things meant to last across pages (music, navigation, pop-up cards) use
+// the `*_keep` helpers or run inside `keep`.
+
+struct Tracked {
+    target: EventTarget,
+    ev: String,
+    f: js_sys::Function,
+    capture: bool,
+}
+
+thread_local! {
+    static KEEP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static PAGE_LISTENERS: std::cell::RefCell<Vec<Tracked>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PAGE_INTERVALS: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PAGE_TIMEOUTS: std::cell::RefCell<std::collections::HashSet<i32>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static LEAVE_HOOKS: std::cell::RefCell<Vec<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn keeping() -> bool {
+    KEEP.with(|k| k.get() > 0)
+}
+
+/// Runs `f` with everything it registers kept across soft navigations.
+pub fn keep<R>(f: impl FnOnce() -> R) -> R {
+    KEEP.with(|k| k.set(k.get() + 1));
+    let r = f();
+    KEEP.with(|k| k.set(k.get() - 1));
+    r
+}
+
+fn page_global(t: &EventTarget) -> bool {
+    let v: &JsValue = t.as_ref();
+    let d = doc();
+    *v == JsValue::from(win()) || *v == JsValue::from(d.clone()) || d.document_element().is_some_and(|e| *v == JsValue::from(e)) || d.body().is_some_and(|b| *v == JsValue::from(b))
+}
+
+fn track_listener(t: &EventTarget, ev: &str, f: &JsValue, capture: bool) {
+    if keeping() || !page_global(t) {
+        return;
+    }
+    if let Some(f) = f.dyn_ref::<js_sys::Function>() {
+        PAGE_LISTENERS.with(|l| l.borrow_mut().push(Tracked { target: t.clone(), ev: ev.to_string(), f: f.clone(), capture }));
+    }
+}
+
+/// Runs `f` when the page is left by a soft navigation (close streams...).
+pub fn on_leave(f: impl FnOnce() + 'static) {
+    if !keeping() {
+        LEAVE_HOOKS.with(|h| h.borrow_mut().push(Box::new(f)));
+    }
+}
+
+/// Undoes the current page's wiring before the next page is swapped in.
+pub fn leave_page() {
+    let hooks: Vec<Box<dyn FnOnce()>> = LEAVE_HOOKS.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    for f in hooks {
+        f();
+    }
+    for t in PAGE_LISTENERS.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        let _ = t.target.remove_event_listener_with_callback_and_bool(&t.ev, &t.f, t.capture);
+    }
+    for h in PAGE_INTERVALS.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        win().clear_interval_with_handle(h);
+    }
+    for h in PAGE_TIMEOUTS.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        win().clear_timeout_with_handle(h);
+    }
+}
+
+/// `on` that lasts across soft navigations.
+#[allow(dead_code)]
+pub fn on_keep(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnMut(Event) + 'static) {
+    keep(|| on(t, ev, f));
+}
+
+/// `on_capture` that lasts across soft navigations.
+pub fn on_capture_keep(t: &impl AsRef<EventTarget>, ev: &str, f: impl FnMut(Event) + 'static) {
+    keep(|| on_capture(t, ev, f));
+}
+
+/// `every_handle` that lasts across soft navigations.
+pub fn every_keep(ms: i32, f: impl FnMut() + 'static) -> i32 {
+    keep(|| every_handle(ms, f))
+}
+
+/// `after` that lasts across soft navigations.
+pub fn after_keep(ms: i32, f: impl FnOnce() + 'static) -> i32 {
+    keep(|| after(ms, f))
 }
 
 /// A capture-phase listener for the page's lifetime.
@@ -96,6 +193,9 @@ fn every_dyn(ms: i32, f: Box<dyn FnMut()>) -> i32 {
     let c = Closure::wrap(f);
     let h = win().set_interval_with_callback_and_timeout_and_arguments_0(c.as_ref().unchecked_ref(), ms).unwrap_or(0);
     c.forget();
+    if !keeping() {
+        PAGE_INTERVALS.with(|l| l.borrow_mut().push(h));
+    }
     h
 }
 
@@ -109,8 +209,21 @@ pub fn after(ms: i32, f: impl FnOnce() + 'static) -> i32 {
 }
 
 fn after_dyn(ms: i32, f: Box<dyn FnOnce()>) -> i32 {
-    let c = Closure::once_into_js(f);
-    win().set_timeout_with_callback_and_timeout_and_arguments_0(c.unchecked_ref(), ms).unwrap_or(0)
+    if keeping() {
+        let c = Closure::once_into_js(f);
+        return win().set_timeout_with_callback_and_timeout_and_arguments_0(c.unchecked_ref(), ms).unwrap_or(0);
+    }
+    // Page timeouts are forgotten once they fire (so the set stays small).
+    let slot = std::rc::Rc::new(std::cell::Cell::new(0));
+    let s2 = slot.clone();
+    let c = Closure::once_into_js(Box::new(move || {
+        PAGE_TIMEOUTS.with(|l| l.borrow_mut().remove(&s2.get()));
+        f();
+    }) as Box<dyn FnOnce()>);
+    let h = win().set_timeout_with_callback_and_timeout_and_arguments_0(c.unchecked_ref(), ms).unwrap_or(0);
+    slot.set(h);
+    PAGE_TIMEOUTS.with(|l| l.borrow_mut().insert(h));
+    h
 }
 
 pub fn cancel(handle: i32) {

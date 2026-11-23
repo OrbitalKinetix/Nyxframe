@@ -97,21 +97,142 @@ async fn load_reports(a: Rc<A>) -> Result<(), ApiErr> {
     Ok(())
 }
 
+/// Admin > Music: tracks (art, title, artist, stations, on/off, trims,
+/// volume, order, stats, preview), stations, uploads and link imports.
 async fn load_music() -> Result<(), ApiErr> {
     let d = get("/api/admin/background-music").await?;
     let tracks = arr(&d["tracks"]);
-    if let Some(bx) = q("#admin-music") {
-        bx.set_inner_html(&format!(
-            r#"<p class="dim">{} of {} tracks</p>{}"#,
-            tracks.len(),
-            id(&d, "max_tracks"),
-            tracks
-                .iter()
-                .map(|t| format!(r#"<div class="li"><b>{}</b><audio controls preload="none" src="/api/background-music/{}/file"></audio><span class="grow"></span><button class="iconbtn" data-music-delete="{}" aria-label="Delete">✕</button></div>"#, esc(s(t, "title")), id(t, "id"), id(t, "id")))
-                .collect::<String>()
-        ));
+    let stations = arr(&d["stations"]);
+    let Some(bx) = q("#admin-music") else { return Ok(()) };
+    if !truthy(&d["migrated"]) {
+        bx.set_inner_html(r#"<p class="pill bad">Apply scripts/pg_music_overhaul.sql to manage stations, trims and imports.</p>"#);
+        return Ok(());
     }
+    let listening = &d["listening"];
+    let st_rows: String = stations
+        .iter()
+        .map(|st| {
+            let slug = s(st, "slug");
+            format!(
+                r#"<div class="mstation" data-station="{slug}"><input type="color" value="{}" aria-label="Colour"><input class="mname" value="{}" aria-label="Name"><input class="mdesc" value="{}" placeholder="Description"><label><input type="checkbox" class="men"{}> On</label><span class="dim">{} listening</span><button class="btn sm" data-station-save="{slug}">Save</button></div>"#,
+                esc(s(st, "color")),
+                esc(s(st, "name")),
+                esc(s(st, "description")),
+                if truthy(&st["enabled"]) { " checked" } else { "" },
+                id(listening, slug)
+            )
+        })
+        .collect();
+    let rows: String = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let tid = id(t, "id");
+            let on_st: Vec<String> = arr(&t["stations"]).iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let checks: String = stations.iter().map(|st| format!(r#"<label class="mchk"><input type="checkbox" value="{}"{}>{}</label>"#, esc(s(st, "slug")), if on_st.iter().any(|x| x == s(st, "slug")) { " checked" } else { "" }, esc(s(st, "name")))).collect();
+            let art = t["art_url"].as_str().map(|u| format!(r#"<img src="{}" alt="">"#, esc(u))).unwrap_or_else(|| crate::notify::track_art(s(t, "title")));
+            let dur = n(t, "duration_seconds");
+            format!(
+                r#"<div class="mtrack{}" data-track="{tid}">
+                  <div class="mart">{art}</div>
+                  <div class="mmain">
+                    <div class="mline"><input class="mtitle" value="{}" aria-label="Title"><input class="martist" value="{}" placeholder="Artist" aria-label="Artist"><label class="mon"><input type="checkbox" class="menabled"{}> Plays</label></div>
+                    <div class="mline">{checks}</div>
+                    <div class="mline small"><label>Start <input type="number" class="mts" min="0" step="0.5" value="{}"></label><label>End <input type="number" class="mte" min="0" step="0.5" value="{}" title="0 = to the end"></label><label>Volume <input type="number" class="mvol" min="-12" max="6" step="0.5" value="{}"> dB</label>
+                      <span class="dim">{} · {} · ▶ {} · skips {}%{}</span></div>
+                    <audio controls preload="none" src="{}"></audio>
+                  </div>
+                  <div class="macts"><button class="iconbtn" data-move="-1" aria-label="Up"{}>↑</button><button class="iconbtn" data-move="1" aria-label="Down"{}>↓</button><button class="btn sm" data-track-save>Save</button><button class="btn sm" data-reprocess title="Convert again from the upload">Redo</button><button class="iconbtn" data-music-delete="{tid}" aria-label="Delete">✕</button></div>
+                </div>"#,
+                if truthy(&t["processing"]) { " processing" } else { "" },
+                esc(s(t, "title")),
+                esc(s(t, "artist")),
+                if truthy(&t["enabled"]) { " checked" } else { "" },
+                n(t, "trim_start"),
+                n(t, "trim_end"),
+                n(t, "volume_db"),
+                if truthy(&t["processing"]) { "converting…".to_string() } else if dur > 0.0 { format!("{}:{:02}", dur as i64 / 60, dur as i64 % 60) } else { "–".into() },
+                t["loudness_lufs"].as_f64().map(|l| format!("{l:.0} LUFS → -16")).unwrap_or_else(|| "not measured".into()),
+                compact(n(t, "plays")),
+                n(t, "skip_rate"),
+                t["source_url"].as_str().map(|u| format!(r#" · <a href="{}" target="_blank" rel="noopener">source</a>"#, esc(u))).unwrap_or_default(),
+                esc(s(t, "url")),
+                if i == 0 { " disabled" } else { "" },
+                if i + 1 == tracks.len() { " disabled" } else { "" },
+            )
+        })
+        .collect();
+    bx.set_inner_html(&format!(
+        r#"<h3>Stations</h3><p class="dim">Listeners pick a station in the player; "Night" plays on its own from 22:00 for anyone on Auto.</p><div class="mstations">{st_rows}</div>
+        <h3>Tracks <span class="dim">{} of {}</span></h3><p class="dim">Every track is converted to AAC and levelled to -16 LUFS, so none is louder than the next. Trims and volume apply right away; no re-conversion.</p><div class="mtracks">{}</div>"#,
+        tracks.len(),
+        id(&d, "max_tracks"),
+        if rows.is_empty() { r#"<div class="empty small">No tracks yet.</div>"#.to_string() } else { rows }
+    ));
     Ok(())
+}
+
+/// Saves one track row from its inputs.
+fn track_payload(row: &Element) -> Value {
+    let v = |sel: &str| qin(row, sel).map(|e| value(&e)).unwrap_or_default();
+    let num = |sel: &str| v(sel).parse::<f64>().unwrap_or(0.0);
+    let stations: Vec<String> = qall_in(row, ".mchk input").iter().filter(|c| checked(c)).map(value).collect();
+    json!({
+        "title": v(".mtitle"), "artist": v(".martist"), "enabled": qin(row, ".menabled").is_some_and(|c| checked(&c)),
+        "stations": stations, "trim_start": num(".mts"), "trim_end": num(".mte"), "volume_db": num(".mvol"),
+    })
+}
+
+/// Clicks in Admin > Music (delegated from the admin page).
+fn music_click(e: &web_sys::Event) -> bool {
+    let row = closest(e, "[data-track]");
+    let tid = row.as_ref().and_then(|r| data(r, "track")).unwrap_or_default();
+    if let (Some(_), Some(r)) = (closest(e, "[data-track-save]"), row.clone()) {
+        let body = track_payload(&r);
+        guard(async move {
+            patch(&format!("/api/admin/background-music/{tid}"), body).await?;
+            toast_kind("Saved.", "good");
+            Ok(())
+        });
+        return true;
+    }
+    if closest(e, "[data-reprocess]").is_some() {
+        guard(async move {
+            post(&format!("/api/admin/background-music/{tid}/reprocess"), json!({})).await?;
+            toast_kind("Converting again…", "good");
+            load_music().await
+        });
+        return true;
+    }
+    if let (Some(b), Some(r)) = (closest(e, "[data-move]"), row) {
+        let dir: i32 = data(&b, "move").and_then(|d| d.parse().ok()).unwrap_or(0);
+        let mut ids: Vec<i64> = qall("[data-track]").iter().filter_map(|x| data(x, "track")?.parse().ok()).collect();
+        let me: i64 = data(&r, "track").and_then(|x| x.parse().ok()).unwrap_or(0);
+        if let Some(i) = ids.iter().position(|x| *x == me) {
+            let j = i as i32 + dir;
+            if j >= 0 && (j as usize) < ids.len() {
+                ids.swap(i, j as usize);
+                guard(async move {
+                    post("/api/admin/background-music/reorder", json!({ "ids": ids })).await?;
+                    load_music().await
+                });
+            }
+        }
+        return true;
+    }
+    if let Some(b) = closest(e, "[data-station-save]") {
+        let slug = data(&b, "station-save").unwrap_or_default();
+        let Some(r) = b.closest(".mstation").ok().flatten() else { return true };
+        let v = |sel: &str| qin(&r, sel).map(|e| value(&e)).unwrap_or_default();
+        let body = json!({ "name": v(".mname"), "description": v(".mdesc"), "color": v("input[type=color]"), "enabled": qin(&r, ".men").is_some_and(|c| checked(&c)) });
+        guard(async move {
+            patch(&format!("/api/admin/music-stations/{slug}"), body).await?;
+            toast_kind("Station saved.", "good");
+            Ok(())
+        });
+        return true;
+    }
+    false
 }
 
 fn render_doctor(doc_el: &Element, r: &Value, running: bool) {
@@ -529,6 +650,9 @@ pub fn start() {
                 });
                 return;
             }
+            if music_click(&e) {
+                return;
+            }
             if let Some(md) = closest(&e, "[data-music-delete]") {
                 if !confirm("Remove this track?") {
                     return;
@@ -576,7 +700,8 @@ pub fn start() {
                             reload();
                         }
                         "music-import" => {
-                            post("/api/admin/background-music/import-playlist", json!({ "url": fval(&f, "url") })).await?;
+                            let d = post("/api/admin/background-music/import", json!({ "url": fval(&f, "url"), "mode": fval(&f, "mode"), "count": fval(&f, "count").parse::<i64>().unwrap_or(10) })).await?;
+                            toast_kind(&format!("Importing {} track(s); they appear as they finish.", id(&d, "requested")), "good");
                             load_music().await?;
                         }
                         "tag-rename" => {
@@ -625,7 +750,7 @@ pub fn start() {
                 let title = name.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(name);
                 let _ = fd.append_with_str("title", &title);
                 post_form("/api/admin/background-music", fd).await?;
-                toast_kind("Track added.", "good");
+                toast_kind("Track added; converting it now.", "good");
                 load_music().await
             });
         });

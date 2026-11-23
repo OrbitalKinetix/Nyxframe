@@ -620,7 +620,7 @@ impl PipeTiming for (Response, (u64, u32)) {
 /// diagnostics, parties, push, sign-in) leave cached pages alone.
 fn changes_pages(path: &str) -> bool {
     const QUIET: &[&str] = &["/viewing", "/view", "/heat", "/watch-progress", "/diagnostics/", "/read", "/read-all"];
-    const QUIET_PREFIX: &[&str] = &["/api/parties", "/api/push/", "/api/auth/", "/api/media/upload/chunk", "/api/media/upload/init", "/api/media/upload/diagnostics", "/api/notifications", "/api/messages", "/api/threads", "/api/me/2fa", "/api/media/analyze", "/api/search/visual", "/api/media/source-thumbnail"];
+    const QUIET_PREFIX: &[&str] = &["/api/parties", "/api/background-music/", "/api/me/music", "/api/push/", "/api/auth/", "/api/media/upload/chunk", "/api/media/upload/init", "/api/media/upload/diagnostics", "/api/notifications", "/api/messages", "/api/threads", "/api/me/2fa", "/api/media/analyze", "/api/search/visual", "/api/media/source-thumbnail"];
     !QUIET.iter().any(|q| path.ends_with(q) || (q.ends_with('/') && path.contains(q))) && !QUIET_PREFIX.iter().any(|p| path.starts_with(p))
 }
 

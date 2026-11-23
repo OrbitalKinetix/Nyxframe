@@ -101,6 +101,9 @@ struct SettingsView: View {
                             get: { !backgroundMusic.isMuted },
                             set: { _ in backgroundMusic.toggleMuted() }
                         ))
+                        NavigationLink { MusicPanelView() } label: {
+                            Label("Music player, stations & sleep timer", systemImage: "music.note.list")
+                        }
                     }
                 } header: { NyxFormHeader(title: "Playback & Previews") }
 

@@ -328,3 +328,30 @@ Playlist imports (server/src/playlists.rs, /upload/playlists, /api/playlists*)
 - [x] Notifications to the importer per pass ("Vol 1: 3 new videos posted, 1 video failed"), kind playlist_import, push too; can be turned off
 - [x] Per-video: Next (front of queue), Skip, Retry/Import; queue order = priority, attempts, age
 - [x] Website + iPhone (core: restore/delete-forever/check-all/item actions + new settings fields)
+
+## 2026-11-22/23 — background music overhaul (all 15 ideas) + pop-up cards + player mark
+DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations, music_prefs, music_hidden).
+- [x] 1. Files, not BYTEA: `<drive>/_music/<id>/{orig.*, track.m4a, art.webp}`; `music_migrate` job moves old rows out
+      and clears `content`; versioned URLs, ranges, immutable caching (`server/src/music.rs`)
+- [x] 2. Loudness: two-pass ffmpeg loudnorm to -16 LUFS at upload/import (LUFS measured + shown in admin)
+- [x] 3. Crossfade: equal-power, 6 s (web: two `<audio>` decks; apps: two AVPlayers driven by the core engine)
+- [x] 4. Soft navigation (web `nav.rs`): pages swap without reloads; `dom.rs` records page-level listeners/timers and
+      `leave_page` undoes them; persistent nodes (music button/panel, cards); full loads for module changes,
+      Night Gallery, embeds, parties, API/feeds; Back/Forward soft too
+- [x] 5. Stations (chill/night/focus/hype, admin editable); Auto = Night 22:00–06:00
+- [x] 6. Metadata + cover art from tags / import thumbnails
+- [x] 7. Now Playing panel (web: music button opens it; iPhone: Settings > Music; TV: Account > Background music)
+- [x] 8. Media Session (web) and lock screen / Control Center (iPhone) while no video owns them
+- [x] 9. Settings follow the account (`/api/me/music`), local when signed out
+- [x] 10. Fade under any audible media; pause after 5 min hidden/backgrounded, resume with a fade
+- [x] 11. Radio mode: `nyxframe_player::music::radio_position` (same schedule everywhere) + "N listening"
+- [x] 12. Beat glow (Web Audio analyser → `--beat`, `nyx-beat`), Night Gallery steps on the beat
+- [x] 13. Admin: stations, rename/artist, on/off, stations per track, trims, volume dB, order, stats, reprocess,
+      import single link or playlist (yt-dlp from PATH; the old path was wrong inside the container)
+- [x] 14. "Never play this for me" (account / browser), sleep timer (web, iPhone, TV)
+- [x] 15. Apps: `core/src/music.rs` MusicEngine (UniFFI) owns all logic; Swift `NyxMusic.swift` only plays;
+      BackgroundMusicService / TVBackgroundMusic are thin wrappers keeping their API
+- [x] Pop-up cards (`web/src/notify.rs`), bell restyle, player mark — deployed 2026-11-22
+- [x] Tests: player 41, core 19 (3 engine tests), Swift call check against generated bindings
+- [ ] Deploy + e2e (mark, music card, soft navigation checks added) + iOS release
+- [ ] Watch the first `music_migrate` pass (log) and listen for level/crossfade quality

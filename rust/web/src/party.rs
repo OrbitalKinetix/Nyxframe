@@ -135,6 +135,14 @@ fn connect(p: Rc<P>) {
     if let Some(old) = p.es.borrow_mut().replace(es.clone()) {
         old.close();
     }
+    // A soft navigation away closes the stream (the page is gone).
+    {
+        let (p2, es2) = (p.clone(), es.clone());
+        on_leave(move || {
+            p2.ended.set(true);
+            es2.close();
+        });
+    }
     let p2 = p.clone();
     on(&es, "hello", move |e| {
         let d = msg(&e);

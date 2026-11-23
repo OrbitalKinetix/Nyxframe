@@ -11,6 +11,7 @@ mod nocturne;
 mod offline;
 mod links;
 mod widget;
+mod music;
 mod player;
 mod playlists;
 mod transport;
@@ -18,6 +19,7 @@ pub use transport::{FormFile, ProbeReply};
 pub use nocturne::*;
 pub use offline::*;
 pub use links::*;
+pub use music::*;
 
 use serde::Deserialize;
 use serde_json::{Value, json};

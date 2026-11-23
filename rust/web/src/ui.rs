@@ -132,6 +132,17 @@ thread_local! {
     static CURRENT: RefCell<Option<Rc<P>>> = const { RefCell::new(None) };
 }
 
+/// Soft navigation: stop the old page's player (its stream loop, its sound).
+pub(crate) fn teardown() {
+    if let Some(p) = CURRENT.with(|c| c.borrow_mut().take()) {
+        if let Some(st) = p.stream.borrow_mut().take() {
+            st.stop();
+        }
+        let _ = p.v.pause();
+        p.v.set_muted(true);
+    }
+}
+
 pub fn current() -> Option<Rc<P>> {
     CURRENT.with(|c| c.borrow().clone())
 }

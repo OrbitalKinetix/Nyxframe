@@ -36,6 +36,7 @@ mod jump;
 #[cfg(feature = "members")]
 mod messages;
 mod music;
+mod nav;
 mod notify;
 mod page;
 mod party;
@@ -71,17 +72,40 @@ pub fn boot() {
         dom::spawn(music::start());
         gallery::start();
     } else {
-        select::start();
-        site::start();
-        jump::start();
-        app::start();
-        ui::start();
-        page::start();
-        party::start();
+        // Pages swap in without reloads from here on (nav.rs).
+        nav::start();
+        wire();
     }
     // Marks the page as wired ("full" or "public" module): the end-to-end
     // checks (rust/e2e) wait for it.
     if let Some(root) = dom::doc().document_element() {
         let _ = root.set_attribute("data-nyx-boot", if cfg!(feature = "members") { "full" } else { "public" });
     }
+}
+
+/// Wires a normal page: everything the page has.
+fn wire() {
+    select::start();
+    site::start();
+    jump::start();
+    app::start();
+    ui::start();
+    page::start();
+    party::start();
+}
+
+/// After a soft navigation swapped in a new page (nav.rs).
+pub(crate) fn rewire() {
+    wire();
+    if let Some(root) = dom::doc().document_element() {
+        let _ = root.set_attribute("data-nyx-boot", if cfg!(feature = "members") { "full" } else { "public" });
+    }
+}
+
+/// Per-page state the modules keep, cleared before a new page swaps in.
+pub(crate) fn reset_page_state() {
+    ui::teardown();
+    jump::reset();
+    select::reset();
+    addons::reset();
 }

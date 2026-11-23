@@ -95,10 +95,15 @@ pub async fn admin(req: Req) -> R<Reply> {
                         }
                     }
                     section data-panel="music" hidden {
-                        p.dim { "Background music plays quietly on the TV app and the site while browsing." }
+                        p.dim { "Background music plays on the site, the iPhone app and the Apple TV: crossfaded, levelled, by station." }
                         div.row-actions {
                             label.btn { (icon("upload")) "Upload track" input type="file" accept="audio/*" #music-file hidden; }
-                            form data-form="music-import" .inline { input name="url" type="url" placeholder="Playlist URL" required; button.btn { "Import playlist" } span.err {} }
+                            form data-form="music-import" .inline {
+                                input name="url" type="url" placeholder="YouTube / SoundCloud link or playlist" required;
+                                select name="mode" { option value="single" { "One track" } option value="playlist" { "Playlist (random picks)" } }
+                                input name="count" type="number" min="1" max="25" value="10" title="How many from a playlist" style="width:70px";
+                                button.btn { "Import" } span.err {}
+                            }
                         }
                         div #admin-music {}
                     }

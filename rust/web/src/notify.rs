@@ -53,7 +53,7 @@ fn dismiss(card: &Element) {
     }
     class(card, "out", true);
     let c = card.clone();
-    after(360, move || c.remove());
+    after_keep(360, move || c.remove());
 }
 
 /// Shows a card. Respects the visitor's reduced-motion setting (no slide).
@@ -86,7 +86,7 @@ pub fn pop(p: Pop) {
     let _ = s.append_child(&card);
     // Next frame: slide in.
     let c = card.clone();
-    after(16, move || class(&c, "in", true));
+    after_keep(16, move || class(&c, "in", true));
 
     // Timer that pauses while hovered.
     let left = Rc::new(Cell::new(p.ms as f64));
@@ -97,7 +97,7 @@ pub fn pop(p: Pop) {
         Rc::new(move || {
             since.set(now_ms());
             let c = card.clone();
-            timer.set(after(left.get().max(0.0) as i32, move || dismiss(&c)));
+            timer.set(after_keep(left.get().max(0.0) as i32, move || dismiss(&c)));
         })
     };
     arm();

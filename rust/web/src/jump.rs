@@ -50,6 +50,11 @@ thread_local! {
     static OPEN: RefCell<Option<Rc<Jump>>> = const { RefCell::new(None) };
 }
 
+/// Soft navigation: forget the open palette (its element goes with the page).
+pub(crate) fn reset() {
+    OPEN.with(|o| o.borrow_mut().take());
+}
+
 fn paint(j: &Jump) {
     let items = j.items.borrow();
     if items.is_empty() {
