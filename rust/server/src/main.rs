@@ -19,6 +19,7 @@ mod jobs;
 mod localai;
 mod media;
 mod media_files;
+mod music;
 mod pages;
 mod playlists;
 mod ramcache;
@@ -215,11 +216,20 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/tags/{tag}/usage", get(adm::tag_usage))
         .route("/api/admin/tags/rename", post(adm::rename_tag))
         .route("/api/admin/site-settings", patch(adm::update_site_settings))
-        .route("/api/admin/background-music", get(adm::admin_list_music).post(adm::admin_upload_music))
-        .route("/api/admin/background-music/{track_id}", delete(adm::admin_delete_music))
-        .route("/api/admin/background-music/import-playlist", post(adm::import_music_playlist))
-        .route("/api/background-music", get(adm::list_music))
-        .route("/api/background-music/{track_id}/file", get(adm::music_file))
+        .route("/api/admin/background-music", get(music::admin_list).post(music::admin_upload))
+        .route("/api/admin/background-music/reorder", post(music::admin_reorder))
+        .route("/api/admin/background-music/import", post(music::admin_import))
+        .route("/api/admin/background-music/import-playlist", post(music::admin_import))
+        .route("/api/admin/background-music/{track_id}", delete(music::admin_delete).patch(music::admin_update))
+        .route("/api/admin/background-music/{track_id}/reprocess", post(music::admin_reprocess))
+        .route("/api/admin/music-stations/{slug}", patch(music::admin_station))
+        .route("/api/background-music", get(music::catalog))
+        .route("/api/background-music/listen", post(music::listen))
+        .route("/api/background-music/{track_id}/file", get(music::file))
+        .route("/api/background-music/{track_id}/art", get(music::art))
+        .route("/api/background-music/{track_id}/event", post(music::event))
+        .route("/api/me/music", get(music::prefs).put(music::prefs))
+        .route("/api/me/music/hidden", post(music::hide))
         // Nocturne features (src/nocturne/).
         .route("/api/media/{media_id}/heat", post(nocturne::heat::report))
         .route("/api/media/{media_id}/clip.mp4", get(nocturne::clips::download))

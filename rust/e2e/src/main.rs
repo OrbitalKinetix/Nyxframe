@@ -84,6 +84,8 @@ async fn main() {
                 results.push(("browser: player plays", player(&browser, &ctx).await));
                 results.push(("browser: embed player", embed(&browser, &ctx).await));
                 results.push(("browser: two-tab watch party", party(&browser, &ctx).await));
+                results.push(("browser: player mark (logo, top centre)", player_mark(&browser, &ctx).await));
+                results.push(("browser: music card + survives page changes", music_soft_nav(&browser, &ctx).await));
                 if ctx.user.is_some() {
                     for (name, path) in [("browser: settings (full module)", "/settings"), ("browser: upload (full module)", "/upload"), ("browser: studio (full module)", "/studio")] {
                         results.push((name, signed_in_page(&browser, &ctx, path).await));
@@ -399,6 +401,65 @@ async fn party(browser: &Browser, ctx: &Ctx) -> Check {
     let _ = ctx.http.delete(format!("{}/api/parties/{code}", ctx.base)).json(&json!({ "host_key": key })).send().await;
     let _ = host.close().await;
     let _ = guest.close().await;
+    r
+}
+
+async fn player_mark(browser: &Browser, ctx: &Ctx) -> Check {
+    let Some(id) = ctx.video else { return Ok("skipped (no public video)".into()) };
+    let (page, errs) = tab(browser).await?;
+    open(&page, ctx, &format!("/media/{id}")).await?;
+    let r = async {
+        wait_for(&page, "!!document.querySelector('#nyx-player .nyxp-mark')", 20).await?;
+        let v: Value = eval(&page, "(() => { const m = document.querySelector('#nyx-player .nyxp-mark'), p = document.querySelector('#nyx-player'); const a = m.getBoundingClientRect(), b = p.getBoundingClientRect(); return { text: m.textContent, op: +getComputedStyle(m).opacity, centre: Math.abs((a.left + a.width / 2) - (b.left + b.width / 2)), top: a.top - b.top, pe: getComputedStyle(m).pointerEvents } })()").await?;
+        ensure(v["text"].as_str().is_some_and(|t| t.contains("Nyxframe")), format!("mark text {v}"))?;
+        ensure(v["op"].as_f64().is_some_and(|o| o > 0.1 && o < 0.8), format!("mark should be see-through: {v}"))?;
+        ensure(v["centre"].as_f64().is_some_and(|c| c < 4.0) && v["top"].as_f64().is_some_and(|t| t < 40.0), format!("mark not top centre: {v}"))?;
+        ensure(v["pe"].as_str() == Some("none"), "mark takes clicks")?;
+        no_errors(&errs)?;
+        Ok(String::new())
+    }
+    .await;
+    let _ = page.close().await;
+    r
+}
+
+/// Music starts (autoplay allowed in the test browser), its "Now playing"
+/// card pops, and a click to another page swaps the page without stopping it.
+async fn music_soft_nav(browser: &Browser, ctx: &Ctx) -> Check {
+    let has_music = get(ctx, "/api/background-music", &[]).await?.json::<Value>().await.ok().and_then(|v| v["tracks"].as_array().map(|a| !a.is_empty())).unwrap_or(false);
+    if !has_music {
+        return Ok("skipped (no background music)".into());
+    }
+    let (page, errs) = tab(browser).await?;
+    open(&page, ctx, "/status").await?;
+    let r = async {
+        eval::<bool>(&page, "localStorage.removeItem('nyx.music.prefs'), localStorage.removeItem('nyx.player.music.muted'), sessionStorage.clear(), true").await?;
+        open(&page, ctx, "/").await?;
+        wait_for(&page, "!!document.querySelector('.nyx-music')", 20).await?;
+        // Autoplay may still want a gesture.
+        eval::<bool>(&page, "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true").await?;
+        wait_for(&page, "!!document.querySelector('.nyx-music.playing')", 25).await?;
+        // The panel: open it and skip; the new track pops its card.
+        eval::<bool>(&page, "document.querySelector('.nyx-music').click(), true").await?;
+        wait_for(&page, "document.querySelector('.nx-panel').classList.contains('open') && !!document.querySelector('.nx-panel [data-m=next]')", 5).await?;
+        eval::<bool>(&page, "document.querySelector('.nx-panel [data-m=next]').click(), true").await?;
+        wait_for(&page, "!!document.querySelector('.nx-pop[data-key=music]')", 15).await?;
+        eval::<bool>(&page, "(document.querySelector('.nyx-music').__keep = 42), true").await?;
+        // A soft navigation via a real link click.
+        eval::<bool>(&page, "(() => { const a = [...document.querySelectorAll('a[href=\"/browse\"]')][0]; a.click(); return true })()").await?;
+        wait_for(&page, "location.pathname === '/browse' && !!document.documentElement.dataset.nyxBoot", 15).await?;
+        let kept: bool = eval(&page, "document.querySelector('.nyx-music').__keep === 42 && document.querySelector('.nyx-music').classList.contains('playing')").await?;
+        ensure(kept, "the page reloaded or the music stopped on navigation")?;
+        // Back button: soft too.
+        eval::<bool>(&page, "history.back(), true").await?;
+        wait_for(&page, "location.pathname === '/'", 15).await?;
+        let kept: bool = eval(&page, "document.querySelector('.nyx-music').__keep === 42").await?;
+        ensure(kept, "back reloaded the page")?;
+        no_errors(&errs)?;
+        Ok(String::new())
+    }
+    .await;
+    let _ = page.close().await;
     r
 }
 

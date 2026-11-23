@@ -27,6 +27,12 @@ thread_local! {
     static EXCLUDE: RefCell<Vec<(Element, Rc<dyn Fn() -> Vec<String>>)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Soft navigation: drop state tied to the old page's inputs.
+pub(crate) fn reset() {
+    OPEN.with(|o| o.borrow_mut().take());
+    EXCLUDE.with(|e| e.borrow_mut().clear());
+}
+
 pub fn close_open() {
     let o = OPEN.with(|o| o.borrow_mut().take());
     if let Some(o) = o {

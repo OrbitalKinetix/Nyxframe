@@ -45,6 +45,9 @@ final class NowPlayingCenter {
 
     private init() {}
 
+    /// A video holds the lock screen / remote commands (NyxMusic stands aside).
+    var isActive: Bool { owner != nil }
+
     func begin(owner newOwner: AnyObject, title: String, artist: String?, artworkURL: URL?, handlers: Handlers) {
         owner = ObjectIdentifier(newOwner)
         self.handlers = handlers

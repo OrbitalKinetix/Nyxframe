@@ -64,6 +64,11 @@ thread_local! {
     pub(crate) static CURRENT: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
 }
 
+/// Soft navigation: the player add-ons belong to the old page.
+pub(crate) fn reset() {
+    CURRENT.with(|c| c.borrow_mut().take());
+}
+
 fn pops_on() -> bool {
     store_get("nyx.player.pops").as_deref() == Some("true")
 }

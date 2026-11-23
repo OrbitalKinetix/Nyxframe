@@ -60,6 +60,7 @@ pub fn start() {
     tick_clock();
     every(15_000, tick_clock);
     controls(&g);
+    beat_sync(&g);
     wake(&g);
     let g2 = g.clone();
     on(&doc(), "visibilitychange", move |_| {
@@ -197,6 +198,23 @@ fn progress(width: f64, ms: f64) {
             });
         }
     }
+}
+
+/// Night Gallery steps on the beat: in the last quarter of a slide's time,
+/// a beat from the background music (music.rs `nyx-beat`) moves on early.
+fn beat_sync(g: &Rc<G>) {
+    let g2 = g.clone();
+    on(&doc(), "nyx-beat", move |_| {
+        if !g2.playing.get() {
+            return;
+        }
+        let full = g2.speed.get() as f64 * 1000.0;
+        let left = g2.remaining.get() - (now_ms() - g2.started.get());
+        if left > 0.0 && left < full * 0.25 {
+            cancel(g2.timer.get());
+            show(&g2, g2.at.get() as isize + 1);
+        }
+    });
 }
 
 fn arm(g: &Rc<G>, ms: f64) {

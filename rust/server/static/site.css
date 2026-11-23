@@ -1555,3 +1555,71 @@ body.ng-idle .ng-controls { opacity: 0; pointer-events: none; }
 #bell-list .note:hover { background: rgba(255,255,255,.07); transform: translateX(2px); }
 #bell-list .note.unread { background: color-mix(in srgb, var(--accent) 11%, rgba(255,255,255,.03)); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 #bell-list .note .avatar { width: 40px; height: 40px; border-radius: 12px; flex: none; }
+
+/* =========================================================================================
+   Background music (music.rs): button with cover art + beat glow, Now Playing panel.
+   ========================================================================================= */
+.nyx-music { overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.4), 0 0 calc(var(--beat, 0) * 26px) color-mix(in srgb, var(--accent) calc(var(--beat, 0) * 90%), transparent); transition: box-shadow .08s linear; }
+.nyx-music .nxm-btn-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; }
+.nyx-music.off .nxm-btn-art { opacity: .2; filter: grayscale(1); }
+.nyx-music svg { position: relative; }
+.nx-panel { position: fixed; left: 16px; bottom: 70px; z-index: 205; width: min(360px, calc(100vw - 24px)); max-height: min(78vh, 680px); overflow: auto; padding: 14px; border-radius: 20px; color: #fff;
+  background: linear-gradient(165deg, rgba(34,36,52,.96), rgba(13,14,21,.97)); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 26px 70px rgba(0,0,0,.6); backdrop-filter: blur(22px);
+  opacity: 0; transform: translateY(14px) scale(.98); pointer-events: none; transition: opacity .22s, transform .3s cubic-bezier(.2,.9,.25,1.1); }
+.nx-panel.open { opacity: 1; transform: none; pointer-events: auto; }
+.nxm-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.nxm-head b { font: 600 14px "Outfit", system-ui, sans-serif; letter-spacing: .04em; }
+.nxm-x { width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(255,255,255,.08); color: #fff; font-size: 18px; cursor: pointer; }
+.nxm-card { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: center; }
+.nxm-art { width: 84px; height: 84px; border-radius: 14px; object-fit: cover; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.45), 0 0 calc(var(--beat, 0) * 30px) color-mix(in srgb, var(--accent) 60%, transparent); }
+.nxm-now { min-width: 0; display: grid; gap: 3px; }
+.nxm-now small { font: 700 10px "Outfit", system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: color-mix(in srgb, var(--accent) 70%, #fff); }
+.nxm-now b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nxm-now > span { font-size: 12.5px; color: rgba(255,255,255,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nxm-prog { height: 4px; border-radius: 99px; background: rgba(255,255,255,.12); margin-top: 6px; overflow: hidden; }
+.nxm-prog i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: inherit; }
+.nxm-time { font: 11px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.5); }
+.nxm-ctrl { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 14px 0 8px; }
+.nxm-ctrl button { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.08); color: #fff; font-size: 16px; cursor: pointer; }
+.nxm-ctrl button.big { width: 52px; height: 52px; background: var(--accent); font-size: 18px; box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 45%, transparent); }
+.nxm-vol { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0 10px; }
+.nxm-vol input { flex: 1; accent-color: var(--accent); }
+.nxm-label { font: 700 10px "Outfit", system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: rgba(255,255,255,.45); margin: 10px 0 6px; }
+.nxm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.nxm-chip { padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: #fff; font-size: 12px; cursor: pointer; }
+.nxm-chip.on { background: color-mix(in srgb, var(--c, var(--accent)) 30%, transparent); border-color: var(--c, var(--accent)); }
+.nxm-toggles { display: flex; gap: 16px; margin: 12px 0 6px; font-size: 13px; }
+.nxm-toggles input { accent-color: var(--accent); }
+.nxm-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; }
+.nxm-hide { padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: transparent; color: rgba(255,255,255,.75); font-size: 12px; cursor: pointer; }
+.nxm-hide:disabled { opacity: .4; }
+.nxm-sleep select { margin-left: 4px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 3px 6px; }
+.nxm-recents { display: grid; gap: 4px; }
+.nxm-recent { display: grid; grid-template-columns: 36px 1fr; gap: 10px; align-items: center; padding: 5px; border-radius: 10px; border: 0; background: transparent; color: #fff; text-align: left; cursor: pointer; }
+.nxm-recent:hover { background: rgba(255,255,255,.06); }
+.nxm-recent span { min-width: 0; display: grid; } .nxm-recent b { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .nxm-recent em { font-style: normal; font-size: 11.5px; color: rgba(255,255,255,.5); }
+.nxm-mini { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; overflow: hidden; }
+@media (max-width: 900px) { .nx-panel { left: 12px; bottom: calc(126px + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .nx-panel { transition: opacity .2s; transform: none; } .nyx-music, .nxm-art { box-shadow: 0 10px 30px rgba(0,0,0,.4); } }
+
+/* Soft navigation (nav.rs): a thin bar while the next page loads. */
+.nx-navbar { position: fixed; top: 0; left: 0; height: 2px; width: 0; z-index: 300; background: linear-gradient(90deg, var(--accent), var(--accent2, var(--accent))); box-shadow: 0 0 10px var(--accent); opacity: 0; transition: width .3s, opacity .3s; pointer-events: none; }
+.nx-navbar.on { opacity: 1; width: 70%; transition: width 8s cubic-bezier(.1,.7,.2,1), opacity .1s; }
+
+/* Admin > Music */
+.mstations { display: grid; gap: 6px; }
+.mstation { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.mstation input[type=color] { width: 34px; height: 28px; padding: 0; border: 0; background: none; }
+.mstation .mname { width: 120px; } .mstation .mdesc { flex: 1; min-width: 160px; }
+.mtracks { display: grid; gap: 10px; }
+.mtrack { display: grid; grid-template-columns: 72px 1fr auto; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.mtrack.processing { opacity: .7; border-style: dashed; }
+.mart { width: 72px; height: 72px; border-radius: 10px; overflow: hidden; } .mart img { width: 100%; height: 100%; object-fit: cover; }
+.mmain { display: grid; gap: 6px; min-width: 0; }
+.mline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mline.small { font-size: 12.5px; } .mline.small input { width: 72px; }
+.mtitle { flex: 1; min-width: 160px; font-weight: 600; } .martist { width: 180px; }
+.mchk { display: inline-flex; gap: 4px; align-items: center; font-size: 12.5px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; }
+.mmain audio { width: 100%; height: 32px; }
+.macts { display: grid; gap: 6px; align-content: start; }
+@media (max-width: 700px) { .mtrack { grid-template-columns: 56px 1fr; } .mart { width: 56px; height: 56px; } .macts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; } }

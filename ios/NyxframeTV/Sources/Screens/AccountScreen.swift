@@ -210,6 +210,92 @@ private struct MusicSettings: View {
             if music.trackCount > 0 {
                 Text("\(music.trackCount) track\(music.trackCount == 1 ? "" : "s") in rotation").font(.caption2).foregroundStyle(.secondary)
             }
+            TVMusicExtras(music: music.music)
+        }
+    }
+}
+
+/// Stations, crossfade, radio mode, sleep timer, "never play this",
+/// recently played: all handled by the Rust core's music engine.
+private struct TVMusicExtras: View {
+    @ObservedObject var music: NyxMusic
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if let track = music.now?.track {
+                HStack(spacing: 18) {
+                    AsyncImage(url: track.artUrl.flatMap(URL.init(string:))) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        LinearGradient(colors: [.purple, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .overlay(Image(systemName: "music.note").font(.title))
+                    }
+                    .frame(width: 120, height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(music.now?.radio == true ? "RADIO · \(max(1, music.now?.listening ?? 1)) LISTENING" : "NOW PLAYING").font(.caption2.bold()).foregroundStyle(.secondary)
+                        Text(track.title).font(.headline)
+                        if !track.artist.isEmpty { Text(track.artist).font(.callout).foregroundStyle(.secondary) }
+                        Text(music.now?.stationName ?? "").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Text("Station").font(.callout.bold())
+            ScrollView(.horizontal) {
+                HStack(spacing: 16) {
+                    stationButton("auto", "Auto")
+                    stationButton("all", "Everything")
+                    ForEach(music.stations.filter { $0.trackCount > 0 }, id: \.slug) { st in
+                        stationButton(st.slug, st.name)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            HStack(spacing: 24) {
+                Button { music.previous() } label: { Label("Previous", systemImage: "backward.fill") }
+                Button { music.setCrossfade(!music.prefs.crossfade) } label: {
+                    Label("Crossfade", systemImage: music.prefs.crossfade ? "checkmark.circle.fill" : "circle")
+                }
+                Button { music.setRadio(!music.prefs.radio) } label: {
+                    Label("Radio mode", systemImage: music.prefs.radio ? "checkmark.circle.fill" : "circle")
+                }
+                Button { music.hideCurrent() } label: { Label("Never play this", systemImage: "hand.thumbsdown") }
+                    .disabled(music.now?.track == nil)
+            }
+            .focusSection()
+            HStack(spacing: 16) {
+                Text("Sleep timer").font(.callout)
+                ForEach([0, 15, 30, 60, 90], id: \.self) { mins in
+                    Button(mins == 0 ? "Off" : "\(mins) min") { music.setSleep(minutes: UInt32(mins)) }
+                }
+                if let left = music.now?.sleepLeftSeconds, left > 0 {
+                    Text("\(Int(left / 60) + 1) min left").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .focusSection()
+            if let recent = music.now?.recent, !recent.isEmpty {
+                Text("Recently played").font(.callout.bold())
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(recent, id: \.id) { t in
+                            Button { music.play(trackId: t.id) } label: {
+                                VStack(alignment: .leading) {
+                                    Text(t.title).font(.caption).lineLimit(1)
+                                    if !t.artist.isEmpty { Text(t.artist).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                                }
+                                .frame(width: 260, alignment: .leading)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+    }
+
+    private func stationButton(_ slug: String, _ name: String) -> some View {
+        Button { music.setStation(slug) } label: {
+            Label(name, systemImage: music.prefs.station == slug ? "dot.radiowaves.left.and.right" : "radio")
         }
     }
 }

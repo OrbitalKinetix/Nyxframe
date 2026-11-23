@@ -929,6 +929,8 @@ pub fn start(app: &AppRef) {
     if !s.extra_roots.is_empty() {
         spawn_loop(app, "storage_rebalance", 300, 1800, rebalance);
     }
+    // Background music: tracks still in the database move out to files.
+    spawn_loop(app, "music_migrate", 40, 1800, crate::music::migrate);
     // Local AI (localai.rs): captions + transcripts, CLIP embeddings.
     spawn_loop(app, "auto_captions", 1200, 120, crate::localai::captions_sweep);
     spawn_loop(app, "clip_embeddings", 300, 900, crate::localai::embed_sweep);
