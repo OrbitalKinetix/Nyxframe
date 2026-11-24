@@ -1,6 +1,31 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-22.
+Updated 2026-11-23.
+
+## 2026-11-23 — lag under real traffic (Admin > Speed: playlist.m3u8 p95 20 s, master p95 54 s, /file p95 7.6 s)
+Measured on the host: DB is fine (Nyxframe statements < 1 ms avg); the terabyte HDD sat at 100% busy doing
+25–100 random IOPS, IO pressure 73% "some" / 46% "full". Every slow request touched a disk.
+- [x] **Rebalance ping-pong** (`jobs::rebalance`): pgstore 10.8% free, FASTSSD 16.6%; each pass pushed ~29 GB onto
+      the FASTSSD (leaving it ~4% free), so the next pass moved it all back (32 GB at 03:18 UTC, again at 04:45).
+      Now the destination must stay over HIGH (20%) after the move (else the HLS trim frees space), a pass stops
+      while the disks are stalled or anyone streamed in the last 2 min (`video::watched_within`), and
+      `storage::move_dir` calls `syncfs` every 32 MB so dirty pages don't throttle live transcodes
+- [x] Disk-stall gate (`spawn_loop` disk_heavy) now also covers storage_rebalance, auto_captions,
+      clip_embeddings, music_migrate, source_info_backfill
+- [x] `storage::place` / `find` cache where a path lives (60 s, cleared by every `invalidate()` = moves, trims,
+      deletes) and do their stats via `util::blocking`; each segment/playlist request statted both drives
+- [x] `playback-extras`: the sprite job's rendition lookup + ffprobe run in the background (was inline, 5–22 s)
+- [x] New job `source_info_backfill` (10 min): probes source size/bitrate ahead of time, most viewed first,
+      20 per pass, only when nobody streams; first-view `hls/master.m3u8` no longer waits on an ffprobe (only
+      505 of 1815 videos had it)
+- [x] `file_reply`: ranges ≥ 4 MB read in 1 MB chunks with POSIX_FADV_SEQUENTIAL (fewer HDD seeks per viewer)
+- [x] Host: `/etc/udev/rules.d/60-nyxframe-media-io.rules` — pgstore loop0 direct IO on (no double page cache),
+      readahead 2 MB; FASTSSD readahead 1 MB
+- [ ] Hardware (biggest remaining win): FASTSSD is on the USB2 hub (queue depth 2, ~42 MB/s); the 10 Gbps USB-C
+      port is free. pgstore is an ext4 image on a USB HDD: hot media there seeks for every viewer
+- [ ] Post 5953 HLS keeps failing: ffmpeg exit 183 = AVERROR_INVALIDDATA (corrupt source); retried on each
+      view. Needs a re-upload (or remember the failure and stop retrying)
+- [ ] Re-check Admin > Speed after a day of traffic
 
 ## 2026-11-22 — 15 upgrades (code written; build + tests pending)
 Written while every Docker container was stopped by another session, so NOTHING below is compiled or tested

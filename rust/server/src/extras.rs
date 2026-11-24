@@ -3,7 +3,7 @@
 //! caption-aware playlists AVPlayer needs. Jobs run in the background off a
 //! finished HLS rendition.
 
-use crate::app::App;
+use crate::app::{App, AppRef};
 use crate::db::J;
 use crate::http::{R, Reply, Req};
 use crate::media_files::{exists, ffmpeg_bin, ffprobe_bin, run_out};
@@ -84,15 +84,34 @@ fn write_sprite_vtt(path: &str, duration: f64, interval: i64, tile_h: i64) {
     let _ = crate::util::blocking(|| std::fs::write(path, lines.join("\n")));
 }
 
-async fn ensure_sprite(app: &App, id: i64, item: &Value) -> &'static str {
+/// Videos whose sprite job is being set up (finding a rendition, probing
+/// it): the probe reads the video off a USB disk and can take seconds, so
+/// it runs in the background and the player gets "pending" at once.
+static SPRITE_STARTING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+
+async fn ensure_sprite(app: &AppRef, id: i64, item: &Value) -> &'static str {
     let p = Paths::new(app, id, item);
     if exists(&p.f("sprite.jpg")) && exists(&p.f("sprite.vtt")) {
         return "ready";
     }
-    let Some(src) = source_playlist(app, id, item) else { return "pending" };
-    let Some(duration) = probe_duration(&src).await else { return "pending" };
-    if !claim(&p.f("sprite.pending")) {
+    if !SPRITE_STARTING.lock().unwrap_or_else(|e| e.into_inner()).insert(id) {
         return "pending";
+    }
+    let (app, item) = (app.clone(), item.clone());
+    tokio::spawn(async move {
+        start_sprite(&app, id, &item, &p).await;
+        SPRITE_STARTING.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    });
+    "pending"
+}
+
+/// Probe a finished rendition and start the sprite ffmpeg (detached; its
+/// `sprite.pending` marker keeps other requests from starting another).
+async fn start_sprite(app: &App, id: i64, item: &Value, p: &Paths) {
+    let Some(src) = crate::util::blocking(|| source_playlist(app, id, item)) else { return };
+    let Some(duration) = probe_duration(&src).await else { return };
+    if !claim(&p.f("sprite.pending")) {
+        return;
     }
     let interval = 1.max((duration / MAX_TILES as f64).ceil() as i64);
     let _ = crate::util::blocking(|| std::fs::write(p.f("sprite.meta"), format!("{interval}\n{duration:.3}\n")));
@@ -102,12 +121,9 @@ async fn ensure_sprite(app: &App, id: i64, item: &Value) -> &'static str {
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let marker = p.f("sprite.pending");
     if let Ok(mut child) = c.spawn() {
-        tokio::spawn(async move {
-            let _ = child.wait().await;
-            let _ = tokio::fs::remove_file(marker).await;
-        });
+        let _ = child.wait().await;
     }
-    "pending"
+    let _ = tokio::fs::remove_file(marker).await;
 }
 
 async fn finalize_sprite_vtt(app: &App, id: i64, item: &Value) {
@@ -141,7 +157,7 @@ pub(crate) struct CaptionPaths {
 impl CaptionPaths {
     /// The language code saved with the captions.
     pub fn language(&self) -> Option<String> {
-        std::fs::read_to_string(&self.lang).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 8)
+        crate::util::blocking(|| std::fs::read_to_string(&self.lang)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 8)
     }
     pub fn mark_none(&self, why: &str) {
         let _ = std::fs::create_dir_all(&self.dir);

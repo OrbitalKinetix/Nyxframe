@@ -195,7 +195,18 @@ pub async fn file_reply(req: &Req, path: &str, ctype: &str, headers: &[(&str, St
             let _ = f.seek(std::io::SeekFrom::Start(start)).await;
         }
         let len = if total == 0 { 0 } else { end - start + 1 };
-        let stream = tokio_util::io::ReaderStream::with_capacity(f.take(len), 256 * 1024);
+        // Big reads, and the kernel told the file is read front to back
+        // (double readahead): with several viewers on one USB hard disk,
+        // fewer and larger reads mean far fewer seeks between them.
+        let chunk = if len >= 4 * 1024 * 1024 {
+            use std::os::fd::AsRawFd;
+            // SAFETY: f's descriptor is open for the call's duration.
+            unsafe { libc::posix_fadvise(f.as_raw_fd(), start as libc::off_t, len as libc::off_t, libc::POSIX_FADV_SEQUENTIAL) };
+            1024 * 1024
+        } else {
+            256 * 1024
+        };
+        let stream = tokio_util::io::ReaderStream::with_capacity(f.take(len), chunk);
         let mut r = Reply::stream(status, Body::from_stream(stream), ctype).header("Content-Length", len.to_string());
         if status == 206 {
             r = r.header("Content-Range", format!("bytes {start}-{end}/{total}"));

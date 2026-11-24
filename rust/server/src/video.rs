@@ -332,6 +332,19 @@ pub fn upscale_or_same(quality: &str, info: &SourceInfo) -> bool {
 }
 
 /// Original-bytes cache for DB-stored originals.
+/// Is the source info already known (memory or its file)? A known file is
+/// loaded into memory on the way.
+pub async fn source_info_known(app: &App, id: i64, item: &Value) -> bool {
+    let file = format!("{}/source-info.json", extras_dir(app, id, &digest_seed(id, item)));
+    if SOURCE_INFO.lock().is_ok_and(|m| m.contains_key(&file)) {
+        return true;
+    }
+    if tokio::fs::try_exists(&file).await.unwrap_or(false) {
+        return source_info(app, id, item).await.is_some();
+    }
+    false
+}
+
 pub fn original_cache_path(app: &App, id: i64, item: &Value) -> String {
     let seed = item.s("updated_at").or(item.s("created_at")).unwrap_or_else(|| id.to_string());
     let _ = app;
@@ -866,6 +879,13 @@ pub fn someone_is_watching(_app: &App, secs: i64) -> bool {
     let mut b = beats();
     b.retain(|_, v| now - v.last < 3600);
     b.values().any(|v| now - v.last <= secs)
+}
+
+/// Any rendition requested in the last `secs` seconds (no App needed, for
+/// blocking-pool jobs).
+pub fn watched_within(secs: i64) -> bool {
+    let now = crate::util::now();
+    beats().values().any(|v| now - v.last <= secs)
 }
 
 pub fn touch_heartbeat(dir: &str) {

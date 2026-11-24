@@ -82,7 +82,10 @@ where
     tokio::spawn(async move {
         tokio::time::sleep(secs(first_delay)).await;
         // Sweeps that walk or write the media drive wait out disk stalls.
-        let disk_heavy = matches!(name, "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill");
+        let disk_heavy = matches!(
+            name,
+            "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill"
+        );
         loop {
             if disk_heavy && io_stalled() {
                 tokio::time::sleep(secs(60)).await;
@@ -575,10 +578,14 @@ async fn rebalance(app: AppRef) -> Option<Value> {
                 continue;
             }
             let need = ((*total as f64) * HIGH) as u64 - avail;
-            let Some((dst_root, dst_avail, _)) = space.iter().filter(|(r, _, _)| r != src_root).max_by_key(|(_, a, _)| *a).cloned() else { continue };
-            // Never push the destination under the pool's own floor.
-            let budget = need.min(MAX_PASS).min(dst_avail.saturating_sub(10 * 1024 * 1024 * 1024));
-            if budget == 0 {
+            let Some((dst_root, dst_avail, dst_total)) = space.iter().filter(|(r, _, _)| r != src_root).max_by_key(|(_, a, _)| *a).cloned() else { continue };
+            // The destination must still be over HIGH after the move.
+            // Moving onto a drive that ends up under LOW made the next pass
+            // move everything back (30 GB each way, every 30 minutes, while
+            // viewers waited on the same disks). When every drive is low
+            // the HLS trim frees space instead.
+            let budget = need.min(MAX_PASS).min(dst_avail.saturating_sub(((dst_total as f64) * HIGH) as u64));
+            if budget < 1024 * 1024 * 1024 {
                 continue;
             }
             let hls = format!("{src_root}/_hls_cache");
@@ -608,6 +615,11 @@ async fn rebalance(app: AppRef) -> Option<Value> {
             let mut done = 0u64;
             for (_, name, path) in cands {
                 if done >= budget {
+                    break;
+                }
+                // Viewers first: stop the pass while the disks are stalled
+                // or someone is streaming; the next pass picks it up.
+                if io_stalled() || video::watched_within(120) {
                     break;
                 }
                 let dst = format!("{dst_root}/_hls_cache/{name}");
@@ -858,6 +870,36 @@ fn start_codec_backfill(app: &AppRef) {
     });
 }
 
+/// A video's first view waits on an ffprobe of its source (the HLS master's
+/// ladder and labels), which on the USB disks can take many seconds. This
+/// probes the rest ahead of time, most viewed first, a few per pass while
+/// nobody is streaming and the disks are calm.
+async fn source_info_backfill(app: AppRef) -> Option<Value> {
+    const PER_PASS: usize = 20;
+    let rows = app
+        .db
+        .all(
+            "SELECT id, user_id, media_kind, mime_type, original_filename, storage_path, file_size, created_at, updated_at, visibility, is_adult, deleted_at, content_sha256 \
+             FROM media_items WHERE media_kind='video' AND deleted_at IS NULL ORDER BY views DESC NULLS LAST, id DESC",
+            &[],
+        )
+        .await;
+    let mut probed = 0;
+    for r in rows {
+        let id = r.i("id").unwrap_or(0);
+        if video::source_info_known(&app, id, &r).await {
+            continue;
+        }
+        if probed >= PER_PASS || io_stalled() || video::watched_within(120) {
+            break;
+        }
+        video::source_info(&app, id, &r).await;
+        probed += 1;
+        tokio::time::sleep(secs(2)).await;
+    }
+    (probed > 0).then(|| json!({ "probed": probed }))
+}
+
 // ---- weekly digest ----------------------------------------------------------------------------------
 async fn digest(app: AppRef) -> Option<Value> {
     use chrono::Datelike;
@@ -950,6 +992,7 @@ pub fn start(app: &AppRef) {
         start_image_warmer(app);
     }
     start_codec_backfill(app);
+    spawn_loop(app, "source_info_backfill", 600, 600, source_info_backfill);
     // Upload job recovery, staging prune and the hot-tier mover.
     let a = app.clone();
     tokio::spawn(async move {

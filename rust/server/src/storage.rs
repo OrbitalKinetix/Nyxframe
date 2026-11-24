@@ -18,14 +18,39 @@
 //! Every path stays `<root>/<same relative path>`, so the database keeps
 //! storing relative paths and nothing else needs to know about the pool.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 static ROOTS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static FREE: Mutex<Option<(Instant, Vec<(String, u64, u64)>)>> = Mutex::new(None);
 /// (large-file size, large root). Root empty = no separate large root.
 static LARGE: RwLock<(u64, String)> = RwLock::new((u64::MAX, String::new()));
+
+/// Where `place` / `find` last found a relative path (root-qualified),
+/// so a player's segment requests don't stat every drive each time: on the
+/// USB disks a missed lookup can wait seconds behind a flush. Moves,
+/// deletes and trims call `invalidate()`, which forgets everything.
+static LOC: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Default::default);
+const LOC_TTL: Duration = Duration::from_secs(60);
+const LOC_MAX: usize = 20_000;
+
+fn cached_loc(rel: &str) -> Option<String> {
+    let g = LOC.lock().unwrap_or_else(|e| e.into_inner());
+    g.get(rel).filter(|(_, t)| t.elapsed() < LOC_TTL).map(|(p, _)| p.clone())
+}
+
+fn remember_loc(rel: &str, path: &str) {
+    let mut g = LOC.lock().unwrap_or_else(|e| e.into_inner());
+    if g.len() >= LOC_MAX {
+        g.retain(|_, (_, t)| t.elapsed() < LOC_TTL);
+        if g.len() >= LOC_MAX {
+            g.clear();
+        }
+    }
+    g.insert(rel.to_string(), (path.to_string(), Instant::now()));
+}
 
 /// Never place new files on a root with less than this free.
 const MIN_FREE: u64 = 5 * 1024 * 1024 * 1024;
@@ -51,7 +76,7 @@ pub fn init(primary: &str, extra: &[String]) {
     }
     println!("[nyxframe] storage pool: {}", v.join(", "));
     *ROOTS.write().unwrap_or_else(|e| e.into_inner()) = v;
-    *FREE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    invalidate();
 }
 
 /// Big originals (over `threshold` bytes) go to `root`; empty `root` = the
@@ -130,9 +155,11 @@ pub fn space() -> Vec<(String, u64, u64)> {
     v
 }
 
-/// Forget cached free space (after a big write or move).
+/// Forget cached free space and file locations (after a big write, a
+/// move or a delete).
 pub fn invalidate() {
     *FREE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    LOC.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Root for a new file: most free space, skipping nearly full drives.
@@ -154,7 +181,13 @@ fn clean(rel: &str) -> Option<&str> {
 /// Where `rel` (file or directory) lives, if anywhere.
 pub fn find(rel: &str) -> Option<String> {
     let rel = clean(rel)?;
-    roots().into_iter().map(|r| format!("{r}/{rel}")).find(|p| Path::new(p).exists())
+    if let Some(p) = cached_loc(rel) {
+        return Some(p);
+    }
+    let rs = roots();
+    let found = crate::util::blocking(|| rs.into_iter().map(|r| format!("{r}/{rel}")).find(|p| Path::new(p).exists()))?;
+    remember_loc(rel, &found);
+    Some(found)
 }
 
 /// Existing location of `rel` (or of its in-progress `.pending` marker),
@@ -165,11 +198,15 @@ pub fn place(rel: &str) -> String {
     if rs.len() == 1 {
         return format!("{}/{rel}", rs[0]);
     }
-    for r in &rs {
-        let p = format!("{r}/{rel}");
-        if Path::new(&p).exists() || Path::new(&format!("{p}.pending")).exists() {
-            return p;
-        }
+    if let Some(p) = cached_loc(rel) {
+        return p;
+    }
+    let found = crate::util::blocking(|| {
+        rs.iter().map(|r| format!("{r}/{rel}")).find(|p| Path::new(p).exists() || Path::new(&format!("{p}.pending")).exists())
+    });
+    if let Some(p) = found {
+        remember_loc(rel, &p);
+        return p;
     }
     format!("{}/{rel}", pick_root())
 }
@@ -194,23 +231,36 @@ pub fn idle_io(on: bool) {
 /// then remove the source. Readers keep finding the source (uploads dir is
 /// searched first) until the copy is complete and renamed into place.
 pub fn move_dir(src: &str, dst: &str) -> std::io::Result<u64> {
-    fn copy_tree(a: &Path, b: &Path, bytes: &mut u64) -> std::io::Result<()> {
+    /// Flush the destination drive every this many copied bytes. Left to
+    /// the kernel, a 30 GB move piles up dirty pages until every writer on
+    /// that drive (live transcodes included) is throttled for seconds.
+    const SYNC_EVERY: u64 = 32 * 1024 * 1024;
+    fn copy_tree(a: &Path, b: &Path, bytes: &mut u64, unsynced: &mut u64) -> std::io::Result<()> {
         std::fs::create_dir_all(b)?;
         for e in std::fs::read_dir(a)? {
             let e = e?;
             let (from, to) = (e.path(), b.join(e.file_name()));
             if e.file_type()?.is_dir() {
-                copy_tree(&from, &to, bytes)?;
+                copy_tree(&from, &to, bytes, unsynced)?;
             } else {
-                *bytes += std::fs::copy(&from, &to)?;
+                let n = std::fs::copy(&from, &to)?;
+                *bytes += n;
+                *unsynced += n;
+                if *unsynced >= SYNC_EVERY {
+                    use std::os::fd::AsRawFd;
+                    let f = std::fs::File::open(&to)?;
+                    // SAFETY: f is an open descriptor for the call's duration.
+                    unsafe { libc::syncfs(f.as_raw_fd()) };
+                    *unsynced = 0;
+                }
             }
         }
         Ok(())
     }
     let tmp = format!("{dst}.moving");
     let _ = std::fs::remove_dir_all(&tmp);
-    let mut bytes = 0;
-    if let Err(e) = copy_tree(Path::new(src), Path::new(&tmp), &mut bytes) {
+    let (mut bytes, mut unsynced) = (0, 0);
+    if let Err(e) = copy_tree(Path::new(src), Path::new(&tmp), &mut bytes, &mut unsynced) {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
     }
