@@ -152,13 +152,16 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
      "7C5CFF", None),
     ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
      "Nyxframe for Apple TV: the whole gallery on the big screen, driven by the Siri Remote.\n\n\
-• Home, Discover, Trending and Search, with your library and profile\n\
-• Full-screen player with chapters as transport-bar markers and every speed from 0.25x to 3x\n\
+• Home, Watch, Discover, Trending and Search (including search by what a picture shows), with your library and profile\n\
+• Full-screen player that matches your TV's frame rate, with thumbnails while scrubbing, chapters, Skip, Repeat A-B, every speed from 0.25x to 3x and Picture in Picture\n\
+• Up Next: the next video starts on its own, with a countdown\n\
+• Watch parties: start one on any video or join with a code, with reactions on screen\n\
+• Top Shelf: Continue Watching, Trending and New Videos on the Apple TV Home screen\n\
 • Night Gallery: the collection as an ambient picture frame, with the clock and moon phase\n\
 • Slideshow mode for photos and art\n\
 • Inbox and account screens\n\
 • Ambient background music that fades out for videos\n\n\
-Sign in with your Nyxframe account.",
+Sign in by scanning a code with your phone, or with your Nyxframe username and password.",
      "7C5CFF", None),
     ("pixelboost-ios", "PixelBoost", "AI photo upscaler and full photo editor, all on-device.",
      "PixelBoost upscales photos 2x to 8x with its own neural-network engine, written in Rust from the ground up. No Core ML and no cloud required: it runs on your iPhone's CPU or GPU, and your photos never leave the phone unless you choose PixelBoost Cloud.\n\n\
