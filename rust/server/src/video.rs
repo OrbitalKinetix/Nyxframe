@@ -362,6 +362,58 @@ fn read_num(path: &str) -> Option<f64> {
     t.parse().ok()
 }
 
+static STARTING: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// A rendition being started (until its ffmpeg is spawned and its .pid /
+/// .pending markers are written).
+struct StartGuard(String);
+
+impl StartGuard {
+    fn take(dir: &str) -> Option<Self> {
+        STARTING.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_string()).then(|| StartGuard(dir.to_string()))
+    }
+}
+
+impl Drop for StartGuard {
+    fn drop(&mut self) {
+        STARTING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Put a rendition's source at `link` (its `source.bin`): a hard link, else
+/// a symlink, else a copy. A `source.bin` left by a run that was cut off (a
+/// restart kills the task that removes it) is dropped first: it is usually
+/// a hard link to the original itself, and copying the original onto it
+/// truncated the original to 0 bytes (post 5953, 2026-11-23).
+async fn link_source(original: &str, link: &str) -> bool {
+    let (o, l) = (original.to_string(), link.to_string());
+    tokio::task::spawn_blocking(move || {
+        use std::os::unix::fs::MetadataExt;
+        let want = match std::fs::metadata(&o) {
+            Ok(m) if m.is_file() && m.len() > 0 => m,
+            _ => return false,
+        };
+        // Already the same file (an earlier run's link): use it as is.
+        if std::fs::metadata(&l).is_ok_and(|m| m.dev() == want.dev() && m.ino() == want.ino()) {
+            return true;
+        }
+        // Removing a link never touches the original's bytes.
+        let _ = std::fs::remove_file(&l);
+        if std::fs::hard_link(&o, &l).is_ok() || std::os::unix::fs::symlink(&o, &l).is_ok() {
+            return true;
+        }
+        // Copy into a fresh file only, never onto an existing path.
+        let tmp = format!("{l}.copy");
+        let ok = std::fs::copy(&o, &tmp).is_ok_and(|n| n == want.len()) && std::fs::rename(&tmp, &l).is_ok();
+        if !ok {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        ok
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Finished rendition: ENDLIST present and >=97% of the expected duration.
 // ---- evicted renditions -----------------------------------------------------------------------
 /// Renditions the HLS cache trim (jobs::hls_trim) deleted to keep the drives
@@ -650,6 +702,10 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     if variant_ready(&dir) || still {
         return Ok(dir);
     }
+    // One start per rendition at a time: a player asks for the master and
+    // a playlist (or retries) at once, and two starts raced on the same
+    // source.bin. The other request waits for the playlist like any viewer.
+    let Some(_starting) = StartGuard::take(&dir) else { return Ok(dir) };
     // A partial rendition (its ffmpeg was stopped or the server restarted):
     // re-run it in place instead of wiping it. A player may still be in the
     // middle of it, so its segments stay put (ffmpeg replaces each one
@@ -688,12 +744,12 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     }
     let src = format!("{dir}/source.bin");
     let mut linked = false;
-    if let Some(sp) = opts.source_path.as_deref().filter(|p| exists(p)) {
-        linked = std::fs::hard_link(sp, &src).is_ok() || std::os::unix::fs::symlink(sp, &src).is_ok() || tokio::fs::copy(sp, &src).await.is_ok();
+    if let Some(sp) = opts.source_path.as_deref().filter(|p| crate::media_files::file_size(p) > 0) {
+        linked = link_source(sp, &src).await;
     }
     if !linked {
         let ok = match crate::serve::db_blob_to_cache(app, id, item).await {
-            Some(p) => std::fs::hard_link(&p, &src).is_ok() || tokio::fs::copy(&p, &src).await.is_ok(),
+            Some(p) => link_source(&p, &src).await,
             None => false,
         };
         if !ok {
@@ -910,6 +966,32 @@ fn forget_heartbeat(dir: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source.bin left behind (hard link to the original, or a stale
+    /// file) must never cost the original its bytes (post 5953).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn link_source_never_truncates_the_original() {
+        let dir = std::env::temp_dir().join(format!("nyx-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (orig, link) = (dir.join("orig.mp4"), dir.join("source.bin"));
+        std::fs::write(&orig, b"original video bytes").unwrap();
+        let (o, l) = (orig.to_str().unwrap(), link.to_str().unwrap());
+        // Leftover hard link from a run that was cut off, then a second start.
+        std::fs::hard_link(&orig, &link).unwrap();
+        assert!(link_source(o, l).await);
+        assert!(link_source(o, l).await);
+        assert_eq!(std::fs::read(&orig).unwrap(), b"original video bytes");
+        // A stale unrelated file is replaced by the real source.
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, b"stale").unwrap();
+        assert!(link_source(o, l).await);
+        assert_eq!(std::fs::read(&link).unwrap(), b"original video bytes");
+        assert_eq!(std::fs::read(&orig).unwrap(), b"original video bytes");
+        // An empty original is refused.
+        std::fs::write(dir.join("empty.mp4"), b"").unwrap();
+        assert!(!link_source(dir.join("empty.mp4").to_str().unwrap(), dir.join("x.bin").to_str().unwrap()).await);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn long_encodes_keep_their_markers_fresh() {
