@@ -350,14 +350,65 @@ pub async fn quality_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, public) = hls_access(&req, id).await?;
     let quality = req.p("quality");
-    let quality = if quality.is_empty() { "original".to_string() } else { quality };
+    let quality = if quality.is_empty() { "original".to_string() } else { video::normalize_quality(Some(&quality)) };
     let q = qs(&req);
     let has = captions_ready(&req.app, id, &item);
-    let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into()];
+    let info = video::source_info(&req.app, id, &item).await;
+    // The rung that really plays: a size the source doesn't exceed is the
+    // stream copy (its playlist redirects there anyway).
+    let base = video::hevc_base(&quality).unwrap_or(&quality).to_string();
+    let plays = if base != "original" && info.is_some_and(|i| video::upscale_or_same(&base, &i)) { "original".to_string() } else { base.clone() };
+    // Apple players get the HEVC rung of that size when the warmer has made
+    // it (same picture at ~60% of the bandwidth); never encoded on request.
+    let seed = video::digest_seed(id, &item);
+    let hevc = format!("{plays}-hevc");
+    let use_hevc = plays != "original"
+        && crate::serve::apple_player(&req)
+        && crate::serve::hevc_enabled()
+        && video::hevc_base(&hevc).is_some()
+        && video::variant_ready(&video::variant_dir(&req.app, id, &hevc, &seed));
+    let variant = if use_hevc { hevc.clone() } else { plays.clone() };
+    let profile = video::profile(&variant);
+    // BANDWIDTH as the full master states it, so AVPlayer's buffer sizing
+    // matches; RESOLUTION + FRAME-RATE let Apple TV switch the TV's mode
+    // (frame-rate matching) before the first frame.
+    let bandwidth = match (&profile, info) {
+        (Some(p), Some(i)) => ((p.peak_bps as f64 * video::px_ratio(i.width, i.height, p).min(1.0)) as i64 + 192_000).max(64_000),
+        (Some(p), None) => p.peak_bps + 192_000,
+        (None, Some(i)) if i.bitrate > 0 => i.bitrate,
+        _ => 8_000_000,
+    };
+    let mut attrs = format!("BANDWIDTH={bandwidth}");
+    if let Some(i) = info {
+        let (w, h) = profile.as_ref().map(|p| video::out_dims(i.width, i.height, p)).unwrap_or((i.width, i.height));
+        attrs.push_str(&format!(",RESOLUTION={w}x{h}"));
+        if let Some(fr) = video::rung_frame_rate(&variant, &i) {
+            attrs.push_str(&format!(",FRAME-RATE={fr}"));
+        }
+    }
+    if use_hevc {
+        if let Some(c) = video::hevc_codecs(&hevc) {
+            attrs.push_str(&format!(",CODECS=\"{c}\""));
+        }
+    }
+    let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into(), "#EXT-X-INDEPENDENT-SEGMENTS".into()];
     if has {
         lines.push(subtitles_media(&req.app, id, &item, &q));
+        attrs.push_str(",SUBTITLES=\"subs\"");
     }
-    lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH=8000000{}", if has { ",SUBTITLES=\"subs\"" } else { "" }));
-    lines.push(format!("/api/media/{id}/hls/{quality}/playlist.m3u8{q}"));
-    Ok(Reply::text(200, lines.join("\n") + "\n", "application/vnd.apple.mpegurl").header("Cache-Control", if public { "public, max-age=60" } else { "no-cache" }))
+    lines.push(format!("#EXT-X-STREAM-INF:{attrs}"));
+    lines.push(format!("/api/media/{id}/hls/{variant}/playlist.m3u8{q}"));
+    // Scrub previews: keyframes of the H.264 rendition, once it has segments.
+    if let Some((rung, _)) = crate::serve::iframe_rung(&req.app, id, &item, &plays, info).await {
+        let mut iattrs = format!("BANDWIDTH={}", (bandwidth / 8).max(32_000));
+        if let Some(i) = info {
+            let (w, h) = video::profile(&rung).map(|p| video::out_dims(i.width, i.height, &p)).unwrap_or((i.width, i.height));
+            iattrs.push_str(&format!(",RESOLUTION={w}x{h}"));
+        }
+        lines.push(format!("#EXT-X-I-FRAME-STREAM-INF:{iattrs},URI=\"/api/media/{id}/hls/{rung}/iframes.m3u8{q}\""));
+    }
+    // Differs by player (HEVC) and grows (captions, I-frames): short-lived,
+    // never in a shared cache when it names an HEVC rung.
+    let cache = if use_hevc { "private, max-age=60" } else if public { "public, max-age=60" } else { "no-cache" };
+    Ok(Reply::text(200, lines.join("\n") + "\n", "application/vnd.apple.mpegurl").header("Cache-Control", cache).header("Vary", "User-Agent"))
 }

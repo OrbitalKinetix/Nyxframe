@@ -277,9 +277,10 @@ jobs:
 
       # The Apple TV app ships in the same release, ad-hoc signed with its
       # App Group (the signing secrets above are an iOS profile, which can't
-      # sign a tvOS app); re-signed at install time with Sideloadly/Xcode. Never allowed
-      # to block the iOS release -- a failure here just leaves the TV IPA
-      # off the release with a warning.
+      # sign a tvOS app); re-signed at install time with Sideloadly/Xcode.
+      # A failure here doesn't hold back the iPhone IPA, but it is never
+      # silent: every compiler error is printed, and the last step of the
+      # job fails (red run) when the Apple TV IPA didn't make the release.
       - name: Archive tvOS app (ad-hoc signed)
         id: tvos
         continue-on-error: true
@@ -298,14 +299,26 @@ jobs:
             SKIP_INSTALL=NO > /tmp/xcodebuild-tvos.log 2>&1 || true
           TV_APP=$(find build/NyxframeTV.xcarchive -name "*.app" | head -1)
           if [ -z "$TV_APP" ] || [ ! -f "$TV_APP/Assets.car" ]; then
-            echo "::warning::tvOS archive failed -- releasing without the Apple TV IPA"
+            echo "::error::tvOS archive failed -- the Apple TV IPA is missing from this release"
             grep "error:" /tmp/xcodebuild-tvos.log | sort -u || tail -30 /tmp/xcodebuild-tvos.log
+            exit 1
+          fi
+          # Every extension the app needs must be inside it.
+          if [ ! -d "$TV_APP/PlugIns/NyxframeTVTopShelf.appex" ]; then
+            echo "::error::the Top Shelf extension (PlugIns/NyxframeTVTopShelf.appex) is missing from the Apple TV app"
+            ls -la "$TV_APP/PlugIns" || true
             exit 1
           fi
           TV_IPA="NyxframeTV-${VERSION}.ipa"
           mkdir -p build/TVPayload/Payload
           cp -R "$TV_APP" build/TVPayload/Payload/
+          # Signs inner code first, each part with its App Group, and fails
+          # if any part is unsigned or lacks it.
           sh scripts/adhoc-sign.sh "build/TVPayload/Payload/$(basename "$TV_APP")" scripts/adhoc/NyxframeTV.adhoc.entitlements scripts/adhoc/Extension.adhoc.entitlements
+          for part in "build/TVPayload/Payload/$(basename "$TV_APP")" build/TVPayload/Payload/*.app/PlugIns/*.appex; do
+            echo "--- $part"
+            codesign -d --entitlements :- "$part"
+          done
           (cd build/TVPayload && zip -qry "../$TV_IPA" Payload/ -x "*.DS_Store")
           echo "tv_ipa=$TV_IPA" >> "$GITHUB_OUTPUT"
           echo "Apple TV IPA: $(du -sh build/$TV_IPA)"
@@ -365,7 +378,7 @@ jobs:
           TV_NOTE=""
           if [ -n "$TV_IPA" ] && [ -f "ios/build/$TV_IPA" ]; then
             ASSETS+=("ios/build/$TV_IPA")
-            TV_NOTE=$(printf '\n\n**Apple TV:** `%s` is the tvOS app (tvOS 17+). It is ad-hoc signed with its App Group -- install it on your Apple TV with [Sideloadly](https://sideloadly.io/) or Xcode (Window > Devices and Simulators).' "$TV_IPA")
+            TV_NOTE=$(printf '\n\n**Apple TV:** `%s` is the tvOS app (tvOS 17+), with its Top Shelf extension inside. It is ad-hoc signed with its App Group -- install it on your Apple TV with [Sideloadly](https://sideloadly.io/) or Xcode (Window > Devices and Simulators).' "$TV_IPA")
           fi
           # --target only matters for a manual run, where the tag doesn't
           # exist yet: it's created on exactly the commit that was built.
@@ -374,6 +387,31 @@ jobs:
             --title "Nyxframe iOS v${VERSION}" \
             --notes "$(printf '## Nyxframe iOS v%s\n\n**Installation:** %s\n\n**AltStore users:** Add the source URL from Settings to get automatic updates.%s' "$VERSION" "$INSTALL_NOTE" "$TV_NOTE")" \
             "${ASSETS[@]}"
+
+      # What was published is what people install: download the Apple TV
+      # IPA back from the release and check every part is signed and
+      # carries its App Group.
+      - name: Verify the published Apple TV IPA
+        id: tv_verify
+        if: steps.tvos.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          TV_IPA="${{ steps.tvos.outputs.tv_ipa }}"
+          rm -rf /tmp/tv-check && mkdir -p /tmp/tv-check
+          gh release download "$TAG" --pattern "$TV_IPA" --dir /tmp/tv-check
+          cd /tmp/tv-check && unzip -q "$TV_IPA"
+          APP=$(find Payload -maxdepth 1 -name "*.app" | head -1)
+          fail=0
+          for part in "$APP" "$APP"/PlugIns/*.appex; do
+            [ -d "$part" ] || { echo "::error::missing $part"; fail=1; continue; }
+            codesign --verify --strict "$part" || { echo "::error::not signed: $part"; fail=1; }
+            codesign -d --entitlements :- "$part" 2>/dev/null | grep -q "com.apple.security.application-groups" || { echo "::error::no App Group: $part"; fail=1; }
+          done
+          [ -d "$APP/PlugIns/NyxframeTVTopShelf.appex" ] || { echo "::error::Top Shelf extension missing from the published IPA"; fail=1; }
+          [ $fail -eq 0 ] && echo "Published Apple TV IPA verified: $TV_IPA"
+          exit $fail
 
       # Best-effort: never fail the build over this housekeeping commit.
       - name: Commit updated altstore-source.json
@@ -396,6 +434,16 @@ jobs:
             git fetch origin main
             git rebase origin/main || git rebase --abort
           done
+
+      # No silent Apple TV releases: the iPhone IPA is out by now, but the
+      # run goes red when the Apple TV IPA failed to build or verify.
+      - name: Apple TV IPA shipped
+        if: always()
+        run: |
+          if [ "${{ steps.tvos.outcome }}" != "success" ] || [ "${{ steps.tv_verify.outcome }}" != "success" ]; then
+            echo "::error::The Apple TV IPA did not ship with this release (archive: ${{ steps.tvos.outcome }}, verify: ${{ steps.tv_verify.outcome }}). See the 'Archive tvOS app' step for every compiler error."
+            exit 1
+          fi
 
       - name: Cleanup signing credentials
         if: always() && steps.signing.outputs.signed == 'true'

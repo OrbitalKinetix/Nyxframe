@@ -11,6 +11,7 @@ mod nocturne;
 mod offline;
 mod links;
 mod widget;
+mod tv;
 mod music;
 mod player;
 mod playlists;
@@ -20,6 +21,7 @@ pub use nocturne::*;
 pub use offline::*;
 pub use links::*;
 pub use music::*;
+pub use tv::*;
 
 use serde::Deserialize;
 use serde_json::{Value, json};

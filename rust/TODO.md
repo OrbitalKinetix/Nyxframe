@@ -2,6 +2,19 @@
 
 Updated 2026-11-24.
 
+
+## 2026-11-24 — Apple TV upgrades (server, core, player crate)
+- [x] `tv.rs` (server): device link (`/api/auth/device/start|poll|approve`, `/link` page; in-memory codes, 10 min,
+      8 chars without vowels/lookalikes, poll pace 2 s, approve rate-limited, POST /link same-origin only),
+      `/api/tv/home` (parallel, anon copy 60 s), `/api/me/unread` (one round trip)
+- [x] HLS: `iframes.m3u8` per rendition (byte ranges of each segment's first frame; `iframes.idx` cache), segments
+      honour Range (scrub reads don't mark a rendition watched), per-quality master has RESOLUTION / FRAME-RATE /
+      CODECS / I-frame line and swaps in a ready `-hevc` rung for Apple players; full master gets FRAME-RATE
+- [x] `SourceInfo.fps` (probed with the rest; old files get it from `source_info_backfill`, -1 = no rate)
+- [x] core `tv.rs` (see ios/TODO.md) + `qrcode` crate
+- [ ] Watch Admin > Speed for `iframes.m3u8` timings after deploy (first request per rendition reads one keyframe
+      per segment)
+
 ## 2026-11-24 — AltStore source descriptions (`/altstore.json`, `routes/projects.rs` STORE)
 - [x] Rewrote subtitle + description for all 7 apps (Lumisound, Lumisound TV, Nyxframe, Nyxframe TV, PixelBoost,
       SwarmPanel, SwarmPanel TV) from each app's README / release notes / what the IPA actually ships (no Watch

@@ -651,6 +651,9 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     let mut orig = format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"{top}\"", src_bps.unwrap_or(8_000_000));
     if let Some(i) = info {
         orig.push_str(&format!(",RESOLUTION={}x{}", i.width, i.height));
+        if let Some(fr) = video::rung_frame_rate("original", &i) {
+            orig.push_str(&format!(",FRAME-RATE={fr}"));
+        }
     }
     // subs=1 (the apps' Auto): the captions as a subtitle rendition, the
     // only way AVPlayer shows WebVTT captions. The website adds its own
@@ -674,7 +677,8 @@ pub async fn hls_master(req: Req) -> R<Reply> {
         let bw = src_bps.map(|b| video::scaled_source_bps(b, ratio).min(video::bandwidth(q))).unwrap_or(video::bandwidth(q)).min(prev_bw - 1).max(32_000);
         prev_bw = bw;
         let res = info.and_then(|i| video::profile(q).map(|p| video::out_dims(i.width, i.height, &p))).map(|(w, h)| format!(",RESOLUTION={w}x{h}")).unwrap_or_default();
-        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{res}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
+        let fr = info.and_then(|i| video::rung_frame_rate(q, &i)).map(|f| format!(",FRAME-RATE={f}")).unwrap_or_default();
+        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{res}{fr}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
         lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
     }
     // HEVC rungs for Apple players, once they are made (the warmer makes
@@ -694,7 +698,8 @@ pub async fn hls_master(req: Req) -> R<Reply> {
             let bw = ((p.peak_bps as f64 * ratio.min(1.0)) as i64 + 192_000).max(64_000);
             let res = info.map(|i| video::out_dims(i.width, i.height, &p)).map(|(w, h)| format!(",RESOLUTION={w}x{h}")).unwrap_or_default();
             let codecs = video::hevc_codecs(&q).map(|c| format!(",CODECS=\"{c}\"")).unwrap_or_default();
-            lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{base}\"{res}{codecs}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
+            let fr = info.and_then(|i| video::rung_frame_rate(&q, &i)).map(|f| format!(",FRAME-RATE={f}")).unwrap_or_default();
+            lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{base}\"{res}{fr}{codecs}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
             lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
             hevc_lines = true;
         }
@@ -719,7 +724,7 @@ pub fn hevc_enabled() -> bool {
 
 /// AVPlayer (the apps, Safari on iOS / macOS, Apple TV): the players that
 /// decode HEVC in HLS. `?hevc=1` / `?hevc=0` overrides.
-fn apple_player(req: &Req) -> bool {
+pub(crate) fn apple_player(req: &Req) -> bool {
     match req.q("hevc").as_deref() {
         Some("1") => return true,
         Some("0") => return false,
@@ -839,6 +844,130 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     Err(Reply::err(503, "This video is still starting up -- try again in a moment.").header("Retry-After", "3"))
 }
 
+// ---- I-frame playlists (Apple TV scrub previews) -----------------------------------------------------
+/// The H.264 rendition an I-frame playlist for `quality` reads: the rung
+/// itself, or the stream copy for a size the source doesn't exceed (what
+/// its playlist redirects to). Only one that already has segments on disk:
+/// this never starts an encode.
+pub(crate) async fn iframe_rung(app: &App, id: i64, item: &Value, quality: &str, info: Option<video::SourceInfo>) -> Option<(String, String)> {
+    let base = video::hevc_base(quality).unwrap_or(quality);
+    let rung = if base != "original" && info.is_some_and(|i| video::upscale_or_same(base, &i)) { "original" } else { base };
+    let dir = video::variant_dir(app, id, rung, &video::digest_seed(id, item));
+    let playlist = format!("{dir}/playlist.m3u8");
+    let has_ts = crate::util::blocking(|| std::fs::read_to_string(&playlist)).ok().is_some_and(|t| t.lines().any(|l| l.starts_with("seg_") && l.ends_with(".ts")));
+    has_ts.then(|| (rung.to_string(), dir))
+}
+
+/// Per rendition dir: the frames measured so far (segment name, duration,
+/// bytes). Segments never change once written, so a growing rendition only
+/// measures its new ones; a finished one is also kept on disk (`iframes.idx`).
+static IFRAMES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Vec<nyxframe_player::m3u8::IFrame>>>> = std::sync::LazyLock::new(Default::default);
+
+const IFRAME_INDEX: &str = "iframes.idx";
+
+/// Reads a segment from the front until its first frame is closed (at most
+/// 2 MB; a 1080p keyframe is far smaller).
+fn measure_first_frame(path: &str) -> Option<usize> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let total = f.metadata().ok()?.len() as usize;
+    let mut buf = Vec::with_capacity(256 * 1024);
+    let mut chunk = vec![0u8; 256 * 1024];
+    while buf.len() < 2 * 1024 * 1024 {
+        let n = f.read(&mut chunk).ok()?;
+        buf.extend_from_slice(&chunk[..n]);
+        let complete = n == 0 || buf.len() >= total;
+        if let Some(len) = nyxframe_player::ts::first_frame_len(&buf, complete) {
+            return Some(len);
+        }
+        if complete {
+            return None;
+        }
+    }
+    None
+}
+
+fn iframe_index_text(frames: &[nyxframe_player::m3u8::IFrame]) -> String {
+    frames.iter().map(|f| format!("{} {} {}\n", f.uri, f.duration, f.length)).collect()
+}
+
+fn parse_iframe_index(text: &str) -> Vec<nyxframe_player::m3u8::IFrame> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split(' ');
+            Some(nyxframe_player::m3u8::IFrame { uri: it.next()?.to_string(), duration: it.next()?.parse().ok()?, length: it.next()?.parse().ok()? })
+        })
+        .collect()
+}
+
+/// `GET /api/media/{id}/hls/{quality}/iframes.m3u8`: one keyframe per
+/// segment as byte ranges, for the scrub-bar previews of Apple TV (and any
+/// AVPlayer). Linked from the per-quality master.
+pub async fn hls_iframes(req: Req) -> R<Reply> {
+    let id = mid(&req)?;
+    let quality = video::normalize_quality(Some(&req.p("quality")));
+    let (item, public) = hls_access(&req, id).await?;
+    let info = video::source_info(&req.app, id, &item).await;
+    let Some((_, dir)) = iframe_rung(&req.app, id, &item, &quality, info).await else {
+        return Err(Reply::err(404, "No frames yet.").header("Cache-Control", "no-store"));
+    };
+    let qs = propagated_qs(&req);
+    let ready = video::variant_ready(&dir);
+    let dir2 = dir.clone();
+    let frames = crate::util::blocking(move || {
+        let index = format!("{dir2}/{IFRAME_INDEX}");
+        if ready {
+            if let Ok(t) = std::fs::read_to_string(&index) {
+                let f = parse_iframe_index(&t);
+                if !f.is_empty() {
+                    return f;
+                }
+            }
+        }
+        let text = std::fs::read_to_string(format!("{dir2}/playlist.m3u8")).unwrap_or_default();
+        let playlist = nyxframe_player::m3u8::parse_media(&text);
+        let mut known = IFRAMES.lock().unwrap_or_else(|e| e.into_inner()).get(&dir2).cloned().unwrap_or_default();
+        let mut frames = Vec::with_capacity(playlist.segments.len());
+        for seg in playlist.segments.iter().filter(|s| s.uri.ends_with(".ts")) {
+            if let Some(f) = known.iter().find(|f| f.uri == seg.uri) {
+                frames.push(f.clone());
+                continue;
+            }
+            // A segment that can't be measured ends the list: the next
+            // request tries again (it may still be being written).
+            let Some(length) = measure_first_frame(&format!("{dir2}/{}", seg.uri)) else { break };
+            frames.push(nyxframe_player::m3u8::IFrame { uri: seg.uri.clone(), duration: seg.duration, length });
+        }
+        known.clone_from(&frames);
+        let complete = ready && playlist.ended && frames.len() == playlist.segments.iter().filter(|s| s.uri.ends_with(".ts")).count();
+        let mut cache = IFRAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if complete {
+            cache.remove(&dir2);
+            let tmp = format!("{index}.tmp");
+            if std::fs::write(&tmp, iframe_index_text(&frames)).is_ok() {
+                let _ = std::fs::rename(&tmp, &index);
+            }
+        } else {
+            // Bounded: a few hundred renditions in flight at most.
+            if cache.len() > 512 {
+                cache.clear();
+            }
+            cache.insert(dir2, known);
+        }
+        frames
+    });
+    if frames.is_empty() {
+        return Err(Reply::err(404, "No frames yet.").header("Cache-Control", "no-store"));
+    }
+    let text = nyxframe_player::m3u8::iframe_playlist(&frames, &qs, ready);
+    let cc = match (public, ready) {
+        (true, true) => "public, max-age=86400",
+        (false, true) => "private, max-age=86400",
+        _ => "no-cache",
+    };
+    Ok(Reply::text(200, text, M3U8).header("Cache-Control", cc))
+}
+
 /// A playback problem the viewer may have seen: logged and kept in
 /// telemetry (container logs don't survive a redeploy).
 fn hls_problem(app: &App, id: i64, quality: &str, what: &str, segment: Option<&str>) {
@@ -892,11 +1021,15 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     }
     video::touch_heartbeat(&dir);
     // Past the first few segments someone is really watching (not a hover
-    // preview); the idle reaper gives those renditions much longer.
-    if seg.get(4..9).and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 3) {
+    // preview); the idle reaper gives those renditions much longer. A
+    // byte-range read is a scrub preview (the I-frame playlist), not that.
+    let ranged = req.header("range").is_some();
+    if !ranged && seg.get(4..9).and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 3) {
         video::mark_watched(&dir);
     }
-    file_reply(&req, &path, if fmp4 { "video/mp4" } else { "video/mp2t" }, &[("Cache-Control", format!("{}, max-age=86400", if public { "public" } else { "private" }))], false).await
+    // Ranges: the I-frame playlist points at the first frame of each
+    // segment as a byte range.
+    file_reply(&req, &path, if fmp4 { "video/mp4" } else { "video/mp2t" }, &[("Cache-Control", format!("{}, max-age=86400", if public { "public" } else { "private" }))], true).await
 }
 
 // ---- custom video thumbnails ------------------------------------------------------------------------

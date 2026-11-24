@@ -19,3 +19,22 @@ fn real_segments() {
         std::fs::write(format!("{dir}/{prefix}_out.mp4"), out).unwrap();
     }
 }
+
+/// Cuts each `<name>.ts` in NYX_IFRAME_DIR to its first frame (what the
+/// I-frame playlist's byte range asks for) as `<name>.first.ts`, so ffmpeg
+/// can check the cut decodes to a picture.
+#[test]
+fn real_first_frames() {
+    let Ok(dir) = std::env::var("NYX_IFRAME_DIR") else { return };
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".ts") || name.ends_with(".first.ts") {
+            continue;
+        }
+        let data = std::fs::read(e.path()).unwrap();
+        let len = nyxframe_player::ts::first_frame_len(&data, true).expect("a first frame");
+        println!("{name}: {} of {} bytes", len, data.len());
+        assert!(len < data.len() / 2, "the first frame should be a small part of {name}");
+        std::fs::write(format!("{dir}/{}.first.ts", name.trim_end_matches(".ts")), &data[..len]).unwrap();
+    }
+}

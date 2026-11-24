@@ -14,6 +14,7 @@ struct MediaDetailScreen: View {
     var body: some View {
         MediaDetailContent(
             mediaId: currentId,
+            siblings: siblings,
             previousId: neighbor(-1),
             nextId: neighbor(1),
             onNavigate: { currentId = $0 }
@@ -30,6 +31,7 @@ struct MediaDetailScreen: View {
 
 private struct MediaDetailContent: View {
     let mediaId: Int
+    let siblings: [Int]
     let previousId: Int?
     let nextId: Int?
     let onNavigate: (Int) -> Void
@@ -40,11 +42,14 @@ private struct MediaDetailContent: View {
     @State private var playingVideo = false
     @State private var viewingImage = false
     @State private var commentDraft = ""
+    @State private var partyTicket: TVPartyTicket?
+    @State private var partyError: String?
 
     private static let reactions = ["👍", "❤️", "😂", "😮", "😢", "🔥"]
 
-    init(mediaId: Int, previousId: Int?, nextId: Int?, onNavigate: @escaping (Int) -> Void) {
+    init(mediaId: Int, siblings: [Int], previousId: Int?, nextId: Int?, onNavigate: @escaping (Int) -> Void) {
         self.mediaId = mediaId
+        self.siblings = siblings
         self.previousId = previousId
         self.nextId = nextId
         self.onNavigate = onNavigate
@@ -64,9 +69,16 @@ private struct MediaDetailContent: View {
             }
         }
         .tvScreenBackground()
-        .task { await viewModel.load() }
+        .task {
+            await viewModel.load()
+            // Resume point, qualities and chapters ready before Play.
+            if let media = viewModel.media { await TVPlaybackPlans.shared.prefetch(media) }
+        }
         .fullScreenCover(isPresented: $playingVideo) {
-            if let media = viewModel.media { TVVideoPlayerScreen(media: media) }
+            if let media = viewModel.media { TVVideoPlayerScreen(media: media, siblings: siblings) }
+        }
+        .fullScreenCover(item: $partyTicket) { ticket in
+            if let media = viewModel.media { TVVideoPlayerScreen(media: media, party: ticket) }
         }
         .fullScreenCover(isPresented: $viewingImage) {
             if let media = viewModel.media { TVImageViewer(media: media) }
@@ -212,6 +224,23 @@ private struct MediaDetailContent: View {
                     }
                     .tint(viewModel.reactions.myReaction == emoji ? TVTheme.accent : nil)
                 }
+            }
+            if media.isVideo, media.locked != true {
+                Button {
+                    Task {
+                        do {
+                            let name = session.currentUser?.displayName ?? session.currentUser?.username ?? "Apple TV"
+                            partyTicket = try await TVPartyHost.start(media: media, name: name)
+                        } catch {
+                            partyError = error.coreMessage
+                        }
+                    }
+                } label: {
+                    Label("Watch Party", systemImage: "person.3.fill")
+                }
+            }
+            if let partyError {
+                Text(partyError).font(.caption).foregroundStyle(.orange)
             }
             Spacer(minLength: 0)
             if let nextId {

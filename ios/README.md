@@ -109,8 +109,9 @@ ios/
         Auth, MediaDetail, Upload, Studio, Profile, Messages, Notifications, Settings, ...
   ImageGalleryTests/          Model-decoding unit tests
   NyxframeTV/                 Apple TV app (see below)
-    Resources/              Info.plist, Assets.xcassets (layered icon + Top Shelf)
+    Resources/              Info.plist, entitlements (App Group), Assets.xcassets (layered icon + Top Shelf)
     Sources/                TV-only UI, background music, TV API additions
+  NyxframeTVTopShelf/         Top Shelf extension (reads the snapshot the Rust core writes into the App Group)
 ```
 
 ## Apple TV (tvOS 17+)
@@ -142,10 +143,25 @@ and `VideoPlayerController`, and adds its own focus-driven interface:
 - **Home filters** include the web's 18+ choice (Show / Hide / Only 18+,
   remembered on the TV), and grids are always four cards across.
 
+- **Sign in with your phone:** the TV shows a code and a QR code; approve
+  it on the website (`/link`) or in the iPhone app (Settings → Sign in an
+  Apple TV). The password form is still there.
+- **Playback:** frame-rate matching (the per-quality master carries
+  FRAME-RATE), thumbnails while scrubbing (the server's I-frame playlist),
+  HEVC when the server has made it, Up Next with a countdown, Skip to the
+  next chapter, Repeat A-B, Picture in Picture.
+- **Watch parties:** start one on any video (others join with the code or
+  the QR code on screen), or join with a code from Home.
+- **Top Shelf:** Continue Watching, Trending and New Videos on the Apple TV
+  Home screen, each with Play.
+- **tvOS 18:** a sidebar with Explore / You sections and Night Gallery as its
+  own place; tvOS 17 keeps the tab bar.
+
 Browsing, watching and the music all work signed out; signing in unlocks
 the personal feeds, likes, comments, inbox and messaging.
 
 **Build:** `xcodegen generate`, then build the `NyxframeTV` scheme for an
 Apple TV or the tvOS Simulator. CI (`.github/workflows/build-tvos.yml`)
-produces an unsigned `NyxframeTV-*.ipa` artifact that can be signed and
-sideloaded onto an Apple TV.
+produces an ad-hoc signed `NyxframeTV-v*.ipa` artifact (Top Shelf extension
+inside, App Group on every part) that can be re-signed and sideloaded onto an
+Apple TV.

@@ -70,35 +70,118 @@ extension View {
 
 // MARK: - Palette
 
-/// The cinema palette, same as the website and the iPhone app.
+/// Nocturne at ten feet: the iPhone app's night palette (indigo sky,
+/// violet and magenta glows, a static starfield) with editorial type --
+/// numbered section heads, a monospaced kicker, big bold titles.
 enum TVTheme {
     static let accent = Color(hex: Appearance.defaultAccentHex)
-    static let ember = Color(hex: "#ff8a5c")
-    static let base = Color(red: 0.027, green: 0.031, blue: 0.047)
-    static let panel = Color(red: 0.078, green: 0.09, blue: 0.133)
-    static let background = LinearGradient(
-        colors: [base, Color(red: 0.039, green: 0.043, blue: 0.063)],
-        startPoint: .top, endPoint: .bottom
-    )
+    /// Neon magenta (the iPhone's `Nyx.ember`).
+    static let ember = Color(hex: "#ff4fd8")
+    static let violet = Color(hex: "#8b5cff")
+    static let cyan = Color(hex: "#4fe3ff")
+    static let skyTop = Color(hex: "#07061a")
+    static let skyBottom = Color(hex: "#0c0a22")
+    static let glow = Color(hex: "#3a1e86")
+    static let glowAlt = Color(hex: "#5c1860")
+    static let star = Color(hex: "#ede9ff")
+    static let mist = Color(hex: "#a8a2cc")
+    static let base = skyTop
+    static let panel = Color(hex: "#161236")
+    static let background = LinearGradient(colors: [skyTop, skyBottom], startPoint: .top, endPoint: .bottom)
     static let gridSpacing: CGFloat = 44
     static let gridColumns = 4
+    static let kicker: Font = .system(size: 22, weight: .semibold, design: .monospaced)
+
+    /// "01", "02" … for section heads.
+    static func index(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+}
+
+/// The night sky behind every screen. Drawn once into a flattened layer
+/// (gradients + a seeded starfield), so it costs nothing while the content
+/// over it scrolls or lifts on focus.
+struct TVNightSky: View {
+    var body: some View {
+        ZStack {
+            TVTheme.background
+            RadialGradient(colors: [TVTheme.glow.opacity(0.55), .clear], center: UnitPoint(x: 0.05, y: -0.05), startRadius: 20, endRadius: 1100)
+            RadialGradient(colors: [TVTheme.glowAlt.opacity(0.35), .clear], center: UnitPoint(x: 1.05, y: 0.95), startRadius: 20, endRadius: 1000)
+            Canvas { canvas, size in
+                var state: UInt64 = 0x6E79_7866
+                func next() -> Double {
+                    state &+= 0x9E37_79B9_7F4A_7C15
+                    var z = state
+                    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                    return Double((z ^ (z >> 31)) >> 11) / Double(1 << 53)
+                }
+                for _ in 0..<140 {
+                    let x = next() * size.width, y = next() * size.height
+                    let d = 1.0 + next() * 2.4
+                    canvas.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)), with: .color(TVTheme.star.opacity(0.2 + next() * 0.55)))
+                }
+            }
+        }
+        .drawingGroup()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 struct TVScreenBackground: ViewModifier {
     func body(content: Content) -> some View {
-        // Near-black with the website's ember glow in the corner.
-        content.background(
-            ZStack {
-                TVTheme.background
-                RadialGradient(colors: [TVTheme.accent.opacity(0.22), .clear], center: UnitPoint(x: 0.1, y: -0.05), startRadius: 20, endRadius: 900)
-            }
-            .ignoresSafeArea()
-        )
+        content.background(TVNightSky().ignoresSafeArea())
     }
 }
 
 extension View {
     func tvScreenBackground() -> some View { modifier(TVScreenBackground()) }
+}
+
+/// An editorial section head: a neon index number, a big title, a hairline.
+struct TVSectionHeader: View {
+    var index: Int?
+    let title: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 18) {
+            if let index {
+                Text(TVTheme.index(index))
+                    .font(TVTheme.kicker)
+                    .foregroundStyle(TVTheme.ember)
+            }
+            Text(title).font(.system(size: 38, weight: .heavy))
+            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1).frame(maxWidth: .infinity)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A QR code from the Rust core's matrix (`qrCode`), drawn crisp at any
+/// size on a white tile (phones read dark-on-light).
+struct TVQRCodeView: View {
+    let text: String
+    var size: CGFloat = 320
+
+    var body: some View {
+        let code = qrCode(text: text)
+        Canvas { canvas, area in
+            guard let code, code.size > 0 else { return }
+            let n = Int(code.size)
+            let margin = area.width * 0.08
+            let cell = (area.width - margin * 2) / CGFloat(n)
+            var path = Path()
+            for row in 0..<n {
+                for col in 0..<n where code.modules[row * n + col] {
+                    path.addRect(CGRect(x: margin + CGFloat(col) * cell, y: margin + CGFloat(row) * cell, width: cell + 0.5, height: cell + 0.5))
+                }
+            }
+            canvas.fill(path, with: .color(.black))
+        }
+        .frame(width: size, height: size)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
+        .accessibilityLabel("QR code")
+    }
 }
 
 // MARK: - Media card
@@ -135,8 +218,33 @@ struct TVMediaCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(width: width)
+            .modifier(TVFocusGlow())
         }
         .buttonStyle(.card)
+    }
+}
+
+/// A neon edge on the focused card (on top of tvOS's own lift): one stroke
+/// and one shadow, only while focused.
+struct TVFocusGlow: ViewModifier {
+    @Environment(\.isFocused) private var focused
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(TVTheme.ember.opacity(focused ? 0.8 : 0), lineWidth: 3))
+            .shadow(color: TVTheme.ember.opacity(focused ? 0.45 : 0), radius: focused ? 24 : 0)
+    }
+}
+
+/// Starts loading the posters a few cards past the one that just came on
+/// screen, so a fast swipe along a shelf finds them decoded already.
+enum TVImagePrefetch {
+    static func ahead(of item: MediaItem, in list: [MediaItem], count: Int = 4) {
+        guard let i = list.firstIndex(where: { $0.id == item.id }) else { return }
+        let urls = list.dropFirst(i + 1).prefix(count).compactMap { $0.thumbUrl.flatMap(URL.init(string:)) }
+        for url in urls where DecodedImageMemoryCache.shared.image(for: url) == nil {
+            Task(priority: .utility) { _ = try? await ImageCache.shared.loadImage(for: url) }
+        }
     }
 }
 
@@ -212,16 +320,19 @@ struct TVMediaGrid: View {
 struct TVMediaShelf: View {
     let title: String
     let items: [MediaItem]
+    /// The editorial number in the head ("01"), if any.
+    var index: Int?
     let onSelect: (MediaItem, [MediaItem]) -> Void
 
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 20) {
-                Text(title).font(.title3.bold())
+                TVSectionHeader(index: index, title: title)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: TVTheme.gridSpacing) {
                         ForEach(items) { item in
                             TVMediaCard(item: item, width: 340) { onSelect(item, items) }
+                                .onAppear { TVImagePrefetch.ahead(of: item, in: items) }
                         }
                     }
                     .padding(.vertical, 30)
@@ -354,5 +465,41 @@ extension Int {
         case 1_000...: return String(format: "%.1fK", Double(self) / 1_000)
         default: return String(self)
         }
+    }
+}
+
+/// A card for a core `FeedItem` (search by meaning, Watch), same look as
+/// `TVMediaCard`.
+struct TVFeedCard: View {
+    let item: FeedItem
+    var width: CGFloat = 340
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .overlay {
+                        CachedAsyncImage(url: item.posterURL ?? item.thumbUrl.flatMap(URL.init(string:))) { phase in
+                            switch phase {
+                            case .success(let image): image.resizable().scaledToFill()
+                            default: Color.white.opacity(0.06)
+                            }
+                        }
+                    }
+                    .clipped()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.displayTitle).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(item.creator).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: width)
+            .modifier(TVFocusGlow())
+        }
+        .buttonStyle(.card)
     }
 }

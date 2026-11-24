@@ -37,6 +37,7 @@ mod upload;
 mod user_settings;
 mod util;
 mod video;
+mod tv;
 mod webpush;
 
 use axum::Router;
@@ -53,6 +54,12 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/auth/login", post(acc::login))
         .route("/api/auth/2fa/verify", post(acc::verify_2fa))
         .route("/api/auth/logout", post(acc::logout))
+        .route("/api/auth/device/start", post(tv::device_start))
+        .route("/api/auth/device/poll", post(tv::device_poll))
+        .route("/api/auth/device/approve", post(tv::device_approve))
+        .route("/api/tv/home", get(tv::home))
+        .route("/api/me/unread", get(tv::unread))
+        .route("/link", get(tv::link_get).post(tv::link_post))
         .route("/api/me", get(acc::me))
         .route("/api/me/profile", patch(acc::update_profile))
         .route("/api/me/settings", patch(acc::update_settings))
@@ -165,6 +172,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}/hls/master.m3u8", get(serve::hls_master))
         .route("/api/media/{media_id}/hls/{quality}/playlist.m3u8", get(serve::hls_playlist))
         .route("/api/media/{media_id}/hls/{quality}/master.m3u8", get(extras::quality_master))
+        .route("/api/media/{media_id}/hls/{quality}/iframes.m3u8", get(serve::hls_iframes))
         .route("/api/media/{media_id}/hls/{quality}/{segment}", get(serve::hls_segment))
         .route("/api/media/{media_id}/playback-extras", get(extras::playback_extras))
         .route("/api/media/{media_id}/sprite.jpg", get(extras::sprite_sheet))

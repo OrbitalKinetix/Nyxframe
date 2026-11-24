@@ -78,6 +78,89 @@ fn parse_pes(raw: &[u8]) -> Option<Pes> {
     Some(Pes { pts, dts: dts.or(pts), data: raw[body..].to_vec() })
 }
 
+/// A PSI section's table bytes (after the pointer field), or None if cut.
+fn psi_table(payload: &[u8]) -> Option<&[u8]> {
+    let ptr = *payload.first()? as usize;
+    payload.get(1 + ptr..).filter(|t| t.len() >= 12)
+}
+
+/// PAT: the first program's PMT PID.
+fn pat_pmt_pid(payload: &[u8]) -> Option<u16> {
+    let t = psi_table(payload)?;
+    let section_len = (((t[1] & 0x0f) as usize) << 8) | t[2] as usize;
+    let end = (3 + section_len).saturating_sub(4).min(t.len());
+    let mut j = 8;
+    while j + 4 <= end {
+        let program = ((t[j] as u16) << 8) | t[j + 1] as u16;
+        let pmt = (((t[j + 2] & 0x1f) as u16) << 8) | t[j + 3] as u16;
+        if program != 0 {
+            return Some(pmt);
+        }
+        j += 4;
+    }
+    None
+}
+
+/// PMT: every elementary stream as (codec, PID), in order.
+fn pmt_streams(payload: &[u8]) -> Vec<(Codec, u16)> {
+    let mut out = Vec::new();
+    let Some(t) = psi_table(payload) else { return out };
+    let section_len = (((t[1] & 0x0f) as usize) << 8) | t[2] as usize;
+    let end = (3 + section_len).saturating_sub(4).min(t.len());
+    let info_len = (((t[10] & 0x0f) as usize) << 8) | t[11] as usize;
+    let mut j = 12 + info_len;
+    while j + 5 <= end {
+        let codec = Codec::from_stream_type(t[j]);
+        let es_pid = (((t[j + 1] & 0x1f) as u16) << 8) | t[j + 2] as u16;
+        let es_info = (((t[j + 3] & 0x0f) as usize) << 8) | t[j + 4] as usize;
+        out.push((codec, es_pid));
+        j += 5 + es_info;
+    }
+    out
+}
+
+/// Bytes from the start of a segment to the end of its first video frame:
+/// PAT + PMT + the first video PES (the keyframe an HLS segment starts
+/// with), with whatever audio is interleaved. That byte range is what an
+/// I-frame playlist (`#EXT-X-I-FRAMES-ONLY`) points at, so a player can show
+/// one frame per segment while scrubbing without fetching whole segments.
+/// None until a second video PES (or the end of a complete buffer) closes
+/// the first one; `complete` says `data` is the whole segment.
+pub fn first_frame_len(data: &[u8], complete: bool) -> Option<usize> {
+    let start = (0..PACKET.min(data.len())).find(|&i| data[i] == 0x47 && data.get(i + PACKET).is_none_or(|b| *b == 0x47))?;
+    let mut pmt_pid = None;
+    let mut video_pid = None;
+    let mut seen_frame = false;
+    let mut i = start;
+    while i + PACKET <= data.len() {
+        let p = &data[i..i + PACKET];
+        let at = i;
+        i += PACKET;
+        if p[0] != 0x47 {
+            continue;
+        }
+        let pusi = p[1] & 0x40 != 0;
+        let pid = (((p[1] & 0x1f) as u16) << 8) | p[2] as u16;
+        let afc = (p[3] >> 4) & 0x3;
+        let off = if afc == 3 { 5 + p[4] as usize } else { 4 };
+        if afc == 0 || afc == 2 || off >= PACKET {
+            continue;
+        }
+        let payload = &p[off..];
+        if pid == 0 {
+            pmt_pid = pat_pmt_pid(payload).or(pmt_pid);
+        } else if Some(pid) == pmt_pid && video_pid.is_none() {
+            video_pid = pmt_streams(payload).into_iter().find(|(c, _)| c.is_video()).map(|(_, p)| p);
+        } else if Some(pid) == video_pid && pusi {
+            if seen_frame {
+                return Some(at);
+            }
+            seen_frame = true;
+        }
+    }
+    (complete && seen_frame).then_some(i)
+}
+
 pub fn demux(data: &[u8]) -> Demuxed {
     let mut out = Demuxed::default();
     let mut pmt_pid: Option<u16> = None;
@@ -107,43 +190,17 @@ pub fn demux(data: &[u8]) -> Demuxed {
         }
         let payload = &p[off..];
         if pid == 0 {
-            // PAT: first program's PMT PID.
-            let ptr = payload[0] as usize;
-            let t = &payload[1 + ptr..];
-            if t.len() >= 12 {
-                let section_len = (((t[1] & 0x0f) as usize) << 8) | t[2] as usize;
-                let end = (3 + section_len).saturating_sub(4).min(t.len());
-                let mut j = 8;
-                while j + 4 <= end {
-                    let program = ((t[j] as u16) << 8) | t[j + 1] as u16;
-                    let pmt = (((t[j + 2] & 0x1f) as u16) << 8) | t[j + 3] as u16;
-                    if program != 0 {
-                        pmt_pid = Some(pmt);
-                        break;
-                    }
-                    j += 4;
-                }
+            if let Some(pmt) = pat_pmt_pid(payload) {
+                pmt_pid = Some(pmt);
             }
         } else if Some(pid) == pmt_pid {
-            let ptr = payload[0] as usize;
-            let t = &payload[1 + ptr..];
-            if t.len() >= 12 {
-                let section_len = (((t[1] & 0x0f) as usize) << 8) | t[2] as usize;
-                let end = (3 + section_len).saturating_sub(4).min(t.len());
-                let info_len = (((t[10] & 0x0f) as usize) << 8) | t[11] as usize;
-                let mut j = 12 + info_len;
-                while j + 5 <= end {
-                    let codec = Codec::from_stream_type(t[j]);
-                    let es_pid = (((t[j + 1] & 0x1f) as u16) << 8) | t[j + 2] as u16;
-                    let es_info = (((t[j + 3] & 0x0f) as usize) << 8) | t[j + 4] as usize;
-                    if codec.is_video() && video.pid.is_none() {
-                        video.pid = Some(es_pid);
-                        out.video_codec = Some(codec);
-                    } else if codec.is_audio() && audio.pid.is_none() {
-                        audio.pid = Some(es_pid);
-                        out.audio_codec = Some(codec);
-                    }
-                    j += 5 + es_info;
+            for (codec, es_pid) in pmt_streams(payload) {
+                if codec.is_video() && video.pid.is_none() {
+                    video.pid = Some(es_pid);
+                    out.video_codec = Some(codec);
+                } else if codec.is_audio() && audio.pid.is_none() {
+                    audio.pid = Some(es_pid);
+                    out.audio_codec = Some(codec);
                 }
             }
         } else {
@@ -361,4 +418,52 @@ pub fn adts_frames(data: &[u8]) -> (Option<AdtsConfig>, Vec<&[u8]>) {
         i += len;
     }
     (cfg, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet(pid: u16, pusi: bool, payload: &[u8]) -> Vec<u8> {
+        let mut p = vec![0x47, ((pusi as u8) << 6) | ((pid >> 8) as u8 & 0x1f), pid as u8, 0x10];
+        p.extend_from_slice(payload);
+        p.resize(PACKET, 0xff);
+        p
+    }
+
+    fn pat() -> Vec<u8> {
+        // pointer, table 0, section len 13, ts id, version, sections, program 1 -> PMT 0x1000, CRC.
+        packet(0, true, &[0, 0x00, 0xb0, 0x0d, 0, 1, 0xc1, 0, 0, 0, 1, 0xf0, 0x00, 0, 0, 0, 0])
+    }
+
+    fn pmt() -> Vec<u8> {
+        // H.264 on 0x100, AAC on 0x101.
+        packet(0x1000, true, &[0, 0x02, 0xb0, 0x17, 0, 1, 0xc1, 0, 0, 0xe1, 0x00, 0xf0, 0x00, 0x1b, 0xe1, 0x00, 0xf0, 0x00, 0x0f, 0xe1, 0x01, 0xf0, 0x00, 0, 0, 0, 0])
+    }
+
+    #[test]
+    fn first_frame_ends_at_the_next_video_pes() {
+        let mut data = pat();
+        data.extend(pmt());
+        data.extend(packet(0x100, true, &[0, 0, 1, 0xe0]));
+        data.extend(packet(0x100, false, &[1, 2, 3]));
+        data.extend(packet(0x101, true, &[0, 0, 1, 0xc0]));
+        data.extend(packet(0x100, false, &[4, 5, 6]));
+        let second = data.len();
+        data.extend(packet(0x100, true, &[0, 0, 1, 0xe0]));
+        assert_eq!(first_frame_len(&data, false), Some(second));
+        // Cut before the next frame: unknown, unless it is the whole segment.
+        assert_eq!(first_frame_len(&data[..second], false), None);
+        assert_eq!(first_frame_len(&data[..second], true), Some(second));
+        // The demuxer still reads the same tables.
+        let d = demux(&data);
+        assert_eq!(d.video_codec, Some(Codec::H264));
+        assert_eq!(d.audio_codec, Some(Codec::Aac));
+    }
+
+    #[test]
+    fn garbage_has_no_frame() {
+        assert_eq!(first_frame_len(&[0u8; 1000], true), None);
+        assert_eq!(first_frame_len(&[], true), None);
+    }
 }

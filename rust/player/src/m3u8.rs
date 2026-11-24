@@ -111,6 +111,32 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
     p
 }
 
+/// One entry of an I-frame playlist: the segment it lives in (URI as the
+/// media playlist names it), how long until the next one, and the byte
+/// length of the frame from the segment's start (`ts::first_frame_len`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IFrame {
+    pub uri: String,
+    pub duration: f64,
+    pub length: usize,
+}
+
+/// An `#EXT-X-I-FRAMES-ONLY` playlist (one keyframe per segment, as byte
+/// ranges). Apple TV scrubbing shows these frames as previews; without one
+/// the scrub bar is blank. `query` is appended to every URI (the access
+/// token), `ended` closes it (else it is an EVENT playlist that grows).
+pub fn iframe_playlist(frames: &[IFrame], query: &str, ended: bool) -> String {
+    let target = frames.iter().map(|f| f.duration).fold(1.0_f64, f64::max).ceil() as u64;
+    let mut out = format!("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:{}\n#EXT-X-I-FRAMES-ONLY\n", if ended { "VOD" } else { "EVENT" });
+    for f in frames {
+        out.push_str(&format!("#EXTINF:{:.3},\n#EXT-X-BYTERANGE:{}@0\n{}{}\n", f.duration, f.length, f.uri, query));
+    }
+    if ended {
+        out.push_str("#EXT-X-ENDLIST\n");
+    }
+    out
+}
+
 /// Resolves a playlist line against the playlist's own URL.
 pub fn resolve(base: &str, uri: &str) -> String {
     if uri.starts_with("http://") || uri.starts_with("https://") {
@@ -150,5 +176,17 @@ mod tests {
         assert_eq!(p.segment_at(0.0), Some(0));
         assert_eq!(resolve("https://g/api/media/1/hls/720p/playlist.m3u8?access=a", "seg_00001.ts"), "https://g/api/media/1/hls/720p/seg_00001.ts?access=a");
         assert_eq!(resolve("https://g/api/x/master.m3u8", "/api/media/1/hls/720p/playlist.m3u8?access=a"), "https://g/api/media/1/hls/720p/playlist.m3u8?access=a");
+    }
+    #[test]
+    fn iframe_playlist_lists_byte_ranges() {
+        let frames = vec![IFrame { uri: "seg_00000.ts".into(), duration: 6.0, length: 30080 }, IFrame { uri: "seg_00001.ts".into(), duration: 4.5, length: 25004 }];
+        let text = iframe_playlist(&frames, "?access=abc", true);
+        assert!(text.contains("#EXT-X-I-FRAMES-ONLY"));
+        assert!(text.contains("#EXT-X-TARGETDURATION:6"));
+        assert!(text.contains("#EXT-X-BYTERANGE:30080@0\nseg_00000.ts?access=abc"));
+        assert!(text.contains("#EXT-X-PLAYLIST-TYPE:VOD"));
+        assert!(text.ends_with("#EXT-X-ENDLIST\n"));
+        let open = iframe_playlist(&frames[..1], "", false);
+        assert!(open.contains("EVENT") && !open.contains("ENDLIST"));
     }
 }

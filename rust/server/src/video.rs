@@ -287,6 +287,11 @@ pub struct SourceInfo {
     pub height: i64,
     /// Whole-file bits per second (video + audio).
     pub bitrate: i64,
+    /// Frames per second (0 = not probed yet: files written before it was
+    /// kept; `source_info_backfill` fills it in). HLS masters declare it as
+    /// FRAME-RATE so Apple TV can switch the TV to the video's own rate.
+    #[serde(default)]
+    pub fps: f64,
 }
 
 static SOURCE_INFO: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, SourceInfo>>> = std::sync::LazyLock::new(Default::default);
@@ -309,10 +314,10 @@ pub async fn source_info(app: &App, id: i64, item: &Value) -> Option<SourceInfo>
         None => {
             let src = crate::serve::source_path(app, item)?;
             let (w, h) = probe_dims(&src).await?;
-            let (duration, rate) = probe_duration_bitrate(&src).await;
+            let ((duration, rate), fps) = tokio::join!(probe_duration_bitrate(&src), probe_fps(&src));
             let size = crate::media_files::file_size(&src) as f64;
             let bitrate = rate.filter(|r| *r > 0).or_else(|| duration.filter(|d| *d > 0.0).map(|d| (size * 8.0 / d) as i64)).unwrap_or(0);
-            let i = SourceInfo { width: w, height: h, bitrate };
+            let i = SourceInfo { width: w, height: h, bitrate, fps: fps.unwrap_or(0.0) };
             if let Some(dir) = Path::new(&file).parent() {
                 let _ = tokio::fs::create_dir_all(dir).await;
             }
@@ -322,6 +327,34 @@ pub async fn source_info(app: &App, id: i64, item: &Value) -> Option<SourceInfo>
     };
     SOURCE_INFO.lock().ok()?.insert(file, info);
     Some(info)
+}
+
+/// Adds the frame rate to a source info written before it was kept.
+/// True when it probed (the caller paces itself on that).
+pub async fn ensure_source_fps(app: &App, id: i64, item: &Value) -> bool {
+    let Some(mut info) = source_info(app, id, item).await else { return false };
+    if info.fps > 0.0 {
+        return false;
+    }
+    let Some(src) = crate::serve::source_path(app, item) else { return false };
+    // -1 = probed, no usable rate: don't ask again.
+    info.fps = probe_fps(&src).await.unwrap_or(-1.0);
+    let file = format!("{}/source-info.json", extras_dir(app, id, &digest_seed(id, item)));
+    let _ = tokio::fs::write(&file, serde_json::to_vec(&info).unwrap_or_default()).await;
+    if let Ok(mut m) = SOURCE_INFO.lock() {
+        m.insert(file, info);
+    }
+    true
+}
+
+/// The FRAME-RATE a rendition plays at (small rungs are capped at 30, see
+/// `FPS_CAP_LINES`), with three decimals as HLS wants; None when unknown.
+pub fn rung_frame_rate(quality: &str, info: &SourceInfo) -> Option<String> {
+    if info.fps <= 0.0 {
+        return None;
+    }
+    let capped = profile(quality).is_some_and(|p| p.lines <= FPS_CAP_LINES) && info.fps > 34.0;
+    Some(format!("{:.3}", if capped { 30.0 } else { info.fps }))
 }
 
 /// A rendition that wouldn't make the picture smaller than the source:
@@ -1038,7 +1071,7 @@ mod tests {
     }
 
     fn info(width: i64, height: i64) -> SourceInfo {
-        SourceInfo { width, height, bitrate: 6_000_000 }
+        SourceInfo { width, height, bitrate: 6_000_000, fps: 30.0 }
     }
 
     #[test]

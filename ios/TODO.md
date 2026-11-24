@@ -1,7 +1,57 @@
 # Nyxframe iOS / tvOS — to do
 
-Updated 2026-11-16 (v1.56.0 — Nocturne features in the apps).
+Updated 2026-11-24 (Apple TV: 15 upgrades).
 
+
+
+## 2026-11-24 — Apple TV: 15 upgrades
+Logic in Rust: core `rust/core/src/tv.rs` (UniFFI: sign in with a code, QR matrix, Home bundle, unread counts, Top
+Shelf snapshot, up next + its timing, Watch-row preview URL + settle time, search by meaning); server
+`rust/server/src/tv.rs` + HLS changes in `serve.rs` / `extras.rs` / `video.rs`; player crate `ts::first_frame_len`
++ `m3u8::iframe_playlist`. Swift only draws and wires AVKit.
+- [x] 1. Watch tab opens the real player (`TVMediaPlayerLoader` → `TVVideoPlayerScreen`): retries, resume, quality,
+      captions, heatmap, music fade, Up Next, PiP — the bare `AVPlayer` full-screen view is gone
+- [x] 2. Watch row previews wait for focus to settle (450 ms) and play the 480p rendition (the website's hover
+      previews), not the full ladder; posters through `CachedAsyncImage`
+- [x] 3. Scrub thumbnails: server `GET /api/media/{id}/hls/{q}/iframes.m3u8` (one keyframe per segment as a byte
+      range, measured once per segment, kept as `iframes.idx` when the rendition is complete; never starts an
+      encode); segments now answer Range; checked on real 480p/1080p/original segments (each cut decodes 1 frame,
+      1080p 72 KB of 1.3 MB)
+- [x] 4. Frame-rate matching + HEVC: the TV always plays the per-quality master, which now carries RESOLUTION,
+      FRAME-RATE (new `SourceInfo.fps`, backfilled by `source_info_backfill`), the I-frame playlist and, for Apple
+      players, the `-hevc` rung of that size when the warmer made it; `appliesPreferredDisplayCriteriaAutomatically`
+- [x] 5. Player plumbing: one AVPlayer periodic observer (`TVPlaybackClock`) instead of a 0.5 s sleep loop; menus and
+      chapter markers rebuilt only when they change; server resume (`playbackPlan.startAt`) now applied on the TV
+- [x] 6. Up Next: contextual "Up Next" button near the end + countdown card at the end (core `upNext`: next video in
+      the list it came from, else "more like this", else trending); "Skip to <chapter>" for the first 12 s of a
+      chapter; Repeat A-B menu in the transport bar (core `playerAbJump`)
+- [x] 7. Top Shelf extension `NyxframeTVTopShelf` (Continue Watching with progress, Trending, New Videos; Play +
+      open actions as `nyxframe://` links); the app refreshes `topshelf.json` in the App Group (core
+      `refreshTopShelf`) at launch, sign-in changes and going to the background
+- [x] 8. Sign in with your phone: TV shows a code + QR (core `deviceLinkStart`/`deviceLinkPoll`), approve on
+      `/link` (server page, same-origin form) or iPhone Settings → "Sign in an Apple TV" (`deviceLinkApprove`);
+      password form kept as "Use a Password Instead"
+- [x] 9. Watch parties on the TV: "Watch Party" on a post (hosts; QR to join), Home → "Join a Party" by code,
+      `nyxframe://party/CODE`; overlay with members, chat lines, floating reactions; Party menu (react / leave)
+- [x] 10. Picture in Picture (`TVPictureInPicture`): the session outlives the player screen, restores full screen
+- [x] 11. tvOS 18 sidebar (`.sidebarAdaptable`, sections Explore / You, Night Gallery as its own place); tvOS 17 keeps
+      the tab bar
+- [x] 12. Nocturne look on TV: night sky (flattened gradients + seeded stars), numbered editorial section heads,
+      neon focus edge on cards
+- [x] 13. Search: "Looks like …" row from search by meaning (CLIP), tag suggestions while typing, search links
+- [x] 14. Home in one request (`/api/tv/home`, built in parallel on the server; was 5 + up to 10 sequential calls),
+      posters a few cards ahead prefetched, playback plans prefetched on the detail screen / hero; unread counts in
+      one small request (`/api/me/unread`, also on iPhone) and no polling in the background
+- [x] 15. release-ios.yml: tvOS failures print every error and turn the run red (iPhone IPA still ships), the Top
+      Shelf appex must be inside, every part's signature + App Group printed, the published Apple TV IPA is
+      downloaded back and verified; build-tvos.yml checks the appex too
+- [x] Checked on Linux: core tests (QR, preview URL, up-next timing), server tests (device codes), player tests
+      (first-frame cut, I-frame playlist), Swift type-check of every new core call site against the regenerated
+      bindings. SwiftUI/AVKit views compile in CI only
+- [ ] On a device: PiP restore, frame-rate switch (24/50 fps video), scrub thumbnails, Top Shelf images (remote URLs),
+      sidebar on tvOS 18, QR sign-in end to end, party sync on the TV
+- [ ] Top Shelf images are server URLs (the Home screen loads them); if tvOS won't load them for private posts,
+      write posters into the App Group instead
 
 ## v1.56.0 (2026-11-16) — Nocturne features
 Logic in the Rust core (`rust/core/src/nocturne.rs`, UniFFI): heatmap session + upload, extras parsing, heat curve

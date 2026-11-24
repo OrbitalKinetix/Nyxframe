@@ -18,11 +18,11 @@ final class UnreadCountsService: ObservableObject {
             messages = 0
             return
         }
-        async let notifTask = GalleryAPIClient.shared.unreadNotificationCount()
-        async let threadsTask = GalleryAPIClient.shared.messageThreads()
-        notifications = (try? await notifTask) ?? notifications
-        if let threads = try? await threadsTask {
-            messages = threads.reduce(0) { $0 + ($1.unreadCount ?? 0) }
+        // Both counts in one small request (Rust core -> /api/me/unread),
+        // instead of the count plus the whole thread list every poll.
+        if let counts = try? await NyxCoreBridge.shared.unreadCounts() {
+            notifications = Int(counts.notifications)
+            messages = Int(counts.messages)
         }
         BadgeService.setBadge(notifications + messages)
     }

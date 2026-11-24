@@ -161,6 +161,8 @@ targets:
           # release since without an Apple TV IPA at all).
           - VisualSearchViewModel.swift
       - path: ImageGallery/Sources/Views/MediaDetail/VideoPlayerController.swift
+      # Watch parties: platform-neutral (AVFoundation); the room is the Rust core's.
+      - path: ImageGallery/Sources/Views/MediaDetail/WatchPartyController.swift
       - path: NyxframeTV/Sources
       - path: RustCore/NyxframeCore.swift
       # Listed under sources (XcodeGen has no separate `resources` key; it
@@ -172,6 +174,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.imagegallery.tvos
         PRODUCT_NAME: Nyxframe
         INFOPLIST_FILE: NyxframeTV/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NyxframeTV/Resources/NyxframeTV.entitlements
         TVOS_DEPLOYMENT_TARGET: "17.0"
         TARGETED_DEVICE_FAMILY: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
@@ -183,6 +186,11 @@ targets:
         embed: false
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+      - sdk: TVServices.framework
+      # Top Shelf (PlugIns/NyxframeTVTopShelf.appex).
+      - target: NyxframeTVTopShelf
+        embed: true
+        codeSign: true
     scheme:
       buildAction:
         targets:
@@ -191,3 +199,28 @@ targets:
         config: Debug
       archiveAction:
         config: Release
+
+  # Top Shelf extension: shows the snapshot the app's Rust core writes into
+  # the App Group (rust/core/src/tv.rs `refreshTopShelf`). Reads a JSON file
+  # only; no Rust linked in, so it stays tiny.
+  NyxframeTVTopShelf:
+    type: app-extension
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: NyxframeTVTopShelf/Sources
+      - path: ImageGallery/Sources/Services/AppGroup.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.imagegallery.tvos.topshelf
+        PRODUCT_NAME: NyxframeTVTopShelf
+        INFOPLIST_FILE: NyxframeTVTopShelf/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NyxframeTVTopShelf/Resources/NyxframeTVTopShelf.entitlements
+        TVOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "3"
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+    dependencies:
+      - sdk: TVServices.framework

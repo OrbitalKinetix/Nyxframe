@@ -7,33 +7,20 @@ struct TVHomeScreen: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
     @State private var hero: MediaItem?
-    @State private var resume: [MediaItem] = []
-    @State private var trending: [MediaItem] = []
-    @State private var fresh: [MediaItem] = []
-    @State private var videos: [MediaItem] = []
-    @State private var popular: [MediaItem] = []
-    @State private var categoryRows: [(String, [MediaItem])] = []
+    @State private var shelves: [TVHomeShelf] = []
     @State private var loaded = false
     @State private var errorMessage: String?
-
-    private let api = GalleryAPIClient.shared
+    @State private var joiningParty = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 50) {
                 if let hero { heroView(hero) }
-                if let errorMessage, trending.isEmpty, fresh.isEmpty {
+                if let errorMessage, shelves.isEmpty {
                     TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load Nyxframe", message: errorMessage) { Task { await load() } }
                 }
-                Group {
-                    TVMediaShelf(title: "Continue watching", items: resume, onSelect: open)
-                    TVMediaShelf(title: "Trending now", items: trending, onSelect: open)
-                    TVMediaShelf(title: "New arrivals", items: fresh, onSelect: open)
-                    TVMediaShelf(title: "Videos", items: videos, onSelect: open)
-                    ForEach(categoryRows, id: \.0) { row in
-                        TVMediaShelf(title: row.0, items: row.1, onSelect: open)
-                    }
-                    TVMediaShelf(title: "Most viewed", items: popular, onSelect: open)
+                ForEach(Array(shelves.enumerated()), id: \.element.key) { n, shelf in
+                    TVMediaShelf(title: shelf.title, items: shelf.media, index: n + 1, onSelect: open)
                 }
                 .padding(.horizontal, 80)
                 if !loaded { TVLoadingView(label: "Loading…").frame(maxWidth: .infinity) }
@@ -46,6 +33,9 @@ struct TVHomeScreen: View {
             guard !loaded else { return }
             await load()
         }
+        // Signing in or out changes Continue watching.
+        .onChange(of: session.currentUser?.id) { _, _ in Task { await load() } }
+        .sheet(isPresented: $joiningParty) { TVJoinPartySheet() }
     }
 
     private func heroView(_ item: MediaItem) -> some View {
@@ -61,9 +51,9 @@ struct TVHomeScreen: View {
             ], startPoint: .top, endPoint: .bottom)
             LinearGradient(colors: [TVTheme.base.opacity(0.85), .clear], startPoint: .leading, endPoint: .center)
             VStack(alignment: .leading, spacing: 18) {
-                Text("FEATURED THIS WEEK").font(.caption.weight(.heavy)).tracking(3).foregroundStyle(TVTheme.ember)
+                Text("FEATURED THIS WEEK").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
                 Text(item.title?.nilIfEmpty ?? "Untitled")
-                    .font(.system(size: 72, weight: .bold))
+                    .font(.system(size: 76, weight: .heavy))
                     .lineLimit(2)
                     .frame(maxWidth: 1100, alignment: .leading)
                 HStack(spacing: 22) {
@@ -72,18 +62,21 @@ struct TVHomeScreen: View {
                     if let c = item.categoryName { Text(c) }
                 }
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(TVTheme.mist)
                 if let d = item.description, !d.isEmpty {
                     Text(d).font(.callout).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: 1000, alignment: .leading)
                 }
                 HStack(spacing: 24) {
-                    Button { open(item, in: trending + fresh) } label: {
+                    Button { open(item, in: shelves.first?.media ?? [item]) } label: {
                         Label(item.isVideo ? "Play" : "View", systemImage: "play.fill")
                     }
                     Button { navigator.push(.user(item.username ?? "")) } label: {
                         Label("Channel", systemImage: "person.crop.circle")
                     }
                     .disabled(item.username == nil)
+                    Button { joiningParty = true } label: {
+                        Label("Join a Party", systemImage: "person.3.fill")
+                    }
                 }
                 .padding(.top, 8)
             }
@@ -97,31 +90,37 @@ struct TVHomeScreen: View {
         navigator.openMedia(item, in: list)
     }
 
+    /// Every shelf in one request (`/api/tv/home`, built in parallel on the
+    /// server; the core keeps the last good copy for a dropped connection).
     private func load() async {
         errorMessage = nil
-        async let t = api.trendingMedia(days: 14, limit: 20)
-        async let n = api.listMedia(sort: "new", limit: 20)
-        async let v = api.listMedia(mediaKind: "video", sort: "new", limit: 20)
-        async let p = api.listMedia(sort: "views", limit: 20)
-        async let c = api.categories()
         do {
-            trending = try await t
-            fresh = try await n
+            let data = try await NyxCoreBridge.shared.tvHome()
+            let bundle = try TVHomeBundle.decoder.decode(TVHomeBundle.self, from: Data(data))
+            hero = bundle.hero ?? bundle.shelves.first?.media.first
+            shelves = bundle.shelves
+            if let hero { await TVPlaybackPlans.shared.prefetch(hero) }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.coreMessage
         }
-        videos = (try? await v) ?? []
-        popular = (try? await p) ?? []
-        if session.currentUser != nil {
-            resume = (try? await api.continueWatching(limit: 12)) ?? []
-        }
-        hero = (trending + fresh).first { $0.isVideo && $0.locked != true } ?? trending.first ?? fresh.first
-        var rows: [(String, [MediaItem])] = []
-        for cat in ((try? await c) ?? []).prefix(10) where rows.count < 4 {
-            let items = (try? await api.listMedia(categoryId: cat.id, sort: "new", limit: 20)) ?? []
-            if items.count >= 4 { rows.append((cat.name, items)) }
-        }
-        categoryRows = rows
         loaded = true
     }
+}
+
+/// `/api/tv/home`.
+struct TVHomeBundle: Decodable {
+    var hero: MediaItem?
+    var shelves: [TVHomeShelf]
+
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+}
+
+struct TVHomeShelf: Decodable {
+    var key: String
+    var title: String
+    var media: [MediaItem]
 }

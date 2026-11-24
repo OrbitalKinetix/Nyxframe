@@ -147,6 +147,10 @@ jobs:
             exit 1
           fi
           echo "Assets.car: $(du -sh "$APP/Assets.car")"
+          if [ ! -d "$APP/PlugIns/NyxframeTVTopShelf.appex" ]; then
+            echo "::error::the Top Shelf extension (PlugIns/NyxframeTVTopShelf.appex) is missing from the app"
+            exit 1
+          fi
           grep -iE "actool|\.xcassets.*(warning|error)" /tmp/xcodebuild-tvos.log | grep -iE "warning|error" | head -20 || true
 
       # Same unsigned-IPA packaging as the iOS build, so the result can be

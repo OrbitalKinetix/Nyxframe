@@ -887,13 +887,21 @@ async fn source_info_backfill(app: AppRef) -> Option<Value> {
     let mut probed = 0;
     for r in rows {
         let id = r.i("id").unwrap_or(0);
-        if video::source_info_known(&app, id, &r).await {
+        let known = video::source_info_known(&app, id, &r).await;
+        if known && video::source_info(&app, id, &r).await.is_some_and(|i| i.fps != 0.0) {
             continue;
         }
         if probed >= PER_PASS || io_stalled() || video::watched_within(120) {
             break;
         }
-        video::source_info(&app, id, &r).await;
+        if known {
+            // Older files: only the frame rate is missing.
+            if !video::ensure_source_fps(&app, id, &r).await {
+                continue;
+            }
+        } else {
+            video::source_info(&app, id, &r).await;
+        }
         probed += 1;
         tokio::time::sleep(secs(2)).await;
     }

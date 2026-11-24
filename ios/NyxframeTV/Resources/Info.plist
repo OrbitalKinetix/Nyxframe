@@ -24,6 +24,20 @@
     <key>CFBundleIconName</key>
     <string>App Icon &amp; Top Shelf Image</string>
 
+    <!-- nyxframe:// links (Rust core parseDeepLink): the Top Shelf's Play
+         and open actions, watch party invites. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.imagegallery.tvos.links</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>nyxframe</string>
+            </array>
+        </dict>
+    </array>
+
     <key>UIRequiredDeviceCapabilities</key>
     <array>
         <string>arm64</string>

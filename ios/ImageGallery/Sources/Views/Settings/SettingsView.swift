@@ -145,6 +145,9 @@ struct SettingsView: View {
                     } else {
                         Label("Age verified", systemImage: "checkmark.seal.fill")
                     }
+                    NavigationLink { LinkTVView() } label: {
+                        Label("Sign in an Apple TV", systemImage: "appletv")
+                    }
                     NavigationLink("Backend") { BackendSettingsView() }
                     Toggle("Require \(biometricLock.biometryLabel) to open", isOn: $biometricLockEnabled)
                         .onChange(of: biometricLockEnabled) { newValue in

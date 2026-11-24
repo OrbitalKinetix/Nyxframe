@@ -35,8 +35,22 @@ private struct SignInForm: View {
     @State private var pendingToken: String?
     @State private var isWorking = false
     @State private var errorMessage: String?
+    /// The remote-typed fallback; signing in with a phone is the default.
+    @State private var usePassword = false
 
     var body: some View {
+        if usePassword || pendingToken != nil {
+            passwordForm
+        } else {
+            VStack(alignment: .leading, spacing: 28) {
+                TVCodeSignIn()
+                Button { usePassword = true } label: { Label("Use a Password Instead", systemImage: "keyboard") }
+            }
+            .focusSection()
+        }
+    }
+
+    private var passwordForm: some View {
         VStack(alignment: .leading, spacing: 28) {
             Text(pendingToken == nil ? "Sign in" : "Two-factor code").font(.system(size: 64, weight: .heavy))
             Text(pendingToken == nil
@@ -79,6 +93,9 @@ private struct SignInForm: View {
             }
             .frame(maxWidth: 900)
             .focusSection()
+            if pendingToken == nil {
+                Button { usePassword = false } label: { Label("Sign In with Your Phone", systemImage: "qrcode") }
+            }
             Text("New to Nyxframe? Create an account on the website or the iPhone app, then sign in here.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -123,6 +140,94 @@ private struct SignInForm: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+}
+
+// MARK: - Sign in with a code
+
+/// The TV shows a code and a QR code; the viewer approves it on a phone or
+/// computer where they're signed in (the QR code opens that page). Nothing
+/// is typed with the remote, and two-factor was already passed there. The
+/// exchange is the Rust core's (`deviceLinkStart` / `deviceLinkPoll`).
+private struct TVCodeSignIn: View {
+    @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var tabs: TVTabRouter
+    @State private var link: DeviceLink?
+    @State private var problem: String?
+    @State private var done = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 70) {
+            if let link {
+                TVQRCodeView(text: link.verifyUrlComplete, size: 380)
+            } else {
+                RoundedRectangle(cornerRadius: 24).fill(Color.white.opacity(0.06)).frame(width: 380, height: 380)
+                    .overlay(ProgressView())
+            }
+            VStack(alignment: .leading, spacing: 22) {
+                Text("SIGN IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+                Text("Use your phone").font(.system(size: 64, weight: .heavy))
+                Text("Scan the code with your phone's camera and confirm, or open the page below on any device where you're signed in to Nyxframe and enter the code.")
+                    .foregroundStyle(TVTheme.mist)
+                    .frame(maxWidth: 900, alignment: .leading)
+                if let link {
+                    Text(link.userCode)
+                        .font(.system(size: 88, weight: .heavy, design: .monospaced))
+                        .tracking(8)
+                    Text(link.verifyUrl.replacingOccurrences(of: "https://", with: ""))
+                        .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(TVTheme.cyan)
+                }
+                if done {
+                    Label("Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                Button { Task { await newCode() } } label: { Label("New Code", systemImage: "arrow.clockwise") }
+            }
+        }
+        .task { if link == nil { await newCode() } }
+        .task(id: link?.deviceCode) { await poll() }
+    }
+
+    private func newCode() async {
+        problem = nil
+        do {
+            link = try await NyxCoreBridge.shared.deviceLinkStart(deviceName: "Apple TV")
+        } catch {
+            problem = error.coreMessage
+        }
+    }
+
+    /// Waits for the approval, at the server's pace; a dropped connection
+    /// just tries again, an expired code is replaced.
+    private func poll() async {
+        guard let link else { return }
+        var wait = UInt64(max(1, link.intervalSeconds)) * 1_000_000_000
+        let deadline = Date().addingTimeInterval(TimeInterval(link.expiresInSeconds))
+        while !Task.isCancelled, Date() < deadline {
+            try? await Task.sleep(nanoseconds: wait)
+            guard !Task.isCancelled else { return }
+            do {
+                switch try await NyxCoreBridge.shared.deviceLinkPoll(deviceCode: link.deviceCode) {
+                case .pending:
+                    problem = nil
+                case .slowDown:
+                    wait += 1_000_000_000
+                case .expired:
+                    await newCode()
+                    return
+                case .approved:
+                    done = true
+                    await session.refreshCurrentUser()
+                    tabs.selection = .home
+                    return
+                }
+            } catch {
+                problem = "Waiting for the server…"
+            }
+        }
+        if !Task.isCancelled { await newCode() }
     }
 }
 

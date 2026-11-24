@@ -2,23 +2,38 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-/// Apple TV's version of the immersive feed: the current video plays
-/// full-screen behind an "Up next" row. Moving focus along the row switches
-/// what plays; select opens it full-screen with the system controls.
+/// Apple TV's version of the immersive feed: the focused video previews
+/// full-screen (muted) behind an "Up next" row. Select opens it in the real
+/// player (quality, captions, resume, heatmap, Up Next, Picture in Picture).
+///
+/// Previews only start once focus settles (`previewSettleMillis`), so
+/// skimming along the row streams nothing, and they play the light 480p
+/// rendition the website's hover previews use (`previewStreamUrl`), never
+/// the full-quality ladder.
 struct TVWatchScreen: View {
     @State private var items: [FeedItem] = []
     @State private var current: FeedItem?
+    @State private var focused: FeedItem?
     @State private var error: String?
     @State private var fullScreen: FeedItem?
-    @State private var player = AVPlayer()
+    @State private var player: AVPlayer = {
+        let p = AVPlayer()
+        p.isMuted = true
+        // A preview never needs more than a few seconds buffered.
+        p.automaticallyWaitsToMinimizeStalling = true
+        return p
+    }()
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             Color.black.ignoresSafeArea()
             if let current {
-                AsyncImage(url: current.posterURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color.black }
+                CachedAsyncImage(url: current.posterURL) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFill()
+                    default: Color.black
+                    }
+                }
                 .ignoresSafeArea()
                 VideoPlayer(player: player)
                     .disabled(true)
@@ -29,14 +44,15 @@ struct TVWatchScreen: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 18) {
-                if let current {
-                    Text(current.creator.uppercased())
+                if let shown = focused ?? current {
+                    Text(shown.creator.uppercased())
                         .font(.caption.weight(.heavy))
-                        .foregroundStyle(.pink)
-                    Text(current.displayTitle)
-                        .font(.system(size: 52, weight: .bold, design: .rounded))
+                        .tracking(3)
+                        .foregroundStyle(TVTheme.ember)
+                    Text(shown.displayTitle)
+                        .font(.system(size: 52, weight: .bold))
                         .lineLimit(2)
-                    if let d = current.description, !d.isEmpty {
+                    if let d = shown.description, !d.isEmpty {
                         Text(d).font(.callout).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
                     }
                 } else if let error {
@@ -44,16 +60,20 @@ struct TVWatchScreen: View {
                 } else {
                     ProgressView()
                 }
-                Text("Up next").font(.headline).padding(.top, 8)
+                TVSectionHeader(index: 1, title: "Up next")
+                    .padding(.top, 8)
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 28) {
                         ForEach(items) { item in
                             Button {
                                 fullScreen = item
                             } label: {
-                                AsyncImage(url: item.posterURL) { image in
-                                    image.resizable().scaledToFill()
-                                } placeholder: { Color.gray.opacity(0.2) }
+                                CachedAsyncImage(url: item.posterURL) { phase in
+                                    switch phase {
+                                    case .success(let image): image.resizable().scaledToFill()
+                                    default: TVTheme.panel
+                                    }
+                                }
                                 .frame(width: 360, height: 203)
                                 .clipped()
                                 .overlay(alignment: .bottomLeading) {
@@ -61,7 +81,7 @@ struct TVWatchScreen: View {
                                 }
                             }
                             .buttonStyle(.card)
-                            .onFocusChange { focused in if focused { play(item) } }
+                            .onFocusChange { isFocused in if isFocused { focused = item } }
                         }
                     }
                     .padding(.vertical, 30)
@@ -72,13 +92,26 @@ struct TVWatchScreen: View {
             .padding(.bottom, 40)
         }
         .task { await load() }
+        // Focus settled on one card for a moment: preview it.
+        .task(id: focused?.id) {
+            guard let item = focused else { return }
+            try? await Task.sleep(nanoseconds: previewSettleMillis() * 1_000_000)
+            guard !Task.isCancelled else { return }
+            play(item)
+        }
         .onDisappear { player.pause() }
+        .onAppear { if current != nil { player.play() } }
         .fullScreenCover(item: $fullScreen) { item in
-            TVFullScreenPlayer(item: item)
+            TVMediaPlayerLoader(mediaId: Int(item.id), siblings: items.map { Int($0.id) })
+        }
+        .onChange(of: fullScreen?.id) { _, id in
+            // The real player takes the stage: stop the preview's stream.
+            if id != nil { player.pause() } else if current != nil { player.play() }
         }
     }
 
     private func load() async {
+        guard items.isEmpty else { return }
         do {
             items = try await NyxCoreBridge.shared.feed(kind: .videos, offset: 0, limit: 30).filter { !$0.locked }
             if let first = items.first { play(first) }
@@ -90,35 +123,14 @@ struct TVWatchScreen: View {
     private func play(_ item: FeedItem) {
         guard item.id != current?.id else { return }
         current = item
-        guard let url = item.streamURL else { player.pause(); return }
-        player.replaceCurrentItem(with: AVPlayerItem(url: url))
-        player.isMuted = true
+        guard let url = previewStreamUrl(item: item).flatMap(URL.init(string:)) else {
+            player.replaceCurrentItem(with: nil)
+            return
+        }
+        let playerItem = AVPlayerItem(url: url)
+        playerItem.preferredForwardBufferDuration = 6
+        player.replaceCurrentItem(with: playerItem)
         player.play()
-    }
-}
-
-private struct TVFullScreenPlayer: View {
-    let item: FeedItem
-    @State private var player: AVPlayer?
-
-    var body: some View {
-        Group {
-            if let player { VideoPlayer(player: player).overlay { NyxPlayerMark(scale: 1.8) } } else { Color.black }
-        }
-        .ignoresSafeArea()
-        .onAppear {
-            guard let url = item.streamURL else { return }
-            let p = AVPlayer(url: url)
-            player = p
-            p.play()
-        }
-        .onDisappear {
-            if let p = player, let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 {
-                let pos = p.currentTime().seconds
-                Task { try? await NyxCoreBridge.shared.saveProgress(id: item.id, positionSeconds: pos, durationSeconds: d) }
-            }
-            player?.pause()
-        }
     }
 }
 
