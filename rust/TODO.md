@@ -21,6 +21,8 @@ Measured on the host: DB is fine (Nyxframe statements < 1 ms avg); the terabyte 
 - [x] `file_reply`: ranges ≥ 4 MB read in 1 MB chunks with POSIX_FADV_SEQUENTIAL (fewer HDD seeks per viewer)
 - [x] Host: `/etc/udev/rules.d/60-nyxframe-media-io.rules` — pgstore loop0 direct IO on (no double page cache),
       readahead 2 MB; FASTSSD readahead 1 MB
+- [x] pgstore (pool root `/data/pool-terabyte`) grown 500G → 700G (688 GB usable, 243 GB free; was 53 GB / 10.8%),
+      so the rebalance has room again. Terabyte btrfs now has ~93 GB left for Steam etc.
 - [ ] Hardware (biggest remaining win): FASTSSD is on the USB2 hub (queue depth 2, ~42 MB/s); the 10 Gbps USB-C
       port is free. pgstore is an ext4 image on a USB HDD: hot media there seeks for every viewer
 - [ ] Post 5953 HLS keeps failing: ffmpeg exit 183 = AVERROR_INVALIDDATA (corrupt source); retried on each
