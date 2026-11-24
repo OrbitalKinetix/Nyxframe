@@ -35,7 +35,9 @@ struct TVHomeScreen: View {
         }
         // Signing in or out changes Continue watching.
         .onChange(of: session.currentUser?.id) { _, _ in Task { await load() } }
-        .sheet(isPresented: $joiningParty) { TVJoinPartySheet() }
+        .sheet(isPresented: $joiningParty) {
+            TVJoinPartySheet(name: session.currentUser?.displayName ?? session.currentUser?.username ?? "Apple TV")
+        }
     }
 
     private func heroView(_ item: MediaItem) -> some View {
