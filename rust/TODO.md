@@ -1,6 +1,16 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-23.
+Updated 2026-11-24.
+
+## 2026-11-24 — AltStore source descriptions (`/altstore.json`, `routes/projects.rs` STORE)
+- [x] Rewrote subtitle + description for all 7 apps (Lumisound, Lumisound TV, Nyxframe, Nyxframe TV, PixelBoost,
+      SwarmPanel, SwarmPanel TV) from each app's README / release notes / what the IPA actually ships (no Watch
+      app in the Lumisound IPA, so it isn't mentioned); plain text with section headings + "•" bullets so it reads
+      the same in AltStore, SideStore, Signulous and Feather
+- [x] Source-level `description` added (AltStore 2 field)
+- [ ] When an app gains or loses a headline feature, update its STORE entry (descriptions are hand-written)
+- [ ] Optional: screenshotURLs are still empty for every app; per-version `localizedDescription` is only
+      "Version X" / "Build N" (could carry release-note highlights)
 
 ## 2026-11-23 — lag under real traffic (Admin > Speed: playlist.m3u8 p95 20 s, master p95 54 s, /file p95 7.6 s)
 Measured on the host: DB is fine (Nyxframe statements < 1 ms avg); the terabyte HDD sat at 100% busy doing

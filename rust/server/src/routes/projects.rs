@@ -100,15 +100,113 @@ pub async fn download(req: Req) -> R<Reply> {
 /// AltStore / sideloading-store details per mirrored app (`<app>-<platform>`):
 /// (name, developer subtitle, description, tint, minimum OS).
 const STORE: &[(&str, &str, &str, &str, &str, Option<&str>)] = &[
-    ("lumisound-ios", "Lumisound", "Music player with the Rust audio engine, cloud library and Lumisound Radio.",
-     "Lumisound is a full-featured music player: its own Rust audio engine (gapless, Smart Crossfade with beat-matching, pitch and speed, 10-band EQ, spatial audio), a personal cloud library, Lumisound Radio, Aria lyrics and Music Haptics.",
+    ("lumisound-ios", "Lumisound", "Your music, lit up: its own sound engine and cloud library.",
+     "Lumisound is a music player built around its own audio engine, written in Rust. Bring your own files, download from YouTube or SoundCloud, or stream from your personal cloud library, and it all stays synced to your account.\n\n\
+SOUND\n\
+• Gapless playback, crossfade and DJ-style Smart Crossfade with beat-matching\n\
+• Speed and pitch control, volume boost that stays clean, ReplayGain\n\
+• LumiEQ: 10-band EQ with presets and Auto EQ that tunes itself to each song\n\
+• Spatial Audio rooms with head tracking, reverb and Night Mode\n\
+• Effects: Lo-Fi Tape, AM Radio, Vinyl Night, Underwater, Nightcore, Slowed + Reverb\n\
+• Music Haptics and Skip Silent Intros\n\n\
+LIBRARY\n\
+• Cloud library, Lumisound Radio and tracked playlists that download new songs for you\n\
+• Lumisound Audio files: the original quality kept, upgraded in the background when a better copy exists\n\
+• Duplicate Finder that compares the sound itself, Library Health, backups and Recently Deleted\n\
+• Synced lyrics, smart playlists, stats, a yearly Rewind and achievements\n\n\
+NOW PLAYING\n\
+• 25+ animated artwork styles and 11 seeker styles, or design your own\n\
+• Widgets, Live Activity, Siri and Shortcuts, Focus filters and Car Mode\n\n\
+TOGETHER\n\
+• Listen Together rooms with friends, shared queues and reactions\n\
+• Profiles, a guestbook and Discord Rich Presence\n\n\
+A free in-app account syncs favorites, playlists, settings and history and unlocks the cloud library. Everything else works without one.",
      "EC4079", Some("26.0")),
-    ("lumisound-tvos", "Lumisound TV", "Lumisound for Apple TV.", "Your Lumisound library and cloud music on the big screen.", "EC4079", None),
-    ("nyxframe-ios", "Nyxframe", "The Nyxframe gallery as a native app.", "Browse, watch and upload to Nyxframe with the swipe feed and the cinema player.", "7C5CFF", None),
-    ("nyxframe-tvos", "Nyxframe TV", "Nyxframe for Apple TV.", "The Nyxframe gallery and player on Apple TV.", "7C5CFF", None),
-    ("pixelboost-ios", "PixelBoost", "On-device photo upscaling and editing.", "Upscale and edit photos on your iPhone with PixelBoost's own neural engine.", "22C55E", None),
-    ("swarmpanel-ios", "SwarmPanel", "Dashboard for a Discord music bot swarm.", "Watch and control a swarm of Discord music bots: live status, queues and controls.", "38BDF8", None),
-    ("swarmpanel-tvos", "SwarmPanel TV", "SwarmPanel for Apple TV.", "The SwarmPanel live wall on Apple TV.", "38BDF8", None),
+    ("lumisound-tvos", "Lumisound TV", "Your Lumisound library and cloud music on Apple TV.",
+     "Lumisound for Apple TV, signed in to the same account as your iPhone. Your cloud library, playlists and history are all there, played through the same Rust sound engine.\n\n\
+• Gapless playback and crossfades from the Lumisound engine\n\
+• LumiEQ presets, Night Mode and room reverb in Settings → Sound\n\
+• Browse your library, playlists and Up Next from the Siri Remote, with dictation search\n\
+• Synced lyrics panel and animated Now Playing artwork styles\n\
+• Join a friend's Listen Together room with its code and the TV follows along\n\
+• Listening stats and Aria, Lumisound's assistant\n\n\
+Sign in with your Lumisound account. Your music lives in the cloud library because Apple TV has no local file storage.",
+     "EC4079", None),
+    ("nyxframe-ios", "Nyxframe", "Watch, collect and share videos and art.",
+     "Nyxframe is a self-hosted home for videos and art, styled like a gallery magazine on the night sky. This is the native app for it, with the same account as the website.\n\n\
+WATCH\n\
+• For You and Following swipe feeds, plus an Explore mosaic with search, sort and categories\n\
+• Cinema player: chapters, Auto quality up to the original, 0.25x to 3x speed, and it picks up where it left off after a dropped connection\n\
+• Replay heatmap and crowd moments show the parts everyone rewatches\n\
+• Clip any moment and share it, or start a watch party that plays in sync with friends\n\
+• Save videos for offline viewing in the quality you choose\n\n\
+CREATE\n\
+• Upload up to 20 photos and videos at once from Photos or Files, with optional AI fill-in for titles and categories\n\
+• Schedule posts and manage everything in Studio\n\
+• Upload progress as a Live Activity\n\n\
+CONNECT\n\
+• Like, react, comment and reply; follow creators and add friends\n\
+• Inbox with activity and messages, collections, and your year in review\n\
+• Home Screen widgets\n\n\
+Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.",
+     "7C5CFF", None),
+    ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
+     "Nyxframe for Apple TV: the whole gallery on the big screen, driven by the Siri Remote.\n\n\
+• Home, Discover, Trending and Search, with your library and profile\n\
+• Full-screen player with chapters as transport-bar markers and every speed from 0.25x to 3x\n\
+• Night Gallery: the collection as an ambient picture frame, with the clock and moon phase\n\
+• Slideshow mode for photos and art\n\
+• Inbox and account screens\n\
+• Ambient background music that fades out for videos\n\n\
+Sign in with your Nyxframe account.",
+     "7C5CFF", None),
+    ("pixelboost-ios", "PixelBoost", "AI photo upscaler and full photo editor, all on-device.",
+     "PixelBoost upscales photos 2x to 8x with its own neural-network engine, written in Rust from the ground up. No Core ML and no cloud required: it runs on your iPhone's CPU or GPU, and your photos never leave the phone unless you choose PixelBoost Cloud.\n\n\
+UPSCALE\n\
+• Six Real-ESRGAN-family networks, with Auto picking photo or drawn-art models for each image\n\
+• Smart settings read noise, JPEG damage and sharpness and choose quality, clarity and detail for you\n\
+• Natural clarity keeps the AI's crisp edges but restores the original colours, without halos or outlines\n\
+• Standard, High or Max quality, transparency kept, live tile preview while it works\n\
+• Custom GPU engine (Metal) with automatic fallback to the CPU\n\n\
+EDIT\n\
+• 12 presets, 13 Looks and .cube LUTs; save your own and copy edits between photos\n\
+• Light, colour, curves, HSL mixer and colour-grading wheels\n\
+• Brush, gradient and radial masks; heal, clone, skin smoothing and denoise\n\
+• Crop, straighten and perspective; portrait, lens, tilt-shift and motion blur\n\
+• Text, drawing, stickers, blend modes, frames and cutouts\n\
+• Pixel Art engine: 9 styles and 7 palettes with shading, outlines and sparkles\n\n\
+• Replace the original in your library or export JPEG, PNG, WebP or 16-bit TIFF\n\
+• Share extension and Home Screen widgets",
+     "22C55E", None),
+    ("swarmpanel-ios", "SwarmPanel", "Mission control for the Aria Discord music bot fleet.",
+     "SwarmPanel is the command centre for Aria and a 13-bot Discord music fleet. Watch every bot live and take control from your phone.\n\n\
+FLEET\n\
+• The whole swarm as a hive: one hexagon per bot, glowing while it plays\n\
+• Now Playing with a waveform scrubber and ambient artwork glow\n\
+• The Deck: pick a bot and send play, skip, queue, loop and filter orders from a tile grid\n\
+• Saved queues you can rename and share\n\
+• Widget and Live Activity\n\n\
+INSIGHTS\n\
+• Leaderboard with a podium for the top tracks\n\
+• Learning: what the recommendation engine has picked up, per bot\n\n\
+COMMUNITY\n\
+• Profiles with banners, status, custom status and live sessions\n\
+• Friends, directory and messages that arrive instantly\n\
+• Status & Privacy controls: hide last seen or your swarm activity\n\n\
+• Sign in with a passkey (Face ID / Touch ID) or a password\n\
+• Appearance: Dim and OLED Black, accent colours, text size, high contrast\n\
+• Live updates send only what changed: faster, less data and battery\n\
+• Owner and moderator tools: diagnostics, telemetry, audit log and accounts",
+     "38BDF8", None),
+    ("swarmpanel-tvos", "SwarmPanel TV", "The SwarmPanel live wall on Apple TV.",
+     "SwarmPanel for Apple TV puts the Discord music bot fleet on the big screen, a live wall for the room.\n\n\
+• A focusable hive of every bot, with Aria as the conductor\n\
+• On Air row showing what each bot is playing right now\n\
+• Your status and custom status, with a status switcher\n\
+• Online friends at a glance\n\
+• The Resonance look: a dark studio sky with slow sound-wave ribbons\n\n\
+Sign in with a code: the TV shows a short code, you enter it at the panel's /link page on your phone. No typing passwords with the remote.",
+     "38BDF8", None),
 ];
 
 /// GET /altstore.json: one AltStore-format source for every app in the build
@@ -153,6 +251,7 @@ pub async fn altstore(req: Req) -> R<Reply> {
     }
     let src = serde_json::json!({
         "name": "Xenus Apps", "identifier": "studio.xenusanimations.apps", "subtitle": "Lumisound, Nyxframe, PixelBoost and SwarmPanel",
+        "description": "Apps by HollowHeavenXR for iPhone and Apple TV: Lumisound (music player), Nyxframe (video and art gallery), PixelBoost (AI upscaler and photo editor) and SwarmPanel (Discord music bot control). Each build lands here within a minute of passing CI.",
         "sourceURL": format!("{origin}/altstore.json"), "website": format!("{origin}/other-projects"),
         "iconURL": format!("{origin}/site/img/nyxframe.png"), "tintColor": "7C5CFF", "apps": out, "news": [],
     });
