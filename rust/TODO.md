@@ -25,8 +25,15 @@ Measured on the host: DB is fine (Nyxframe statements < 1 ms avg); the terabyte 
       so the rebalance has room again. Terabyte btrfs now has ~93 GB left for Steam etc.
 - [ ] Hardware (biggest remaining win): FASTSSD is on the USB2 hub (queue depth 2, ~42 MB/s); the 10 Gbps USB-C
       port is free. pgstore is an ext4 image on a USB HDD: hot media there seeks for every viewer
-- [ ] Post 5953 HLS keeps failing: ffmpeg exit 183 = AVERROR_INVALIDDATA (corrupt source); retried on each
-      view. Needs a re-upload (or remember the failure and stop retrying)
+- [x] Post 5953 "corrupt": its original was really wiped to 0 bytes by the HLS start (`video::ensure_hls_variant`
+      linked source.bin with hard_link || symlink || copy; with a source.bin already there — two requests starting
+      the same rendition, or a run cut off by a restart — copy() O_TRUNC'd the hard link = the original). Fixed by
+      `link_source` + one-start-per-rendition `StartGuard` (+ test), commit daeb09a. Original re-downloaded from
+      YouTube (signed-in yt-dlp, importer's format), validated (full decode, 680 s, faststart), new sha
+      4a7b2ff5…; DB storage_path/file_size/content_sha256 updated, old HLS dirs removed. 5 other stale hard-linked
+      source.bin files removed (625, 5990, 6143, 6145, 5830 — all originals intact)
+- [x] Corruption scan 2026-11-24: all 1815 video originals size-checked against the DB (only 5953 was off) and
+      ffprobed (container, streams, duration): no other damaged video
 - [ ] Re-check Admin > Speed after a day of traffic
 
 ## 2026-11-22 — 15 upgrades (code written; build + tests pending)
