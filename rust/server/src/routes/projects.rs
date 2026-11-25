@@ -203,12 +203,20 @@ COMMUNITY\n\
      "38BDF8", None),
     ("swarmpanel-tvos", "SwarmPanel TV", "The SwarmPanel live wall on Apple TV.",
      "SwarmPanel for Apple TV puts the Discord music bot fleet on the big screen, a live wall for the room.\n\n\
-• A focusable hive of every bot, with Aria as the conductor\n\
-• On Air row showing what each bot is playing right now\n\
+THE WALL\n\
+• A focusable hive of every bot, with Aria as the conductor and the Medic's watch\n\
+• On Air row showing what each bot is playing, with live progress\n\
+• Select a bot for its sessions and Up Next queue, loop, filter and volume\n\
+• Now Playing wall: after a few idle minutes (or Play/Pause) one live session at a time fills the screen, with slow drift to protect OLED TVs\n\
+• Fleet alerts when a bot goes offline or comes back, a session starts or the Medic finds something critical (hidden on Do not disturb)\n\
+• Top Shelf shows what's on air; select it to jump straight to that bot\n\
+• Honest when the connection drops: progress stops and Live badges grey out, with \"Updated 2m ago\"\n\n\
+PEOPLE\n\
+• Profiles: everyone in the house keeps their own account on the TV\n\
 • Your status and custom status, with a status switcher\n\
-• Online friends at a glance\n\
-• The Resonance look: a dark studio sky with slow sound-wave ribbons\n\n\
-Sign in with a code: the TV shows a short code, you enter it at the panel's /link page on your phone. No typing passwords with the remote.",
+• Online friends, each with their profile and what they're listening to\n\n\
+• The Resonance look at a steady 60 fps: a dark studio sky with slow sound-wave ribbons\n\n\
+Sign in by scanning a QR code with your phone (or typing the short code at the panel's /link page). No passwords with the remote.",
      "38BDF8", None),
 ];
 
