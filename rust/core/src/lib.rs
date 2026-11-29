@@ -6,6 +6,7 @@
 uniffi::setup_scaffolding!();
 
 mod admin;
+mod community;
 mod forms;
 mod nocturne;
 mod offline;

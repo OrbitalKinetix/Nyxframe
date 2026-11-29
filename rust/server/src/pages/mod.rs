@@ -565,6 +565,7 @@ pub async fn home(req: Req) -> R<Reply> {
         main.rows style=[hero.is_none().then_some("margin-top:90px")] {
             (row("Continue watching", Some("/library"), &cont, false))
             (row("Trending now", Some("/trending"), &week, false))
+            (crate::community::panel(false))
             (row("From people you follow", Some("/following"), &for_you, false))
             (row("New arrivals", Some("/browse?sort=new"), &fresh, false))
             (row("Videos", Some("/browse?kind=video"), &videos, false))

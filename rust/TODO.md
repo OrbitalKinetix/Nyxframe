@@ -1,7 +1,29 @@
 # Nyxframe Rust workspace — to do
 
-Updated 2026-11-24.
+Updated 2026-11-29 (CPU: captions decoder + backlog pacing, ffmpeg hang watchdog + thread caps; Discord panel).
 
+
+## 2026-11-29 — CPU spikes + community Discord panel
+Found: `nyxframe` averaged 1.74 cores over 15 h. Three `nyx-ml-*` threads (Whisper auto captions) ran nonstop on a
+1,409-video backlog (~0.6x realtime), and one 720p HLS encode had sat 2 h 17 min at 100% of a core inside Mesa's
+VA-API driver (libgallium_drv_video busy-wait) without writing a segment.
+- [x] `ml/src/whisper_model.rs`: own encoder/decoder over the same weights with a self-attention KV cache (candle's
+      decoder re-ran every earlier token each step). `ml/tests/whisper_cached.rs` (ignored; NYX_WHISPER_DIR +
+      NYX_WHISPER_PCM): encoder diff 0, identical 60-token greedy sequence, decoder 2.8x faster; full 180 s clip at
+      4.15x realtime (was ~1.5x in production), same caption text as the stored transcript
+- [x] ML threads: nice 15 + SCHED_IDLE (only otherwise-idle CPU)
+- [x] Backlog pacing: after an old video nobody asked for, captions rest as long as it took
+      (`GALLERY_CAPTION_BACKLOG_REST`, default 1); videos someone opens skip the wait
+- [x] `video::wait_supervised`: an ffmpeg that reads and writes nothing for `GALLERY_FFMPEG_STALL_SECS` (120) and isn't
+      in disk wait is killed as hung; the rendition gets `.swdecode` and its next run decodes on the CPU (still
+      encodes on the GPU), so a driver hang can't repeat on the same file
+- [x] Background ffmpeg decoders capped at `GALLERY_FFMPEG_THREADS` (2; viewer-waiting renders 4) with
+      filter_threads 1: posters, scene scans, sprites and webp renditions took every core for a moment before
+- [x] `server/src/community.rs`: Discord invite panel (icon, name, description, online, members, Join) on Home (after
+      Trending) and Apps; data from Discord's public invite endpoint every 5 min in the background (never on a
+      request), `GET /api/community/discord` JSON; `GALLERY_DISCORD_INVITE` overrides the code
+- [x] `core/src/community.rs` (UniFFI): `community_info` (instant), `community_refresh` (async, 5 min cache),
+      `community_invite_url`, `community_count_label` -- the iOS/tvOS cards only draw it
 
 ## 2026-11-24 — Apple TV upgrades (server, core, player crate)
 - [x] `tv.rs` (server): device link (`/api/auth/device/start|poll|approve`, `/link` page; in-memory codes, 10 min,

@@ -18,7 +18,9 @@
 //! 10 idle minutes, so idle RAM stays where it was.
 //!
 //! Settings: `GALLERY_LOCAL_AI=false` turns it all off; `GALLERY_ML_THREADS`
-//! (default 3); `GALLERY_CAPTION_MAX_MINUTES` (default 90);
+//! (default 3, nice 15 + SCHED_IDLE); `GALLERY_CAPTION_MAX_MINUTES` (default 90);
+//! `GALLERY_CAPTION_BACKLOG_REST` (default 1: after an old video, rest as long
+//! as it took);
 //! `GALLERY_ML_MAX_LOAD` (default 6, the 1-minute load above which jobs wait).
 
 use crate::app::{App, AppRef};
@@ -171,6 +173,8 @@ fn unload_idle() {
 // ---- captions + transcripts ------------------------------------------------------------------------
 /// Videos someone opened that have no captions yet (served first).
 static WANTED: Mutex<VecDeque<i64>> = Mutex::new(VecDeque::new());
+/// When the next backlog video may start (see captions_sweep).
+static NEXT_BACKLOG: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Puts a video at the front of the captioning queue (playback extras).
 pub fn want_captions(id: i64) {
@@ -189,6 +193,10 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
         return None;
     }
     let next = WANTED.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+    let backlog = next.is_none();
+    if backlog && NEXT_BACKLOG.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| Instant::now() < t) {
+        return None;
+    }
     let id = match next {
         Some(id) => id,
         None => app
@@ -205,6 +213,13 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
     let t0 = Instant::now();
     let r = caption_video(&app, id).await;
     let secs = t0.elapsed().as_secs_f64();
+    if backlog {
+        // Old videos nobody asked for: rest as long as the work took (times
+        // GALLERY_CAPTION_BACKLOG_REST, default 1) so the catch-up never
+        // holds the CPU for days on end. Opened videos skip the wait.
+        let rest = (secs * env_num("GALLERY_CAPTION_BACKLOG_REST", 1.0)).clamp(0.0, 6.0 * 3600.0);
+        *NEXT_BACKLOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs_f64(rest));
+    }
     match r {
         Ok(v) => Some(json!({ "media_id": id, "seconds": secs.round(), "result": v })),
         Err(e) => {

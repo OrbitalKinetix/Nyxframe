@@ -116,7 +116,7 @@ async fn start_sprite(app: &App, id: i64, item: &Value, p: &Paths) {
     let interval = 1.max((duration / MAX_TILES as f64).ceil() as i64);
     let _ = crate::util::blocking(|| std::fs::write(p.f("sprite.meta"), format!("{interval}\n{duration:.3}\n")));
     let mut c = Command::new("nice");
-    c.args(["-n", "15", "ionice", "-c2", "-n6"]).arg(ffmpeg_bin()).args(["-nostdin", "-v", "error", "-allowed_extensions", "ALL", "-skip_frame", "nokey", "-i"]).arg(&src);
+    c.args(["-n", "15", "ionice", "-c2", "-n6"]).arg(ffmpeg_bin()).arg("-threads").arg(crate::video::ffmpeg_threads(true)).args(["-nostdin", "-v", "error", "-allowed_extensions", "ALL", "-skip_frame", "nokey", "-i"]).arg(&src);
     c.arg("-vf").arg(format!("fps=1/{interval},scale={TILE_W}:-2,tile={COLS}x{ROWS}")).args(["-frames:v", "1", "-q:v", "6"]).arg(p.f("sprite.jpg")).arg("-y");
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let marker = p.f("sprite.pending");

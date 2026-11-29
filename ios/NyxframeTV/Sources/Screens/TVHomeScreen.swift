@@ -21,6 +21,9 @@ struct TVHomeScreen: View {
                 }
                 ForEach(Array(shelves.enumerated()), id: \.element.key) { n, shelf in
                     TVMediaShelf(title: shelf.title, items: shelf.media, index: n + 1, onSelect: open)
+                    if n == min(1, shelves.count - 1) {
+                        TVCommunityCard().focusSection()
+                    }
                 }
                 .padding(.horizontal, 80)
                 if !loaded { TVLoadingView(label: "Loading…").frame(maxWidth: .infinity) }

@@ -9,6 +9,7 @@ mod ai;
 mod app;
 mod auth;
 mod cleanup;
+mod community;
 mod external_comments;
 mod config;
 mod db;
@@ -199,6 +200,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/ai/vision/training/export", get(air::export_training))
         .route("/api/ai/vision/training", get(air::list_training))
         .route("/api/projects/{app}/download", get(projects::download))
+        .route("/api/community/discord", get(community::api))
         .route("/api/stats", get(adm::stats))
         .route("/api/admin/telemetry", get(adm::telemetry))
         .route("/api/admin/reports", get(adm::list_reports))
@@ -344,6 +346,7 @@ async fn main() -> anyhow::Result<()> {
     if parties > 0 {
         println!("[nyxframe] watch parties: restored {parties} room(s)");
     }
+    community::start(&app);
     if std::env::var("GALLERY_DISABLE_JOBS").is_err() {
         jobs::start(&app);
     }

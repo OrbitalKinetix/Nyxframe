@@ -1623,3 +1623,33 @@ body.ng-idle .ng-controls { opacity: 0; pointer-events: none; }
 .mmain audio { width: 100%; height: 32px; }
 .macts { display: grid; gap: 6px; align-content: start; }
 @media (max-width: 700px) { .mtrack { grid-template-columns: 56px 1fr; } .mart { width: 56px; height: 56px; } .macts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; } }
+
+/* Community Discord panel (community.rs): server icon, name, description, live counts, invite. */
+.community { --dc: #5865f2; display: grid; grid-template-columns: auto 1fr auto; gap: 20px; align-items: center; margin: 18px var(--gutter) 34px; padding: 22px 24px;
+  border-radius: 20px; border: 1px solid color-mix(in srgb, var(--dc) 35%, var(--line)); contain: layout paint;
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--dc) 22%, transparent), transparent 60%), linear-gradient(180deg, var(--panel), var(--bg2)); }
+.community .dc-icon { width: 72px; height: 72px; border-radius: 22px; overflow: hidden; flex: none; background: var(--dc); display: grid; place-items: center; box-shadow: 0 8px 24px rgba(88,101,242,.25); }
+.community .dc-icon img { width: 100%; height: 100%; object-fit: cover; }
+.community .dc-icon span { font: 700 24px/1 var(--head); color: #fff; }
+.community .dc-body { min-width: 0; display: grid; gap: 4px; }
+.community .dc-kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: color-mix(in srgb, var(--dc) 55%, var(--text)); }
+.community .dc-kicker .dc-mark { width: 15px; height: 15px; }
+.community h2 { font-size: 21px; }
+.community .dc-desc { margin: 2px 0 0; color: var(--muted); max-width: 72ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.community .dc-stats { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 6px; font-size: 13.5px; color: var(--text2); }
+.community .dc-stats span { display: inline-flex; align-items: center; gap: 7px; }
+.community .dc-stats i { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
+.community .dc-online i { background: #23a55a; box-shadow: 0 0 0 3px rgba(35,165,90,.18); }
+.community .dc-stats b { font-weight: 700; color: var(--text); }
+.community .dc-join { background: var(--dc); border-color: var(--dc); color: #fff; padding: 11px 20px; white-space: nowrap; }
+.community .dc-join:hover { background: #4752c4; border-color: #4752c4; }
+.community .dc-join .dc-mark { width: 18px; height: 18px; }
+.community.compact { margin: 0 0 22px; padding: 16px 18px; }
+.community.compact .dc-icon { width: 56px; height: 56px; border-radius: 18px; }
+.community.compact h2 { font-size: 18px; }
+.community.compact .dc-desc { -webkit-line-clamp: 1; }
+@media (max-width: 720px) {
+  .community { grid-template-columns: auto 1fr; padding: 18px; gap: 14px; }
+  .community .dc-join { grid-column: 1 / -1; justify-content: center; }
+  .community .dc-icon { width: 56px; height: 56px; border-radius: 18px; }
+}

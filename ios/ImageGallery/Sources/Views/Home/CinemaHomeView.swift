@@ -87,6 +87,11 @@ struct CinemaHomeView: View {
                     CinemaRow(title: row.0.name, items: row.1, index: n, kicker: "Department") { CinemaSeeAll { CategoryBrowserView() } }
                 }
             }
+            // The community server card, after the second section (or the
+            // only one) -- same spot as the website's front page.
+            if key == order[min(1, order.count - 1)] {
+                CommunityCard().padding(.horizontal, 16)
+            }
         }
     }
 

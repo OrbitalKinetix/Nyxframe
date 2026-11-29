@@ -108,6 +108,7 @@ pub async fn other_projects(req: Req) -> R<Reply> {
     let body = html! {
         main.page {
             div.page-head { div.grow { h1 { "Apps" } p { "Other things made alongside Nyxframe. Always the latest build. iPhone and Apple TV apps install with AltStore or a signing tool; the Android app installs directly." } } }
+            (crate::community::panel(true))
             div.apps {
                 @for (id, name, tag, link, builds) in &cards {
                     div.app-card {

@@ -33,6 +33,8 @@ pub fn ffprobe_bin() -> String {
 pub fn ffmpeg_cmd(nice: i32) -> Command {
     let mut c = Command::new("nice");
     c.args(["-n", &nice.to_string(), "ionice", "-c2", "-n6"]).arg(ffmpeg_bin());
+    // Background renders: bounded decoder threads (see video::ffmpeg_threads).
+    c.arg("-threads").arg(crate::video::ffmpeg_threads(nice >= 10)).args(["-filter_threads", "1", "-filter_complex_threads", "1"]);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     c
 }

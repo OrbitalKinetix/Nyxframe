@@ -67,7 +67,7 @@ const TS_STEP: f64 = 0.02;
 const FRAMES_PER_SEC: f64 = (m::SAMPLE_RATE / m::HOP_LENGTH) as f64;
 
 pub struct Whisper {
-    model: m::model::Whisper,
+    model: crate::whisper_model::Model,
     tokenizer: Tokenizer,
     config: Config,
     filters: Vec<f32>,
@@ -96,7 +96,7 @@ impl Whisper {
         let config: Config = serde_json::from_slice(&std::fs::read(dir.join("config.json")).context("whisper config.json")?)?;
         let tokenizer = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| anyhow!("whisper tokenizer: {e}"))?;
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], m::DTYPE, &device)? };
-        let model = m::model::Whisper::load(&vb, config.clone())?;
+        let model = crate::whisper_model::Model::load(&vb, &config)?;
         let id = |t: &str| tokenizer.token_to_id(t).ok_or_else(|| anyhow!("whisper tokenizer has no {t}"));
         let (sot, eot, transcribe, no_ts) = (id(m::SOT_TOKEN)?, id(m::EOT_TOKEN)?, id(m::TRANSCRIBE_TOKEN)?, id(m::NO_TIMESTAMPS_TOKEN)?);
         let no_speech = m::NO_SPEECH_TOKENS.iter().find_map(|t| tokenizer.token_to_id(t));
@@ -134,10 +134,10 @@ impl Whisper {
         }
         let (mel, _) = self.mel(&pcm[..pcm.len().min(m::N_SAMPLES)])?;
         let window = mel.narrow(2, 0, m::N_FRAMES)?;
-        let audio = self.model.encoder.forward(&window, true)?;
-        let tokens = Tensor::new(&[[self.sot]], &self.device)?;
-        let ys = self.model.decoder.forward(&tokens, &audio, true)?;
-        let logits = self.model.decoder.final_linear(&ys.i(..1)?)?.i(0)?.i(0)?;
+        let audio = self.model.encoder.forward(&window)?;
+        let mut st = self.model.decoder.start(&audio)?;
+        let ys = self.model.decoder.step(&mut st, &[self.sot])?;
+        let logits = self.model.decoder.logits_at(&ys, 0)?;
         let ids: Vec<u32> = self.languages.iter().map(|(_, i)| *i).collect();
         let picked = logits.index_select(&Tensor::new(ids.as_slice(), &self.device)?, 0)?;
         let probs = candle_nn::ops::softmax(&picked, D::Minus1)?.to_vec1::<f32>()?;
@@ -175,21 +175,24 @@ impl Whisper {
 
     /// Decodes one 30 s window (`size` frames of it are real audio).
     fn window(&mut self, mel: &Tensor, prompt: &[u32], start: f64, size: usize) -> Result<Window> {
-        let audio = self.model.encoder.forward(mel, true)?;
+        let audio = self.model.encoder.forward(mel)?;
+        let mut st = self.model.decoder.start(&audio)?;
         let mut tokens = prompt.to_vec();
         let max_len = self.config.max_target_positions / 2;
         let (mut sum_logprob, mut no_speech_prob) = (0f64, 0f64);
         for i in 0..max_len {
-            let t = Tensor::new(tokens.as_slice(), &self.device)?.unsqueeze(0)?;
-            let ys = self.model.decoder.forward(&t, &audio, i == 0)?;
+            // The prompt goes in whole on the first step, then one new token
+            // per step (the decoder caches everything before it).
+            let feed: &[u32] = if i == 0 { &tokens } else { &tokens[tokens.len() - 1..] };
+            let ys = self.model.decoder.step(&mut st, feed)?;
             if i == 0 {
                 if let Some(ns) = self.no_speech {
-                    let first = self.model.decoder.final_linear(&ys.i(..1)?)?.i(0)?.i(0)?;
+                    let first = self.model.decoder.logits_at(&ys, 0)?;
                     no_speech_prob = candle_nn::ops::softmax(&first, D::Minus1)?.i(ns as usize)?.to_scalar::<f32>()? as f64;
                 }
             }
             let (_, seq, _) = ys.dims3()?;
-            let logits = self.model.decoder.final_linear(&ys.i((..1, seq - 1..))?)?.i(0)?.i(0)?;
+            let logits = self.model.decoder.logits_at(&ys, seq - 1)?;
             let mut lv = logits.broadcast_add(&self.suppress)?.to_vec1::<f32>()?;
             self.timestamp_rules(&mut lv, &tokens[prompt.len()..]);
             let (next, lp) = greedy(&lv);

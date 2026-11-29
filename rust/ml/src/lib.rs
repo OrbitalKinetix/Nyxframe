@@ -14,6 +14,7 @@
 pub mod clip;
 pub mod mel;
 pub mod whisper;
+pub mod whisper_model;
 
 /// Files a model needs: (file name, URLs to try in order).
 pub type ModelFiles = &'static [(&'static str, &'static [&'static str])];
@@ -33,7 +34,7 @@ pub const CLIP_FILES: ModelFiles = &[
 ];
 
 /// Builds the global rayon pool candle's matrix kernels use: `threads`
-/// workers, each at nice 15 (on Linux `setpriority(PRIO_PROCESS, 0)` sets the
+/// workers, each at nice 15 and SCHED_IDLE (on Linux both calls set the
 /// calling thread), so a transcription only takes otherwise idle CPU.
 /// Call once before the first model loads; later calls do nothing.
 pub fn init_threads(threads: usize) {
@@ -42,6 +43,15 @@ pub fn init_threads(threads: usize) {
         .thread_name(|i| format!("nyx-ml-{i}"))
         .start_handler(|_| unsafe {
             libc::setpriority(libc::PRIO_PROCESS, 0, 15);
+            // SCHED_IDLE as well: the thread only runs when a core would
+            // otherwise sit idle (nice 15 alone still took a real share).
+            #[cfg(target_os = "linux")]
+            {
+                // The raw syscall: musl's sched_setscheduler() is a stub that
+                // returns ENOSYS. Zeroed: musl's sched_param has extra fields.
+                let p: libc::sched_param = std::mem::zeroed();
+                libc::syscall(libc::SYS_sched_setscheduler, 0, libc::SCHED_IDLE, &p as *const libc::sched_param);
+            }
         })
         .build_global();
 }

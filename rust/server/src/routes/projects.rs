@@ -120,7 +120,8 @@ NOW PLAYING\n\
 TOGETHER\n\
 • Listen Together rooms with friends, shared queues and reactions\n\
 • Profiles, a guestbook and Discord Rich Presence\n\n\
-A free in-app account syncs favorites, playlists, settings and history and unlocks the cloud library. Everything else works without one.",
+A free in-app account syncs favorites, playlists, settings and history and unlocks the cloud library. Everything else works without one.\n\nCOMMUNITY\n\
+• Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "EC4079", Some("26.0")),
     ("lumisound-tvos", "Lumisound TV", "Your Lumisound library and cloud music on Apple TV.",
      "Lumisound for Apple TV, signed in to the same account as your iPhone. Your cloud library, playlists and history are all there, played through the same Rust sound engine.\n\n\
@@ -130,7 +131,8 @@ A free in-app account syncs favorites, playlists, settings and history and unloc
 • Synced lyrics panel and animated Now Playing artwork styles\n\
 • Join a friend's Listen Together room with its code and the TV follows along\n\
 • Listening stats and Aria, Lumisound's assistant\n\n\
-Sign in with your Lumisound account. Your music lives in the cloud library because Apple TV has no local file storage.",
+Sign in with your Lumisound account. Your music lives in the cloud library because Apple TV has no local file storage.\n\nCOMMUNITY\n\
+• Our Discord server, Midnight Gravity Observatory, on the home screen: see who's online and scan the QR code with your phone to join",
      "EC4079", None),
     ("nyxframe-ios", "Nyxframe", "Watch, collect and share videos and art.",
      "Nyxframe is a self-hosted home for videos and art, styled like a gallery magazine on the night sky. This is the native app for it, with the same account as the website.\n\n\
@@ -148,7 +150,8 @@ CONNECT\n\
 • Like, react, comment and reply; follow creators and add friends\n\
 • Inbox with activity and messages, collections, and your year in review\n\
 • Home Screen widgets\n\n\
-Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.",
+Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.\n\nCOMMUNITY\n\
+• Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "7C5CFF", None),
     ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
      "Nyxframe for Apple TV: the whole gallery on the big screen, driven by the Siri Remote.\n\n\
@@ -161,7 +164,8 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
 • Slideshow mode for photos and art\n\
 • Inbox and account screens\n\
 • Ambient background music that fades out for videos\n\n\
-Sign in by scanning a code with your phone, or with your Nyxframe username and password.",
+Sign in by scanning a code with your phone, or with your Nyxframe username and password.\n\nCOMMUNITY\n\
+• Our Discord server, Midnight Gravity Observatory, on the home screen: see who's online and scan the QR code with your phone to join",
      "7C5CFF", None),
     ("pixelboost-ios", "PixelBoost", "AI photo upscaler and full photo editor, all on-device.",
      "PixelBoost upscales photos 2x to 8x with its own neural-network engine, written in Rust from the ground up. No Core ML and no cloud required: it runs on your iPhone's CPU or GPU, and your photos never leave the phone unless you choose PixelBoost Cloud.\n\n\
@@ -179,7 +183,8 @@ EDIT\n\
 • Text, drawing, stickers, blend modes, frames and cutouts\n\
 • Pixel Art engine: 9 styles and 7 palettes with shading, outlines and sparkles\n\n\
 • Replace the original in your library or export JPEG, PNG, WebP or 16-bit TIFF\n\
-• Share extension and Home Screen widgets",
+• Share extension and Home Screen widgets\n\nCOMMUNITY\n\
+• Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "22C55E", None),
     ("swarmpanel-ios", "SwarmPanel", "Mission control for the Aria Discord music bot fleet.",
      "SwarmPanel is the command centre for Aria and a 13-bot Discord music fleet. Watch every bot live and take control from your phone.\n\n\
@@ -199,7 +204,8 @@ COMMUNITY\n\
 • Sign in with a passkey (Face ID / Touch ID) or a password\n\
 • Appearance: Dim and OLED Black, accent colours, text size, high contrast\n\
 • Live updates send only what changed: faster, less data and battery\n\
-• Owner and moderator tools: diagnostics, telemetry, audit log and accounts",
+• Owner and moderator tools: diagnostics, telemetry, audit log and accounts\n\nDISCORD\n\
+• Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "38BDF8", None),
     ("swarmpanel-tvos", "SwarmPanel TV", "The SwarmPanel live wall on Apple TV.",
      "SwarmPanel for Apple TV puts the Discord music bot fleet on the big screen, a live wall for the room.\n\n\
@@ -216,7 +222,8 @@ PEOPLE\n\
 • Your status and custom status, with a status switcher\n\
 • Online friends, each with their profile and what they're listening to\n\n\
 • The Resonance look at a steady 60 fps: a dark studio sky with slow sound-wave ribbons\n\n\
-Sign in by scanning a QR code with your phone (or typing the short code at the panel's /link page). No passwords with the remote.",
+Sign in by scanning a QR code with your phone (or typing the short code at the panel's /link page). No passwords with the remote.\n\nCOMMUNITY\n\
+• Our Discord server, Midnight Gravity Observatory, on the home screen: see who's online and scan the QR code with your phone to join",
      "38BDF8", None),
 ];
 

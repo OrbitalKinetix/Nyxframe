@@ -30,15 +30,48 @@ pub fn transcode_limit(app: &App) -> i64 {
 /// Wait for an encode, re-stamping `markers` (that still exist) every
 /// `KEEPALIVE_SECS` so a long encode never looks stale.
 async fn wait_keepalive(child: &mut tokio::process::Child, markers: &[String]) -> std::io::Result<std::process::ExitStatus> {
-    wait_keepalive_every(child, markers, std::time::Duration::from_secs(KEEPALIVE_SECS)).await
+    wait_supervised(child, markers, std::time::Duration::from_secs(KEEPALIVE_SECS)).await.0
 }
 
 async fn wait_keepalive_every(child: &mut tokio::process::Child, markers: &[String], every: std::time::Duration) -> std::io::Result<std::process::ExitStatus> {
+    wait_supervised(child, markers, every).await.0
+}
+
+/// Bytes a process has read and written so far (`/proc/<pid>/io`).
+fn io_counters(pid: u32) -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.trim().parse().ok());
+    Some((get("rchar:")?, get("wchar:")?))
+}
+
+/// The process is waiting on the disk (state D): slow, not stuck.
+fn in_disk_wait(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| s.rsplit_once(')').map(|(_, r)| r.trim_start().starts_with('D'))).unwrap_or(false)
+}
+
+/// Seconds without any read or write before an ffmpeg counts as hung
+/// (`GALLERY_FFMPEG_STALL_SECS`, default 120, 0 = never).
+fn stall_secs() -> u64 {
+    std::env::var("GALLERY_FFMPEG_STALL_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(120)
+}
+
+/// [`wait_keepalive`] plus a hang check: an ffmpeg that has neither read
+/// nor written a byte for [`stall_secs`] (and isn't waiting on the disk) is
+/// killed, and the second value is true. On 2026-11-29 a 720p encode sat
+/// 2 h 17 min at 100% of one core inside Mesa's VA-API driver
+/// (libgallium_drv_video busy-wait) without producing one segment.
+async fn wait_supervised(child: &mut tokio::process::Child, markers: &[String], every: std::time::Duration) -> (std::io::Result<std::process::ExitStatus>, bool) {
     let mut tick = tokio::time::interval(every);
     tick.tick().await;
+    let mut check = tokio::time::interval(std::time::Duration::from_secs(15));
+    check.tick().await;
+    let limit = stall_secs();
+    let pid = child.id();
+    let mut last = pid.and_then(io_counters);
+    let mut since = std::time::Instant::now();
     loop {
         tokio::select! {
-            s = child.wait() => return s,
+            s = child.wait() => return (s, false),
             _ = tick.tick() => {
                 let now = crate::util::now().to_string();
                 for m in markers {
@@ -47,9 +80,36 @@ async fn wait_keepalive_every(child: &mut tokio::process::Child, markers: &[Stri
                     }
                 }
             }
+            _ = check.tick(), if limit > 0 && pid.is_some() => {
+                let pid = pid.unwrap_or(0);
+                let io = io_counters(pid);
+                if io.is_none() || io != last || in_disk_wait(pid) {
+                    last = io;
+                    since = std::time::Instant::now();
+                } else if since.elapsed().as_secs() >= limit {
+                    println!("[nyxframe] ffmpeg {pid} read and wrote nothing for {} s; stopping it as hung", since.elapsed().as_secs());
+                    let _ = child.start_kill();
+                    return (child.wait().await, true);
+                }
+            }
         }
     }
 }
+
+/// A rendition whose GPU-decoded encode hung once: its next run decodes on
+/// the CPU (still encoded on the GPU), see [`wait_supervised`].
+fn sw_decode_marker(dir: &str) -> String {
+    format!("{dir}/.swdecode")
+}
+
+/// Decoder threads for background ffmpeg runs (`GALLERY_FFMPEG_THREADS`,
+/// default 2): left to itself ffmpeg starts one per core (8 here), and a
+/// poster or scene scan of a 1080p video then took every core for a moment.
+pub fn ffmpeg_threads(background: bool) -> String {
+    let n: usize = std::env::var("GALLERY_FFMPEG_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+    if background { n.max(1).to_string() } else { (n * 2).max(1).to_string() }
+}
+
 pub const MAX_CONCURRENT: usize = 2;
 /// Concurrent "original" stream copies (cheap remuxes, no GPU). Kept low:
 /// the media drive sits behind a USB card-reader bridge (one command at a
@@ -691,6 +751,8 @@ fn ffmpeg_cmd(background: bool) -> Command {
         c.args(["-n", "0", "ionice", "-c2", "-n2"]);
     }
     c.arg(ffmpeg_bin());
+    // Input option for the first -i: decoder threads. Filters run on one.
+    c.args(["-threads"]).arg(ffmpeg_threads(background)).args(["-filter_threads", "1", "-filter_complex_threads", "1"]);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     c
 }
@@ -802,7 +864,13 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         c.arg("-i").arg(&src).args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]);
     } else {
         let p = profile(quality).unwrap();
-        c.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-vaapi_device"]).arg(&app.settings.vaapi_device);
+        let sw_decode = exists(&sw_decode_marker(&dir));
+        if sw_decode {
+            println!("[nyxframe] hls: {dir} hung on the GPU decoder before; decoding on the CPU this time");
+            c.arg("-vaapi_device").arg(&app.settings.vaapi_device);
+        } else {
+            c.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-vaapi_device"]).arg(&app.settings.vaapi_device);
+        }
         c.arg("-i").arg(&src);
         let dims = probe_dims(&src).await;
         let fps = probe_fps(&src).await;
@@ -810,6 +878,14 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         // drops them).
         let cap = if p.lines <= FPS_CAP_LINES && fps.is_some_and(|f| f > 34.0) { "fps=30," } else { "" };
         match dims {
+            // CPU-decoded frames: scale on the CPU, then upload for the GPU encoder.
+            Some((w, h)) if sw_decode => {
+                let (ow, oh) = out_dims(w, h, &p);
+                c.args(["-map", "0:v:0", "-map", "0:a:0?", "-vf"]).arg(format!("{cap}scale={ow}:{oh}:flags=lanczos,format=nv12,hwupload"));
+            }
+            None if sw_decode => {
+                c.args(["-map", "0:v:0", "-map", "0:a:0?", "-vf"]).arg(format!("{cap}{},format=nv12,hwupload", scale_filter(p.max_long)));
+            }
             Some((w, h)) => {
                 let (ow, oh) = out_dims(w, h, &p);
                 c.arg("-filter_complex").arg(format!("[0:v]{cap}scale_vaapi=w={ow}:h={oh}[v]")).args(["-map", "[v]", "-map", "0:a:0?"]);
@@ -850,7 +926,11 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
             let (src, pending, pid_file, cap, warm, dir2) = (src.clone(), pending.clone(), pid_file.clone(), cap_slot.clone(), warm_slot.clone(), dir.clone());
             tokio::spawn(async move {
                 let markers: Vec<String> = [Some(pending.clone()), Some(cap.clone()), warm.clone()].into_iter().flatten().collect();
-                let status = wait_keepalive(&mut child, &markers).await;
+                let (status, hung) = wait_supervised(&mut child, &markers, std::time::Duration::from_secs(KEEPALIVE_SECS)).await;
+                if hung {
+                    // Next run of this rendition decodes on the CPU.
+                    let _ = tokio::fs::write(sw_decode_marker(&dir2), "1").await;
+                }
                 let mut done = vec![Some(src), Some(pending), Some(cap), Some(pid_file), warm];
                 if fmp4 {
                     note_hevc_result(variant_ready(&dir2), status.as_ref().ok().and_then(|s| s.code()));

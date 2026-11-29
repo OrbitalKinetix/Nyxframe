@@ -1,6 +1,14 @@
 # Nyxframe iOS / tvOS — to do
 
-Updated 2026-11-24 (Apple TV: 15 upgrades).
+Updated 2026-11-29 (Discord community card).
+
+## 2026-11-29 — Discord community card
+- [x] iOS `Views/Community/CommunityCard.swift`: server icon, name, description, online/member counts, Join button
+      (opens the invite). On Home after the second section and at the top of Settings
+- [x] tvOS `Screens/TVCommunityCard.swift`: same card with a QR code of the invite (TVQRCodeView), after the second
+      shelf on Home
+- [x] All data from the Rust core (`communityInfo()` / `await communityRefresh()`)
+- [ ] Release + CI screenshots, AltStore description line
 
 
 
