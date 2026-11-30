@@ -1,0 +1,43 @@
+name: Auto release
+
+# After a green "Build iOS IPA" run on main, releases Nyxframe iPhone + Apple TV: the version in
+# ios/project.yml when it was bumped, else the latest ios/v tag's patch +1.
+# "Release iOS + tvOS" takes the version and creates the tag itself.
+on:
+  workflow_run:
+    workflows: [ "Build iOS IPA" ]
+    types: [ completed ]
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Pick the version
+        id: v
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          SRC=$(sed -n 's/.*MARKETING_VERSION: *"\(.*\)".*/\1/p' ios/project.yml | head -1)
+          V=$(bash .github/scripts/next-version.sh ios/v "$SHA" "$SRC")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "next: ${V:-nothing to release}"
+      - name: Start the release
+        if: steps.v.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run "Release iOS + tvOS" --repo "$GITHUB_REPOSITORY" --ref main -f version="${{ steps.v.outputs.version }}"
