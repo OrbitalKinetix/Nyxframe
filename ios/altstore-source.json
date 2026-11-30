@@ -14,6 +14,14 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.60.1",
+          "date": "2026-11-30T08:37:54Z",
+          "downloadURL": "https://github.com/OrbitalKinetix/Nyxframe/releases/download/ios%2Fv1.60.1/ImageGallery-1.60.1.ipa",
+          "localizedDescription": "See release notes on GitHub.",
+          "size": 4531751,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.60.0",
           "date": "2026-11-30T00:09:58Z",
           "downloadURL": "https://github.com/OrbitalKinetix/Nyxframe/releases/download/ios%2Fv1.60.0/ImageGallery-1.60.0.ipa",
