@@ -309,7 +309,7 @@ async fn swarm_app_auth(browser: &Browser, base: &str, user: &str, pass: &str) -
     let _ = eval::<i64>(&page, "fetch('/api/session/logout',{method:'POST'}).then(r=>r.status)").await;
     page.goto(format!("{base}/app-auth?{q}")).await.map_err(|e| format!("goto: {e}"))?;
     wait_for(&page, "(()=>{const b=document.querySelector('[data-passkey-login]');return !!b&&!b.hidden})()", 15).await?;
-    eval::<bool>(&page, "(()=>{window.__handoff=null;const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);if(String(a[0]).includes('login/finish')){r.clone().json().then(j=>{if(j.redirect)window.__handoff=j.redirect})}return r};return true})()").await?;
+    eval::<bool>(&page, "(()=>{window.__handoff=null;const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);if(String(a[0]&&a[0].url||a[0]).includes('login/finish')){r.clone().json().then(j=>{if(j.redirect)window.__handoff=j.redirect})}return r};return true})()").await?;
     eval::<bool>(&page, "(document.querySelector('[data-passkey-login]').click(),true)").await?;
     wait_for(&page, "!!window.__handoff", 25).await.map_err(|e| format!("passkey sign-in: {e}"))?;
     let to: String = eval(&page, "window.__handoff").await?;
