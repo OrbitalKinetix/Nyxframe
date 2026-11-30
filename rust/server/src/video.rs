@@ -420,8 +420,20 @@ pub fn rung_frame_rate(quality: &str, info: &SourceInfo) -> Option<String> {
 /// A rendition that wouldn't make the picture smaller than the source:
 /// re-encoding it only loses quality, so the stream copy ("original")
 /// stands in for it.
+///
+/// Also true for a rung the GPU encoder can't make: the Radeon's h264_vaapi
+/// only encodes 256x128 and up (`GALLERY_VAAPI_MIN_WIDTH` / `_HEIGHT`), so a
+/// portrait video's 144p (192x256) failed with EINVAL on every try.
 pub fn upscale_or_same(quality: &str, info: &SourceInfo) -> bool {
-    profile(quality).is_some_and(|p| p.max_long >= info.long_side() && p.lines >= info.width.min(info.height))
+    profile(quality).is_some_and(|p| {
+        let same = p.max_long >= info.long_side() && p.lines >= info.width.min(info.height);
+        let (w, h) = out_dims(info.width, info.height, &p);
+        same || (info.width > 0 && info.height > 0 && (w < vaapi_min("WIDTH", 256) || h < vaapi_min("HEIGHT", 128)))
+    })
+}
+
+fn vaapi_min(k: &str, d: i64) -> i64 {
+    std::env::var(format!("GALLERY_VAAPI_MIN_{k}")).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
 /// Original-bytes cache for DB-stored originals.
@@ -1166,6 +1178,9 @@ mod tests {
         assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(3840, 2160))).count(), 6);
         // A 1080p upload: 720p, 480p, 360p, 144p.
         assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(1920, 1080))).copied().collect::<Vec<_>>(), ["720p", "480p", "360p", "144p"]);
+        // Portrait 810x1080: 144p would be 192x256, below the GPU encoder's 256 px minimum width.
+        assert!(upscale_or_same("144p", &info(810, 1080)));
+        assert!(!upscale_or_same("360p", &info(810, 1080)));
     }
 
     #[test]

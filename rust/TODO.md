@@ -19,6 +19,9 @@ VA-API driver (libgallium_drv_video busy-wait) without writing a segment.
       encodes on the GPU), so a driver hang can't repeat on the same file
 - [x] Background ffmpeg decoders capped at `GALLERY_FFMPEG_THREADS` (2; viewer-waiting renders 4) with
       filter_threads 1: posters, scene scans, sprites and webp renditions took every core for a moment before
+- [x] Rungs the GPU can't encode are skipped like no-shrink rungs (`video::upscale_or_same`): h264_vaapi on the
+      Radeon only does 256x128 and up, so a portrait video's 144p (192x256) failed with EINVAL (exit 234) on every try.
+      `GALLERY_VAAPI_MIN_WIDTH` / `_HEIGHT` override the limits
 - [x] `server/src/community.rs`: Discord invite panel (icon, name, description, online, members, Join) on Home (after
       Trending) and Apps; data from Discord's public invite endpoint every 5 min in the background (never on a
       request), `GET /api/community/discord` JSON; `GALLERY_DISCORD_INVITE` overrides the code
