@@ -86,6 +86,7 @@ final class SessionStore: ObservableObject {
         return response
     }
 
+    #if os(iOS)
     /// Passkey sign-in (or, `createPasskey`, sign in if needed and make one)
     /// on the site's /app-auth page in Apple's sign-in sheet. The flow is in
     /// the Rust core (`appSigninStart` / `appSigninFinish`).
@@ -104,6 +105,7 @@ final class SessionStore: ObservableObject {
             currentUser = try? await api.me()
         }
     }
+    #endif  // Apple TV has no browser sign-in: it uses device-link sign-in.
 
     func completeTwoFactor(pendingToken: String, code: String) async throws {
         let response = try await api.verifyTwoFactor(pendingToken: pendingToken, code: code)
