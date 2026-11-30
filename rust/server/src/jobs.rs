@@ -259,7 +259,7 @@ fn start_media_warmer(app: &AppRef) {
                         if !video::slot_available(&app) || video::someone_is_watching(&app, watch_idle.max(60)) {
                             break 'pass "busy";
                         }
-                        let _ = video::ensure_hls_variant(&app, id, &item, q, HlsOpts { warmer: true, source_path: serve::source_path(&app, &item) }).await;
+                        let _ = video::ensure_hls_variant(&app, id, &item, q, HlsOpts { warmer: true, source_path: serve::source_path(&app, &item), start_segment: 0 }).await;
                         break 'pass "launched";
                     }
                 }
@@ -697,7 +697,7 @@ fn start_hevc_warmer(app: &AppRef) {
                         if video::variant_ready(&dir) || video::evicted(&dir) {
                             continue;
                         }
-                        let _ = video::ensure_hls_variant(&app, id, &item, &q, HlsOpts { warmer: true, source_path: serve::source_path(&app, &item) }).await;
+                        let _ = video::ensure_hls_variant(&app, id, &item, &q, HlsOpts { warmer: true, source_path: serve::source_path(&app, &item), start_segment: 0 }).await;
                         break 'pass true;
                     }
                 }

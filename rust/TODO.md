@@ -3,6 +3,20 @@
 Updated 2026-11-29 (CPU: captions decoder + backlog pacing, ffmpeg hang watchdog + thread caps; Discord panel).
 
 
+## Done (2026-11-30) — long seeks, "live mode" on Apple TV
+- [x] While a rendition encoded, players got ffmpeg's growing EVENT playlist (no ENDLIST): Apple TV showed old/long
+      videos as live, a resume point or long jump past the encoded part went back to the start, far seeks asked
+      for segments that didn't exist. Now every rendition has its full plan (`.plan`) from the start and the
+      server serves it as a VOD playlist: transcoded rungs = 6 s each (forced keyframes), stream copy = the
+      source's keyframe cuts (`.cuts`, one ffprobe pass; matched finished renditions exactly)
+- [x] A segment > 5 ahead of the encoder (or behind where it started) restarts it there (`start_segment`):
+      transcodes `-ss` + `-output_ts_offset` (+ the video stream's start time) + `-start_number`; stream copies
+      the segment muxer at the planned cuts (`-copyts`, cut times 1 ms early). Verified: restarted segments
+      have the same first timestamp and frame count as a straight-through run (VAAPI 720p and stream copy,
+      62/62 segments). Max one restart per rendition per 3 s; a replaced run doesn't clean up its successor
+- [x] A rendition finished in pieces counts as ready when every planned segment exists
+- [ ] Deploy and watch hls_error telemetry; Apple TV check on device
+
 ## 2026-11-29 — CPU spikes + community Discord panel
 Found: `nyxframe` averaged 1.74 cores over 15 h. Three `nyx-ml-*` threads (Whisper auto captions) ran nonstop on a
 1,409-video backlog (~0.6x realtime), and one 720p HLS encode had sat 2 h 17 min at 100% of a core inside Mesa's

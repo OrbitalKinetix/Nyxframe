@@ -768,7 +768,7 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     if quality != "original" && info.is_some_and(|i| video::upscale_or_same(&quality, &i)) {
         return Ok(redirect_quality(id, "original", &qs));
     }
-    let dir = match video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item) }).await {
+    let dir = match video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item), start_segment: 0 }).await {
         Ok(d) => d,
         Err(HlsErr::Missing) => {
             hls_problem(&app, id, &quality, "source_missing", None);
@@ -803,6 +803,33 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     video::touch_heartbeat(&dir);
     let path = format!("{dir}/playlist.m3u8");
     let prev_path = format!("{dir}/{}", video::PREV_PLAYLIST);
+    // Still encoding: serve the whole planned VOD playlist, never ffmpeg's
+    // growing EVENT one (players treat that as live: Apple TV's "live mode",
+    // resume points and long jumps going back to the start).
+    let fmp4 = video::profile(&quality).is_some_and(|p| p.hevc);
+    for _ in 0..12 {
+        if video::variant_ready(&dir) {
+            break;
+        }
+        if let Some(text) = video::plan_playlist(&dir, fmp4) {
+            let text = if qs.is_empty() {
+                text
+            } else {
+                text.lines()
+                    .map(|l| if l.starts_with("seg_") { format!("{l}{qs}") } else if l == "#EXT-X-MAP:URI=\"init.mp4\"" { format!("#EXT-X-MAP:URI=\"init.mp4{qs}\"") } else { l.to_string() })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n"
+            };
+            return Ok(Reply::text(200, text, M3U8).header("Cache-Control", "no-cache"));
+        }
+        // The stream copy's plan needs one pass over the source; usually a
+        // second or two. Until then, its growing playlist below.
+        if quality != "original" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
     for _ in 0..80 {
         let cur = tokio::fs::read_to_string(&path).await.ok();
         // While a re-run of a partial rendition catches up, its earlier
@@ -975,6 +1002,24 @@ fn hls_problem(app: &App, id: i64, quality: &str, what: &str, segment: Option<&s
     app.telemetry.record("hls_error", Some(&id.to_string()), Some(what), None, Some(json!({ "quality": quality, "segment": segment })));
 }
 
+/// A requested segment this far past the newest encoded one restarts the
+/// encoder there (encodes run several times faster than playback, so a few
+/// segments ahead is cheaper to wait for).
+const SEEK_AHEAD_SEGMENTS: u32 = 5;
+
+/// At most one restart per rendition every 3 s (two viewers at different
+/// spots, or a player probing, mustn't make it thrash).
+fn restart_allowed(dir: &str) -> bool {
+    static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+    let mut m = LAST.lock().unwrap();
+    if m.get(dir).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
+        return false;
+    }
+    m.retain(|_, t| t.elapsed() < std::time::Duration::from_secs(600));
+    m.insert(dir.to_string(), std::time::Instant::now());
+    true
+}
+
 /// Wait for a segment that the running (or just restarted) ffmpeg is about to write.
 async fn wait_for_file(path: &str, secs: u64) -> bool {
     for _ in 0..secs * 4 {
@@ -1000,19 +1045,43 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     let (item, public) = hls_access(&req, id).await?;
     let dir = video::variant_dir(&req.app, id, &quality, &video::digest_seed(id, &item));
     let path = format!("{dir}/{seg}");
+    let k: u32 = seg.get(4..9).and_then(|n| n.parse().ok()).unwrap_or(0);
     if !exists(&path) && !video::variant_ready(&dir) {
         // Not written yet: the rendition is still encoding, or its ffmpeg
         // was stopped (idle reaper, redeploy) while this player was paused.
         // Restart it if needed and give it a moment instead of a 404, which
-        // AVPlayer treats as fatal.
+        // AVPlayer treats as fatal. A segment far ahead of the encoder (a
+        // seek, a resume point) or behind where it started restarts it
+        // right there instead of making the player wait for the whole way.
         let running = crate::util::blocking(|| std::fs::read_to_string(format!("{dir}/.pid"))).ok().and_then(|p| p.trim().parse::<i64>().ok()).is_some_and(video::ffmpeg_running);
-        let encoding = running || {
+        let (run_start, newest) = { let d = dir.clone(); crate::util::blocking(move || video::encoder_position(&d)) };
+        let reachable = running && k >= run_start && k <= newest.unwrap_or(run_start) + SEEK_AHEAD_SEGMENTS;
+        let encoding = if reachable {
+            true
+        } else {
+            let start = if k > 0 && video::plan(&dir).is_some() && restart_allowed(&dir) { k } else { 0 };
+            if running && start > 0 {
+                let d = dir.clone();
+                crate::util::blocking(move || video::stop_encoder(&d));
+            }
             let app = req.app.clone();
-            video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item) }).await.is_ok()
+            running && start == 0 || video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item), start_segment: start }).await.is_ok()
         };
         if encoding {
             video::touch_heartbeat(&dir);
-            wait_for_file(&path, 20).await;
+            wait_for_file(&path, 25).await;
+        }
+    }
+    // A stream-copy restart writes its newest segment in place: only hand it
+    // out once the next one has started (or the copy finished).
+    if exists(&path) && video::writes_in_place(&dir) {
+        let next = format!("{dir}/seg_{:05}.ts", k + 1);
+        for _ in 0..60 {
+            let done = exists(&next) || !crate::util::blocking(|| std::fs::read_to_string(format!("{dir}/.pid"))).ok().and_then(|p| p.trim().parse::<i64>().ok()).is_some_and(video::ffmpeg_running);
+            if done {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
     }
     if !exists(&path) {

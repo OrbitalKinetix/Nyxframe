@@ -573,6 +573,10 @@ pub fn variant_ready(dir: &str) -> bool {
     if exists(&format!("{dir}/.verified")) {
         return true;
     }
+    if plan_complete(dir) {
+        let _ = crate::util::blocking(|| std::fs::write(format!("{dir}/.verified"), "1"));
+        return true;
+    }
     let Ok(text) = crate::util::blocking(|| std::fs::read_to_string(format!("{dir}/playlist.m3u8"))) else { return false };
     if !text.contains("#EXT-X-ENDLIST") {
         return false;
@@ -717,6 +721,16 @@ pub async fn probe_duration_bitrate(path: &str) -> (Option<f64>, Option<i64>) {
     (d, b)
 }
 
+/// The source video stream's first timestamp (0 when unknown). A
+/// mid-video restart adds it to its output offset so its segments carry the
+/// same timestamps as a straight-through run (checked: identical frames,
+/// within the same 33 ms frame otherwise).
+pub async fn probe_start_time(path: &str) -> f64 {
+    let mut c = Command::new(ffprobe_bin());
+    c.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "csv=p=0"]).arg(path);
+    run_out(c).await.and_then(|o| o.lines().next().and_then(|l| l.trim().parse::<f64>().ok())).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0)
+}
+
 /// "h264/yuv420p+aac"-style codec summary.
 pub async fn probe_codecs(path: &str) -> Option<String> {
     let mut c = Command::new(ffprobe_bin());
@@ -780,7 +794,185 @@ pub enum HlsErr {
 pub struct HlsOpts {
     pub warmer: bool,
     pub source_path: Option<String>,
+    /// Start the encode at this segment (a player jumped past what's encoded).
+    pub start_segment: u32,
 }
+
+// ---- planned (VOD) playlists ---------------------------------------------------------------
+//
+// While a rendition was still encoding, its playlist was ffmpeg's growing
+// EVENT playlist (no #EXT-X-ENDLIST). Players treat that as a live stream:
+// Apple TV showed old/long videos as "live", a resume point or a long jump
+// past the encoded part restarted from the beginning, and a far seek on the
+// web asked for segments that didn't exist yet. Now every rendition has its
+// full segment plan as soon as it starts, and the server serves that plan as
+// a normal VOD playlist; a segment far ahead of the encoder restarts the
+// encoder there (`start_segment`).
+//
+// * transcoded rungs force a keyframe every HLS_SEGMENT_SECONDS from t=0,
+//   so every segment is exactly that long (the last one is the rest);
+// * the stream copy ("original") cuts at the source's keyframes: the first
+//   keyframe at/after each multiple of HLS_SEGMENT_SECONDS from the first
+//   packet (what ffmpeg's hls muxer does; checked against finished
+//   renditions: identical counts and durations). `.cuts` keeps the absolute
+//   cut times so a restart can cut at exactly the same frames.
+
+pub const PLAN: &str = ".plan";
+const CUTS: &str = ".cuts";
+const RUN: &str = ".run";
+const RUN_START: &str = ".run_start";
+const SEGMUX: &str = ".segmux";
+
+/// Segment durations of a transcoded rung of `duration` seconds.
+pub fn fixed_plan(duration: f64) -> Vec<f64> {
+    let t = HLS_SEGMENT_SECONDS as f64;
+    if duration <= 0.0 {
+        return vec![];
+    }
+    let n = ((duration / t) - 1e-6).ceil().max(1.0) as usize;
+    (0..n).map(|i| if i + 1 == n { (duration - t * (n - 1) as f64).max(0.001) } else { t }).collect()
+}
+
+/// (cut times in source seconds, first packet time, end) for the stream copy.
+pub fn keyframe_cuts(packets: &[(f64, bool)], frame: f64) -> (Vec<f64>, f64, f64) {
+    let mut pk: Vec<(f64, bool)> = packets.to_vec();
+    pk.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let Some(&(t0, _)) = pk.first() else { return (vec![], 0.0, 0.0) };
+    let t = HLS_SEGMENT_SECONDS as f64;
+    let mut cuts: Vec<f64> = vec![];
+    for &(p, key) in &pk {
+        if !key {
+            continue;
+        }
+        if cuts.is_empty() || p - t0 >= t * cuts.len() as f64 - 1e-6 {
+            cuts.push(p);
+        }
+    }
+    let end = pk.last().map(|p| p.0).unwrap_or(t0) + frame;
+    (cuts, t0, end)
+}
+
+fn durations_from_cuts(cuts: &[f64], end: f64) -> Vec<f64> {
+    cuts.iter().enumerate().map(|(i, c)| (cuts.get(i + 1).copied().unwrap_or(end) - c).max(0.001)).collect()
+}
+
+fn write_lines(path: &str, v: &[f64]) {
+    let tmp = format!("{path}.tmp");
+    let text: String = v.iter().map(|x| format!("{x:.6}\n")).collect();
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+fn read_lines(path: &str) -> Option<Vec<f64>> {
+    let t = std::fs::read_to_string(path).ok()?;
+    let v: Vec<f64> = t.lines().filter_map(|l| l.trim().parse().ok()).collect();
+    (!v.is_empty()).then_some(v)
+}
+
+/// The stream copy's plan from the source's video packets (one ffprobe pass,
+/// no decoding; runs in the background while the copy starts).
+async fn plan_original(dir: String, src: String) {
+    let out = tokio::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time,flags", "-of", "csv=p=0"])
+        .arg(&src)
+        .kill_on_drop(true)
+        .output();
+    let Ok(Ok(o)) = tokio::time::timeout(std::time::Duration::from_secs(600), out).await else { return };
+    let text = String::from_utf8_lossy(&o.stdout);
+    let mut packets = vec![];
+    let mut frame = 0.0;
+    for l in text.lines() {
+        let f: Vec<&str> = l.split(',').collect();
+        let Some(pts) = f.first().and_then(|x| x.trim().parse::<f64>().ok()) else { continue };
+        if let Some(d) = f.get(1).and_then(|x| x.trim().parse::<f64>().ok()) {
+            frame = d;
+        }
+        packets.push((pts, f.iter().skip(2).any(|x| x.contains('K'))));
+    }
+    let (cuts, _, end) = keyframe_cuts(&packets, frame);
+    if cuts.len() < 2 {
+        return;
+    }
+    crate::util::blocking(|| {
+        write_lines(&format!("{dir}/{CUTS}"), &cuts);
+        write_lines(&format!("{dir}/{PLAN}"), &durations_from_cuts(&cuts, end));
+    });
+}
+
+/// The planned segment durations, once known.
+pub fn plan(dir: &str) -> Option<Vec<f64>> {
+    read_lines(&format!("{dir}/{PLAN}"))
+}
+
+/// The full VOD playlist for a rendition that is still encoding.
+pub fn plan_playlist(dir: &str, fmp4: bool) -> Option<String> {
+    let durs = plan(dir)?;
+    let target = durs.iter().fold(0f64, |m, d| m.max(*d)).ceil().max(1.0) as i64;
+    let ext = if fmp4 { "m4s" } else { "ts" };
+    let mut out = format!("#EXTM3U\n#EXT-X-VERSION:{}\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n", if fmp4 { 7 } else { 3 });
+    if fmp4 {
+        out.push_str("#EXT-X-MAP:URI=\"init.mp4\"\n");
+    }
+    for (i, d) in durs.iter().enumerate() {
+        out.push_str(&format!("#EXTINF:{d:.6},\nseg_{i:05}.{ext}\n"));
+    }
+    out.push_str("#EXT-X-ENDLIST\n");
+    Some(out)
+}
+
+/// Every planned segment is on disk (a rendition finished in pieces, after
+/// restarts, is as ready as one that ran straight through).
+fn plan_complete(dir: &str) -> bool {
+    let Some(n) = plan(dir).map(|p| p.len()) else { return false };
+    let ext = if exists(&format!("{dir}/seg_00000.m4s")) { "m4s" } else { "ts" };
+    if !exists(&format!("{dir}/seg_{:05}.{ext}", n - 1)) {
+        return false;
+    }
+    if read_num(&format!("{dir}/.pid")).is_some_and(|p| ffmpeg_running(p as i64)) {
+        return false; // the newest segment may still be written
+    }
+    (0..n).all(|i| exists(&format!("{dir}/seg_{i:05}.{ext}")))
+}
+
+/// Where the running encode started and the newest segment on disk.
+pub fn encoder_position(dir: &str) -> (u32, Option<u32>) {
+    let start = read_num(&format!("{dir}/{RUN_START}")).map(|n| n as u32).unwrap_or(0);
+    let mut newest: Option<u32> = None;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if let Some(k) = n.strip_prefix("seg_").and_then(|r| r.split('.').next()).and_then(|x| x.parse::<u32>().ok()) {
+                if k >= start && !n.ends_with(".tmp") {
+                    newest = Some(newest.map_or(k, |m| m.max(k)));
+                }
+            }
+        }
+    }
+    (start, newest)
+}
+
+/// A segment-muxer run (stream-copy restart) writes its newest segment in place.
+pub fn writes_in_place(dir: &str) -> bool {
+    exists(&format!("{dir}/{SEGMUX}"))
+}
+
+/// Stop the running encode of `dir` (a player jumped elsewhere).
+pub fn stop_encoder(dir: &str) {
+    if let Some(pid) = read_num(&format!("{dir}/.pid")).map(|p| p as i64).filter(|p| ffmpeg_running(*p)) {
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
+        for _ in 0..40 {
+            if !ffmpeg_running(pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    let _ = std::fs::remove_file(format!("{dir}/.pid"));
+}
+
 
 /// Start (or find) the HLS rendition; Ok(dir) while encoding or when done.
 pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str, opts: HlsOpts) -> Result<String, HlsErr> {
@@ -868,11 +1060,53 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     let (duration, src_bitrate) = probe_duration_bitrate(&src).await;
     if let Some(d) = duration.filter(|d| *d > 0.0) {
         let _ = tokio::fs::write(format!("{dir}/.expected_duration"), format!("{d:.3}")).await;
+        if quality != "original" && !exists(&format!("{dir}/{PLAN}")) {
+            let (d2, p) = (dir.clone(), format!("{dir}/{PLAN}"));
+            let _ = d2;
+            crate::util::blocking(|| write_lines(&p, &fixed_plan(d)));
+        }
+    }
+    if quality == "original" && !exists(&format!("{dir}/{PLAN}")) {
+        tokio::spawn(plan_original(dir.clone(), src.clone()));
+    }
+    // Restart mid-video: the segment a player asked for is far ahead of (or
+    // behind) what is encoded. Stream copies need the keyframe cuts for that.
+    let cuts = if quality == "original" { read_lines(&format!("{dir}/{CUTS}")) } else { None };
+    let start = match opts.start_segment {
+        0 => 0,
+        k if quality != "original" => k,
+        k if cuts.as_ref().is_some_and(|c| (k as usize) < c.len()) => k,
+        _ => 0,
+    };
+    let seg_offset = start as f64 * HLS_SEGMENT_SECONDS as f64;
+    let _ = tokio::fs::write(format!("{dir}/{RUN_START}"), start.to_string()).await;
+    let run = format!("{}-{}", crate::util::now(), rand::random_range(1000..9999));
+    let _ = tokio::fs::write(format!("{dir}/{RUN}"), &run).await;
+    let segmux = quality == "original" && start > 0;
+    if segmux {
+        let _ = tokio::fs::write(format!("{dir}/{SEGMUX}"), "1").await;
+    } else {
+        let _ = tokio::fs::remove_file(format!("{dir}/{SEGMUX}")).await;
+    }
+    if start > 0 {
+        println!("[nyxframe] hls: {dir} restarting at segment {start}");
     }
     let mut c = ffmpeg_cmd(opts.warmer);
     c.args(["-y", "-hide_banner", "-loglevel", "error"]);
     let keyframes = format!("expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})");
-    if quality == "original" {
+    if segmux {
+        // Same frames as the full run: seek to the planned cut, keep the
+        // source timestamps, cut at the planned keyframes (relative to the
+        // seek point, 1 ms early so rounding never skips a keyframe).
+        let cuts = cuts.unwrap_or_default();
+        let at = cuts[start as usize];
+        let rel: Vec<String> = cuts[start as usize + 1..].iter().map(|t| format!("{:.6}", (t - at - 0.001).max(0.0))).collect();
+        c.arg("-ss").arg(format!("{at:.6}")).arg("-copyts").arg("-i").arg(&src).args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "segment"]);
+        if !rel.is_empty() {
+            c.arg("-segment_times").arg(rel.join(","));
+        }
+        c.arg("-segment_start_number").arg(start.to_string()).args(["-segment_format", "mpegts"]).arg(format!("{dir}/seg_%05d.ts"));
+    } else if quality == "original" {
         c.arg("-i").arg(&src).args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]);
     } else {
         let p = profile(quality).unwrap();
@@ -882,6 +1116,9 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
             c.arg("-vaapi_device").arg(&app.settings.vaapi_device);
         } else {
             c.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-vaapi_device"]).arg(&app.settings.vaapi_device);
+        }
+        if start > 0 {
+            c.arg("-ss").arg(format!("{seg_offset:.3}"));
         }
         c.arg("-i").arg(&src);
         let dims = probe_dims(&src).await;
@@ -921,6 +1158,14 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         c.args(["-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2"]);
     }
     let fmp4 = profile(quality).is_some_and(|p| p.hevc);
+    if segmux {
+        // (the segment muxer's output is already set above)
+    } else {
+    if start > 0 {
+        // Keep the timestamps of the full run, so segments join up.
+        let t0 = probe_start_time(&src).await;
+        c.arg("-output_ts_offset").arg(format!("{:.6}", seg_offset + t0)).arg("-start_number").arg(start.to_string());
+    }
     c.args(["-f", "hls", "-hls_time", &HLS_SEGMENT_SECONDS.to_string(), "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]);
     if fmp4 {
         // HEVC in HLS must be fragmented MP4 (Apple's rule), with an init segment.
@@ -929,19 +1174,29 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     } else {
         c.arg("-hls_segment_filename").arg(format!("{dir}/seg_%05d.ts")).arg(format!("{dir}/playlist.m3u8"));
     }
+    }
     let pid_file = format!("{dir}/.pid");
     match c.spawn() {
         Ok(mut child) => {
             if let Some(pid) = child.id() {
                 let _ = tokio::fs::write(&pid_file, pid.to_string()).await;
             }
-            let (src, pending, pid_file, cap, warm, dir2) = (src.clone(), pending.clone(), pid_file.clone(), cap_slot.clone(), warm_slot.clone(), dir.clone());
+            let (src, pending, pid_file, cap, warm, dir2, run2) = (src.clone(), pending.clone(), pid_file.clone(), cap_slot.clone(), warm_slot.clone(), dir.clone(), run.clone());
             tokio::spawn(async move {
                 let markers: Vec<String> = [Some(pending.clone()), Some(cap.clone()), warm.clone()].into_iter().flatten().collect();
                 let (status, hung) = wait_supervised(&mut child, &markers, std::time::Duration::from_secs(KEEPALIVE_SECS)).await;
                 if hung {
                     // Next run of this rendition decodes on the CPU.
                     let _ = tokio::fs::write(sw_decode_marker(&dir2), "1").await;
+                }
+                // A restart replaced this run: its successor owns the source
+                // link and the pid file now; only give back our slots.
+                let replaced = tokio::fs::read_to_string(format!("{dir2}/{RUN}")).await.ok().is_some_and(|r| r.trim() != run2);
+                if replaced {
+                    for p in [Some(cap), warm].into_iter().flatten() {
+                        let _ = tokio::fs::remove_file(p).await;
+                    }
+                    return;
                 }
                 let mut done = vec![Some(src), Some(pending), Some(cap), Some(pid_file), warm];
                 if fmp4 {
@@ -1137,6 +1392,31 @@ mod tests {
         // A marker someone else removed is not brought back.
         assert!(!gone.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plans_cover_the_whole_video() {
+        let p = super::fixed_plan(20.5);
+        assert_eq!(p.len(), 4);
+        assert!((p.iter().sum::<f64>() - 20.5).abs() < 1e-9);
+        assert_eq!(super::fixed_plan(18.0).len(), 3);
+        // Stream copy: first keyframe at/after each 6 s mark.
+        let pk: Vec<(f64, bool)> = [(0.0, true), (2.0, true), (6.5, true), (7.0, false), (11.9, true), (13.0, true), (14.0, false)].to_vec();
+        let (cuts, t0, end) = super::keyframe_cuts(&pk, 1.0);
+        assert_eq!((cuts, t0, end), (vec![0.0, 6.5, 13.0], 0.0, 15.0));
+    }
+
+    #[test]
+    fn plan_playlist_is_vod() {
+        let dir = std::env::temp_dir().join(format!("nyx-plan-{}", std::process::id()));
+        let d = dir.to_string_lossy().to_string();
+        std::fs::create_dir_all(&dir).unwrap();
+        super::write_lines(&format!("{d}/{}", super::PLAN), &super::fixed_plan(13.0));
+        let t = super::plan_playlist(&d, false).unwrap();
+        assert!(t.contains("#EXT-X-PLAYLIST-TYPE:VOD") && t.trim_end().ends_with("#EXT-X-ENDLIST"));
+        assert_eq!(t.matches("seg_").count(), 3);
+        assert!(t.contains("seg_00002.ts"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
