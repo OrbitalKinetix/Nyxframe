@@ -90,6 +90,10 @@ async fn main() {
                 if ctx.base.starts_with("https://") && env("NYX_E2E_PASSKEYS").is_some() {
                     results.push(("browser: passkey add + sign-in", passkey_round_trip(&browser, &ctx).await));
                 }
+                // SwarmPanel: SWARM_E2E_URL (https) + SWARM_E2E_USER/PASS (a throwaway account).
+                if let (Some(sp), Some(u), Some(p)) = (env("SWARM_E2E_URL"), env("SWARM_E2E_USER"), env("SWARM_E2E_PASS")) {
+                    results.push(("browser: SwarmPanel /app-auth make + use a passkey", swarm_app_auth(&browser, &sp, &u, &p).await));
+                }
                 // Lumisound's bridge has the same /app-auth flow (LUMI_E2E_URL, https).
                 if let Some(lumi) = env("LUMI_E2E_URL") {
                     results.push(("browser: Lumisound /app-auth passkey", lumi_app_auth(&browser, &ctx, &lumi).await));
@@ -280,6 +284,39 @@ async fn passkey_round_trip(browser: &Browser, ctx: &Ctx) -> Result<String, Stri
     no_errors(&errs)?;
     let _ = page.close().await;
     Ok(format!("account {user} (remove it afterwards)"))
+}
+
+/// SwarmPanel `/app-auth?mode=create`: password sign-in, "Make a passkey"
+/// (virtual authenticator), the page then submits the hand-off form; then
+/// `/app-auth` with only the passkey must hand back a swarmpanel://auth code.
+async fn swarm_app_auth(browser: &Browser, base: &str, user: &str, pass: &str) -> Result<String, String> {
+    use chromiumoxide::cdp::browser_protocol::web_authn::{AddVirtualAuthenticatorParams, AuthenticatorProtocol, AuthenticatorTransport, EnableParams, VirtualAuthenticatorOptions};
+    let base = base.trim_end_matches('/');
+    let (page, errs) = tab(browser).await?;
+    page.execute(EnableParams::default()).await.map_err(|e| format!("WebAuthn.enable: {e}"))?;
+    let opts = VirtualAuthenticatorOptions::builder().protocol(AuthenticatorProtocol::Ctap2).transport(AuthenticatorTransport::Internal).has_resident_key(true).has_user_verification(true).is_user_verified(true).automatic_presence_simulation(true).build().map_err(|e| e.to_string())?;
+    page.execute(AddVirtualAuthenticatorParams::new(opts)).await.map_err(|e| format!("addVirtualAuthenticator: {e}"))?;
+    let q = "state=abcdefgh12&challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&redirect=swarmpanel%3A%2F%2Fauth";
+    page.goto(format!("{base}/app-auth?{q}&mode=create")).await.map_err(|e| format!("goto: {e}"))?;
+    wait_for(&page, "!!document.querySelector('input[name=password]')", 15).await?;
+    eval::<bool>(&page, &format!("(()=>{{const f=document.querySelector('input[name=password]').form;f.querySelector('[name=username]').value='{user}';f.querySelector('[name=password]').value='{pass}';f.requestSubmit();return true}})()")).await?;
+    wait_for(&page, "(()=>{const b=document.querySelector('[data-passkey-register]');return !!b&&!b.hidden})()", 20).await.map_err(|e| format!("password step: {e}"))?;
+    // Record the hand-off form submit instead of following it to swarmpanel://.
+    eval::<bool>(&page, "(window.__submitted=null,HTMLFormElement.prototype.submit=function(){window.__submitted=this.id||'form'},true)").await?;
+    eval::<bool>(&page, "(document.querySelector('[data-passkey-register]').click(),true)").await?;
+    wait_for(&page, "window.__submitted==='app-continue'", 25).await.map_err(|e| format!("passkey not made / no hand-off: {e}"))?;
+    // Sign out of the web session, then sign in with the passkey only.
+    let _ = eval::<i64>(&page, "fetch('/api/session/logout',{method:'POST'}).then(r=>r.status)").await;
+    page.goto(format!("{base}/app-auth?{q}")).await.map_err(|e| format!("goto: {e}"))?;
+    wait_for(&page, "(()=>{const b=document.querySelector('[data-passkey-login]');return !!b&&!b.hidden})()", 15).await?;
+    eval::<bool>(&page, "(()=>{window.__handoff=null;const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);if(String(a[0]).includes('login/finish')){r.clone().json().then(j=>{if(j.redirect)window.__handoff=j.redirect})}return r};return true})()").await?;
+    eval::<bool>(&page, "(document.querySelector('[data-passkey-login]').click(),true)").await?;
+    wait_for(&page, "!!window.__handoff", 25).await.map_err(|e| format!("passkey sign-in: {e}"))?;
+    let to: String = eval(&page, "window.__handoff").await?;
+    ensure(to.starts_with("swarmpanel://auth?code="), format!("odd hand-off {to}"))?;
+    no_errors(&errs)?;
+    let _ = page.close().await;
+    Ok(String::new())
 }
 
 /// Lumisound: a throwaway account signs in on /app-auth?mode=create with its
