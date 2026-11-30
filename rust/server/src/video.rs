@@ -822,6 +822,7 @@ const CUTS: &str = ".cuts";
 const RUN: &str = ".run";
 const RUN_START: &str = ".run_start";
 const SEGMUX: &str = ".segmux";
+const STOPPED: &str = ".stopped";
 
 /// Segment durations of a transcoded rung of `duration` seconds.
 pub fn fixed_plan(duration: f64) -> Vec<f64> {
@@ -960,17 +961,29 @@ pub fn writes_in_place(dir: &str) -> bool {
 /// Stop the running encode of `dir` (a player jumped elsewhere).
 pub fn stop_encoder(dir: &str) {
     if let Some(pid) = read_num(&format!("{dir}/.pid")).map(|p| p as i64).filter(|p| ffmpeg_running(*p)) {
-        unsafe {
-            libc::kill(pid as i32, libc::SIGTERM);
-        }
-        for _ in 0..40 {
+        // Tell that run's supervisor it was replaced: it must not clean up the
+        // source link / pid file the next run is about to use.
+        let _ = std::fs::write(format!("{dir}/{STOPPED}"), "1");
+        // An encoder stuck in the GPU driver ignores SIGTERM: kill it then.
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            unsafe {
+                libc::kill(pid as i32, sig);
+            }
+            for _ in 0..40 {
+                if !ffmpeg_running(pid) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
             if !ffmpeg_running(pid) {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
     let _ = std::fs::remove_file(format!("{dir}/.pid"));
+    // Otherwise the next start would see a fresh ".pending" and think an
+    // encode is still starting.
+    let _ = std::fs::remove_file(format!("{dir}.pending"));
 }
 
 
@@ -1148,7 +1161,11 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         let (target, peak) = encode_rates(&p, src_bitrate, fps, ratio);
         let vprof = if p.profile == "baseline" { "constrained_baseline" } else { p.profile };
         let encoder = if p.hevc { "hevc_vaapi" } else { "h264_vaapi" };
-        c.arg("-force_key_frames").arg(&keyframes).args(["-c:v", encoder, "-rc_mode", "VBR"]);
+        // No B-frames: Mesa's VAAPI encoder (this Radeon) busy-loops forever on
+        // some sources with them (media 6550: 0 frames after minutes at 100 %
+        // CPU; the same encode with -bf 0 took 2 s), so the rendition never got
+        // a segment and players reported the video as unavailable.
+        c.arg("-force_key_frames").arg(&keyframes).args(["-c:v", encoder, "-bf", "0", "-rc_mode", "VBR"]);
         c.arg("-b:v").arg(target.to_string()).arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
         c.args(["-profile:v", vprof, "-level", p.level]);
         if p.hevc {
@@ -1191,7 +1208,8 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
                 }
                 // A restart replaced this run: its successor owns the source
                 // link and the pid file now; only give back our slots.
-                let replaced = tokio::fs::read_to_string(format!("{dir2}/{RUN}")).await.ok().is_some_and(|r| r.trim() != run2);
+                let replaced = tokio::fs::read_to_string(format!("{dir2}/{RUN}")).await.ok().is_some_and(|r| r.trim() != run2)
+                    || tokio::fs::remove_file(format!("{dir2}/{STOPPED}")).await.is_ok();
                 if replaced {
                     for p in [Some(cap), warm].into_iter().flatten() {
                         let _ = tokio::fs::remove_file(p).await;
@@ -1268,7 +1286,8 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
     c.args(["-y", "-hide_banner", "-loglevel", "error", "-vaapi_device"]).arg(&app.settings.vaapi_device).arg("-i").arg(source);
     c.args(["-map", "0:v:0", "-map", "0:a:0?", "-vf"]).arg(format!("{cap}{scale},format=nv12,hwupload"));
     let vprof = if p.profile == "baseline" { "constrained_baseline" } else { p.profile };
-    c.args(["-c:v", "h264_vaapi", "-rc_mode", "VBR"]).arg("-b:v").arg(target.to_string());
+    // No B-frames (see the HLS encode: Mesa VAAPI hangs on some sources with them).
+    c.args(["-c:v", "h264_vaapi", "-bf", "0", "-rc_mode", "VBR"]).arg("-b:v").arg(target.to_string());
     c.arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
     c.args(["-profile:v", vprof, "-level", p.level, "-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
     match c.spawn() {

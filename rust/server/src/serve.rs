@@ -1007,17 +1007,18 @@ fn hls_problem(app: &App, id: i64, quality: &str, what: &str, segment: Option<&s
 /// segments ahead is cheaper to wait for).
 const SEEK_AHEAD_SEGMENTS: u32 = 5;
 
-/// At most one restart per rendition every 3 s (two viewers at different
-/// spots, or a player probing, mustn't make it thrash).
-fn restart_allowed(dir: &str) -> bool {
-    static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
-    let mut m = LAST.lock().unwrap();
-    if m.get(dir).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
-        return false;
-    }
-    m.retain(|_, t| t.elapsed() < std::time::Duration::from_secs(600));
-    m.insert(dir.to_string(), std::time::Instant::now());
-    true
+/// Restarts of one rendition are spaced 2 s apart (two viewers at different
+/// spots, or a player probing, mustn't make it thrash): how long this one
+/// waits for its turn.
+fn restart_slot(dir: &str) -> std::time::Duration {
+    static NEXT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+    let gap = std::time::Duration::from_secs(2);
+    let now = std::time::Instant::now();
+    let mut m = NEXT.lock().unwrap();
+    m.retain(|_, t| *t + std::time::Duration::from_secs(600) > now);
+    let at = m.get(dir).copied().filter(|t| *t > now).unwrap_or(now);
+    m.insert(dir.to_string(), at + gap);
+    at - now
 }
 
 /// Wait for a segment that the running (or just restarted) ffmpeg is about to write.
@@ -1059,13 +1060,36 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
         let encoding = if reachable {
             true
         } else {
-            let start = if k > 0 && video::plan(&dir).is_some() && restart_allowed(&dir) { k } else { 0 };
+            let start = if k > 0 && video::plan(&dir).is_some() {
+                // Spaced restarts: wait for this rendition's turn rather than
+                // waiting on an encoder that's somewhere else.
+                tokio::time::sleep(restart_slot(&dir)).await;
+                k
+            } else {
+                0
+            };
             if running && start > 0 {
                 let d = dir.clone();
                 crate::util::blocking(move || video::stop_encoder(&d));
             }
             let app = req.app.clone();
-            running && start == 0 || video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item), start_segment: start }).await.is_ok()
+            if running && start == 0 {
+                true
+            } else {
+                // The stopped run gives its encoder slot back a moment after it exits.
+                let mut ok = false;
+                for _ in 0..8 {
+                    match video::ensure_hls_variant(&app, id, &item, &quality, HlsOpts { warmer: false, source_path: source_path(&app, &item), start_segment: start }).await {
+                        Ok(_) => {
+                            ok = true;
+                            break;
+                        }
+                        Err(video::HlsErr::Busy) if start > 0 => tokio::time::sleep(std::time::Duration::from_millis(400)).await,
+                        Err(_) => break,
+                    }
+                }
+                ok
+            }
         };
         if encoding {
             video::touch_heartbeat(&dir);
