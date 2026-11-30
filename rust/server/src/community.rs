@@ -20,7 +20,7 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 /// The invite the panel's button opens.
-pub const DEFAULT_INVITE: &str = "X9vEvgcqpF";
+pub const DEFAULT_INVITE: &str = "6Q7K7qSwkp";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Community {
@@ -207,16 +207,16 @@ mod tests {
     #[test]
     fn parses_discords_invite_reply() {
         let v: Value = serde_json::from_str(
-            r#"{"code":"X9vEvgcqpF","guild":{"id":"1574955719332200588","name":"Midnight Gravity Observatory","icon":"f59370f415f7369db2eeb755e2af4485",
+            r#"{"code":"6Q7K7qSwkp","guild":{"id":"1574955719332200588","name":"Midnight Gravity Observatory","icon":"f59370f415f7369db2eeb755e2af4485",
             "description":"Make yourself at home.Chat, chill."},"approximate_member_count":16,"approximate_presence_count":15}"#,
         )
         .unwrap();
-        let c = parse(&v, "X9vEvgcqpF").unwrap();
+        let c = parse(&v, "6Q7K7qSwkp").unwrap();
         assert_eq!(c.name, "Midnight Gravity Observatory");
         assert_eq!(c.description, "Make yourself at home. Chat, chill.");
         assert_eq!(c.icon_url.as_deref(), Some("https://cdn.discordapp.com/icons/1574955719332200588/f59370f415f7369db2eeb755e2af4485.png?size=128"));
         assert_eq!((c.members, c.online), (Some(16), Some(15)));
-        assert_eq!(c.invite_url, "https://discord.gg/X9vEvgcqpF");
+        assert_eq!(c.invite_url, "https://discord.gg/6Q7K7qSwkp");
     }
 
     #[test]
@@ -232,7 +232,7 @@ mod tests {
     fn panel_renders_without_data() {
         let html = panel(false).into_string();
         assert!(html.contains("Midnight Gravity Observatory"));
-        assert!(html.contains("https://discord.gg/X9vEvgcqpF"));
+        assert!(html.contains("https://discord.gg/6Q7K7qSwkp"));
         assert!(!html.contains("online"));
     }
 }
