@@ -228,11 +228,11 @@ function __wbg_adapter_51(arg0, arg1) {
 }
 
 function __wbg_adapter_54(arg0, arg1, arg2) {
-    wasm.closure1164_externref_shim(arg0, arg1, arg2);
+    wasm.closure1179_externref_shim(arg0, arg1, arg2);
 }
 
-function __wbg_adapter_856(arg0, arg1, arg2, arg3) {
-    wasm.closure1188_externref_shim(arg0, arg1, arg2, arg3);
+function __wbg_adapter_858(arg0, arg1, arg2, arg3) {
+    wasm.closure1203_externref_shim(arg0, arg1, arg2, arg3);
 }
 
 const __wbindgen_enum_MediaSourceReadyState = ["closed", "open", "ended"];
@@ -372,6 +372,10 @@ function __wbg_get_imports() {
     };
     imports.wbg.__wbg_bottom_79b03e9c3d6f4e1e = function(arg0) {
         const ret = arg0.bottom;
+        return ret;
+    };
+    imports.wbg.__wbg_buffer_09165b52af8c5237 = function(arg0) {
+        const ret = arg0.buffer;
         return ret;
     };
     imports.wbg.__wbg_buffer_609cc3eee51ed158 = function(arg0) {
@@ -667,6 +671,10 @@ function __wbg_get_imports() {
     };
     imports.wbg.__wbg_frequencyBinCount_e1294463a975de37 = function(arg0) {
         const ret = arg0.frequencyBinCount;
+        return ret;
+    };
+    imports.wbg.__wbg_from_2a5d3e218e67aa85 = function(arg0) {
+        const ret = Array.from(arg0);
         return ret;
     };
     imports.wbg.__wbg_fullscreenElement_a2f691b04c3b3de5 = function(arg0) {
@@ -1183,6 +1191,10 @@ function __wbg_get_imports() {
         const ret = result;
         return ret;
     };
+    imports.wbg.__wbg_isArray_a1eab7e0d067391b = function(arg0) {
+        const ret = Array.isArray(arg0);
+        return ret;
+    };
     imports.wbg.__wbg_isConnected_61ed8d7b311467d5 = function(arg0) {
         const ret = arg0.isConnected;
         return ret;
@@ -1193,6 +1205,10 @@ function __wbg_get_imports() {
     };
     imports.wbg.__wbg_isSameNode_2a012c6251fe238d = function(arg0, arg1) {
         const ret = arg0.isSameNode(arg1);
+        return ret;
+    };
+    imports.wbg.__wbg_isSecureContext_aedcf3816338189a = function(arg0) {
+        const ret = arg0.isSecureContext;
         return ret;
     };
     imports.wbg.__wbg_isTypeSupported_c77736a613b5a6bb = function(arg0, arg1) {
@@ -1351,7 +1367,7 @@ function __wbg_get_imports() {
                 const a = state0.a;
                 state0.a = 0;
                 try {
-                    return __wbg_adapter_856(a, state0.b, arg0, arg1);
+                    return __wbg_adapter_858(a, state0.b, arg0, arg1);
                 } finally {
                     state0.a = a;
                 }
@@ -1532,6 +1548,10 @@ function __wbg_get_imports() {
         const ret = Date.parse(getStringFromWasm0(arg0, arg1));
         return ret;
     };
+    imports.wbg.__wbg_parse_def2e24ef1252aff = function() { return handleError(function (arg0, arg1) {
+        const ret = JSON.parse(getStringFromWasm0(arg0, arg1));
+        return ret;
+    }, arguments) };
     imports.wbg.__wbg_pathname_3ccf9e65ce1cbb6d = function(arg0, arg1) {
         const ret = arg1.pathname;
         const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -2221,36 +2241,36 @@ function __wbg_get_imports() {
         const ret = false;
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1825 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1848 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_36);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1827 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1850 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_36);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1829 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1852 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_41);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1831 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1854 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_41);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1833 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1856 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_41);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1835 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1858 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_48);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper1837 = function(arg0, arg1, arg2) {
+    imports.wbg.__wbindgen_closure_wrapper1860 = function(arg0, arg1, arg2) {
         const ret = makeMutClosure(arg0, arg1, 14, __wbg_adapter_51);
         return ret;
     };
-    imports.wbg.__wbindgen_closure_wrapper3811 = function(arg0, arg1, arg2) {
-        const ret = makeMutClosure(arg0, arg1, 1165, __wbg_adapter_54);
+    imports.wbg.__wbindgen_closure_wrapper3861 = function(arg0, arg1, arg2) {
+        const ret = makeMutClosure(arg0, arg1, 1180, __wbg_adapter_54);
         return ret;
     };
     imports.wbg.__wbindgen_debug_string = function(arg0, arg1) {

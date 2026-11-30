@@ -246,6 +246,7 @@ pub(crate) fn icon(name: &str) -> Markup {
         "gear" => "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 12l2-1-1-3-2 .2-1.3-1.3L17 5l-3-1-1 2h-2L10 4 7 5l.3 2L6 8.3 4 8l-1 3 2 1v1.5L3 15l1 3 2-.2L7.3 19 7 21l3 1 1-2h2l1 2 3-1-.3-2 1.3-1.3 2 .3 1-3-2-1z",
         "film" => "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4",
         "shield" => "M12 3 5 6v6c0 4 3 7.5 7 9 4-1.5 7-5 7-9V6z",
+        "key" => "M14 10a4 4 0 1 0-3.5 4M10.5 14 4 20.5M7 17.5l2 2M9 15.5l2 2",
         "plus" => "M12 5v14M5 12h14",
         "trash" => "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
         "x" => "M6 6l12 12M18 6 6 18",
@@ -1305,6 +1306,7 @@ pub async fn login(req: Req) -> R<Reply> {
                     div.field { label { "Password" } input name="password" type="password" autocomplete="current-password" required; }
                     div.field #code-field hidden { label { "Authentication code" } input name="code" inputmode="numeric" autocomplete="one-time-code"; }
                     button.btn.primary type="submit" style="width:100%;justify-content:center" { "Sign in" }
+                    button.btn type="button" data-passkey-login hidden style="width:100%;justify-content:center;margin-top:8px" { "🔑 Sign in with a passkey" }
                 }
                 form #register-form hidden {
                     div.field { label { "Username" } input name="username" minlength="3" pattern="[A-Za-z0-9_.\\-]+" required; }
@@ -1312,6 +1314,49 @@ pub async fn login(req: Req) -> R<Reply> {
                     div.field { label { "Email (optional)" } input name="email" type="email"; }
                     div.field { label { "Password" } input name="password" type="password" minlength="8" autocomplete="new-password" required; }
                     button.btn.primary type="submit" style="width:100%;justify-content:center" { "Create account" }
+                }
+                div.err {}
+            }
+        }
+    };
+    Ok(layout(&req, None, "", Head { title: "Sign in".into(), description: None, image: None }, body))
+}
+
+/// GET /app-auth?state=..&challenge=..[&redirect=nyxframe://auth][&mode=create]:
+/// the iPhone / Apple TV apps open this in Apple's sign-in sheet. Sign in
+/// with a passkey (or a password), or -- `mode=create`, or any signed-in
+/// visitor -- add a passkey first; the page then hands the account to the
+/// app (`nyxframe://auth?code=..&state=..`).
+pub async fn app_auth(req: Req) -> R<Reply> {
+    let m: std::collections::HashMap<String, String> = ["state", "challenge", "redirect"].iter().filter_map(|k| req.q(k).map(|v| (k.to_string(), v))).collect();
+    let Some(ar) = crate::passkeys::AppRequest::from_map(&m) else {
+        return Ok(layout(&req, None, "", Head { title: "Sign in".into(), description: None, image: None }, html! { main.auth { div.box { h1 { "This link isn't valid" } p { "Open sign-in again from the app." } } } }));
+    };
+    let app_json = ar.json().to_string();
+    let create = req.q("mode").as_deref() == Some("create");
+    let me = signed_in(&req).await;
+    let body = html! {
+        main.auth data-app-auth=(app_json) {
+            div.box #auth {
+                h1 { @if create { "Make a passkey" } @else { "Sign in to the app" } }
+                @if let Some(u) = &me {
+                    p { "Signed in as " b { (u.s("display_name").unwrap_or_else(|| u.s("username").unwrap_or_default())) } "." }
+                    @if create {
+                        p.dim { "Save a passkey for this account (it syncs with iCloud Keychain), then you're back in the app." }
+                        div.field data-passkey-only hidden { label { "Name" } input #passkey-name value="iPhone" maxlength="60"; }
+                        button.btn.primary data-passkey-register data-name-from="#passkey-name" data-then-app hidden style="width:100%;justify-content:center" { "🔑 Make a passkey" }
+                        p.dim data-passkey-missing hidden { "This device can't make passkeys here." }
+                    }
+                    button.btn style="width:100%;justify-content:center;margin-top:8px" data-app-continue { "Continue to the app" }
+                } @else {
+                    p { "Use your passkey, or your username and password." @if create { " After signing in you can make a passkey." } }
+                    button.btn.primary type="button" data-passkey-login hidden style="width:100%;justify-content:center" { "🔑 Sign in with a passkey" }
+                    form #login-form data-then-app=(if create { "create" } else { "" }) {
+                        div.field { label { "Username" } input name="username" autocomplete="username" required; }
+                        div.field { label { "Password" } input name="password" type="password" autocomplete="current-password" required; }
+                        div.field #code-field hidden { label { "Authentication code" } input name="code" inputmode="numeric" autocomplete="one-time-code"; }
+                        button.btn type="submit" style="width:100%;justify-content:center" { "Sign in with password" }
+                    }
                 }
                 div.err {}
             }

@@ -86,6 +86,25 @@ final class SessionStore: ObservableObject {
         return response
     }
 
+    /// Passkey sign-in (or, `createPasskey`, sign in if needed and make one)
+    /// on the site's /app-auth page in Apple's sign-in sheet. The flow is in
+    /// the Rust core (`appSigninStart` / `appSigninFinish`).
+    func signInInBrowser(createPasskey: Bool) async throws {
+        let origin = LiveConfigService.shared.currentOrigin
+        let start = appSigninStart(baseUrl: origin, createPasskey: createPasskey)
+        guard let url = URL(string: start.url) else { throw GalleryAPIError.invalidURL }
+        let callback = try await BrowserSignIn().run(url: url, callbackScheme: start.callbackScheme)
+        let result = try await appSigninFinish(baseUrl: origin, callbackUrl: callback.absoluteString)
+        api.authToken = result.token
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        if let user = try? decoder.decode(GalleryUser.self, from: Data(result.userJson.utf8)) {
+            currentUser = user
+        } else {
+            currentUser = try? await api.me()
+        }
+    }
+
     func completeTwoFactor(pendingToken: String, code: String) async throws {
         let response = try await api.verifyTwoFactor(pendingToken: pendingToken, code: code)
         if let token = response.token {

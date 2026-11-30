@@ -3,6 +3,17 @@
 Updated 2026-11-29 (CPU: captions decoder + backlog pacing, ffmpeg hang watchdog + thread caps; Discord panel).
 
 
+## Done (2026-11-30) — passkeys + auto-release
+- Server `server/src/passkeys.rs` (webauthn-rs 0.5, table nyx_passkeys): add/remove in Settings > Passkeys, "Sign in with a passkey" on /login, and `/app-auth` for the apps (passkey or password, then `nyxframe://auth?code=` + PKCE, `POST /api/auth/app-code`). Browser side is Rust/WASM (`web/src/passkey.rs`).
+- Core `core/src/signin.rs` (`app_signin_start/finish`); iOS `BrowserSignIn.swift` (ASWebAuthenticationSession), Login "Sign in with a passkey", Settings "Set up a passkey". Sideloaded apps can't hold Associated Domains, so the passkey runs in Apple's sign-in sheet (Safari's iCloud Keychain passkeys).
+- Dockerfiles: OpenSSL static (`openssl-libs-static`, `OPENSSL_STATIC=1`) for webauthn-rs.
+- e2e: `NYX_E2E_PASSKEYS=1` against https runs a passkey add + sign-in with Chrome's virtual authenticator (throwaway `e2epk*` account: delete it afterwards). `LUMI_E2E_URL` does the same for Lumisound's bridge `/app-auth`.
+- Auto release: `.github/workflows/auto-release.yml` + `.github/scripts/next-version.sh`; a green "Build iOS IPA" on main tags + dispatches "Release iOS + tvOS".
+
+## To do (passkeys)
+- Apple TV has no browser: TV sign-in stays device-link (approve from the phone, which can use its passkey).
+- Check a real iPhone once: sheet opens, Face ID saves the passkey, app gets signed in.
+
 ## Done (2026-11-30) — long seeks, "live mode" on Apple TV
 - [x] While a rendition encoded, players got ffmpeg's growing EVENT playlist (no ENDLIST): Apple TV showed old/long
       videos as live, a resume point or long jump past the encoded part went back to the start, far seeks asked

@@ -1,7 +1,9 @@
 # Nyxframe (Rust): one static binary on the same Alpine 3.20 base (and so the
 # same ffmpeg + VAAPI drivers) the Lua build ran on.
 FROM rust:1-alpine3.20 AS build
-RUN apk add --no-cache musl-dev build-base
+# openssl: passkeys (webauthn-rs), linked statically into the musl binary.
+RUN apk add --no-cache musl-dev build-base openssl-dev openssl-libs-static pkgconf perl
+ENV OPENSSL_STATIC=1
 WORKDIR /src
 # This machine has ~7 GB of RAM: keep the release build to a few jobs.
 ENV CARGO_BUILD_JOBS=3

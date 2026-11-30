@@ -5,6 +5,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod passkeys;
 mod ai;
 mod app;
 mod auth;
@@ -53,6 +54,14 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/status", get(acc::public_status))
         .route("/api/auth/register", post(acc::register))
         .route("/api/auth/login", post(acc::login))
+        .route("/api/auth/app-code", post(passkeys::app_code))
+        .route("/api/auth/app-handoff", post(passkeys::app_handoff))
+        .route("/api/passkeys", get(passkeys::list))
+        .route("/api/passkeys/register/start", post(passkeys::register_start))
+        .route("/api/passkeys/register/finish", post(passkeys::register_finish))
+        .route("/api/passkeys/{id}/delete", post(passkeys::delete))
+        .route("/api/passkeys/login/start", post(passkeys::login_start))
+        .route("/api/passkeys/login/finish", post(passkeys::login_finish))
         .route("/api/auth/2fa/verify", post(acc::verify_2fa))
         .route("/api/auth/logout", post(acc::logout))
         .route("/api/auth/device/start", post(tv::device_start))
@@ -276,6 +285,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/users/{username}", get(pages::profile_c))
         .route("/library", get(pages::library))
         .route("/login", get(pages::login))
+        .route("/app-auth", get(pages::app_auth))
         .route("/upload", get(pages::upload))
         .route("/upload/playlists", get(pages::upload_playlists))
         .route("/site/a/{name}", get(pages::assets::serve))

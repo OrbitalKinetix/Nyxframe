@@ -36,6 +36,8 @@ p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pem", "pkcs8"] }
 aes-gcm = "0.10"
 hkdf = "0.12"
 uuid = { version = "1", features = ["v4"] }
+# Passkeys (see src/passkeys.rs). Needs OpenSSL (static on Alpine: openssl-libs-static).
+webauthn-rs = { version = "0.5", features = ["conditional-ui"] }
 mime_guess = "2"
 multer = "3.1"
 mimalloc = "0.1"

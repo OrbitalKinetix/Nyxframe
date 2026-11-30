@@ -91,6 +91,7 @@ pub async fn settings(req: Req) -> R<Reply> {
         samples = crate::media::fetch_feed(&req, Some(me_id), |_| None, super::RECENT, 4, 0).await.unwrap_or_default();
     }
     let totp = api(&req, acc::totp_status, &[], &[]).await;
+    let passkeys = api(&req, crate::passkeys::list, &[], &[]).await["passkeys"].as_array().cloned().unwrap_or_default();
     let keys = api(&req, acc::list_api_keys, &[], &[]).await["api_keys"].as_array().cloned().unwrap_or_default();
     let blocks = api(&req, soc::my_blocks, &[], &[]).await["blocks"].as_array().cloned().unwrap_or_default();
     let saved = api(&req, ntf::list_saved, &[], &[]).await["saved_searches"].as_array().cloned().unwrap_or_default();
@@ -302,6 +303,22 @@ pub async fn settings(req: Req) -> R<Reply> {
                                 div.field { label { "New password" } input type="password" name="new_password" autocomplete="new-password" minlength="8" required; }
                             }
                             div.form-foot { span.err {} button.btn { "Change password" } }
+                        }
+                    }))
+                    (card("passkeys", "key", "Passkeys", "Sign in with Face ID, Touch ID or your device's screen lock -- no password. Also the way back in if you forget your password.", html! {
+                        div #passkeys {
+                            @if passkeys.is_empty() { p.dim data-passkey-only { "No passkeys yet." } }
+                            @for pk in &passkeys {
+                                div.row2.passkey-row {
+                                    div { b { (s(pk, "name")) } br; small.dim { "Added " (s(pk, "created_at").get(..10).unwrap_or("")) @if !pk["last_used_at"].is_null() { " · last used " (s(pk, "last_used_at").get(..10).unwrap_or("")) } } }
+                                    div.field.end { button.btn.sm.danger data-passkey-delete=(pk.i("id").unwrap_or(0)) { "Remove" } }
+                                }
+                            }
+                            div.row2 data-passkey-only hidden {
+                                div.field { label { "Name" } input #passkey-name placeholder="e.g. iPhone" maxlength="60"; }
+                                div.field.end { button.btn.primary data-passkey-register data-name-from="#passkey-name" { "Add a passkey" } }
+                            }
+                            p.dim data-passkey-missing hidden { "This browser can't make passkeys (it needs a secure connection and passkey support)." }
                         }
                     }))
                     (card("security", "shield", "Two-factor sign-in", "Ask for a code from an authenticator app when you sign in.", html! {

@@ -386,6 +386,14 @@ fn auth() {
                     },
                 };
                 match r {
+                    // /app-auth: back to the app (or, mode=create, on to making a passkey).
+                    Ok(true) if q("[data-app-auth]").is_some() => {
+                        if f.get_attribute("data-then-app").as_deref() == Some("create") {
+                            reload();
+                        } else if let Err(e) = crate::passkey::hand_off().await {
+                            text(&err, &e);
+                        }
+                    }
                     Ok(true) => go(&next),
                     Ok(false) => {}
                     Err(x) => text(&err, &x.msg),

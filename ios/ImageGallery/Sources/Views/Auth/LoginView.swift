@@ -52,6 +52,17 @@ struct LoginView: View {
             .disabled(username.isEmpty || password.isEmpty || isLoading)
             .padding(.top, 4)
 
+            // Forgot the password? A passkey (made on the site or in Settings) gets you in.
+            Button {
+                Task { await passkeyLogin() }
+            } label: {
+                Label("Sign in with a passkey", systemImage: "person.badge.key.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isLoading)
+            .accessibilityHint("Opens Nyxframe's sign-in page, where you can use a passkey or your password.")
+
             Button {
                 showingRegister = true
             } label: {
@@ -78,6 +89,19 @@ struct LoginView: View {
         } catch {
             Haptics.error()
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func passkeyLogin() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            try await session.signInInBrowser(createPasskey: false)
+        } catch {
+            if !error.isBrowserSignInCancel {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

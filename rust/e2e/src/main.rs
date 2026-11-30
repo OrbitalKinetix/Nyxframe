@@ -86,6 +86,14 @@ async fn main() {
                 results.push(("browser: two-tab watch party", party(&browser, &ctx).await));
                 results.push(("browser: player mark (logo, top centre)", player_mark(&browser, &ctx).await));
                 results.push(("browser: music card + survives page changes", music_soft_nav(&browser, &ctx).await));
+                // Passkeys need the real origin (WebAuthn checks it): only against https.
+                if ctx.base.starts_with("https://") && env("NYX_E2E_PASSKEYS").is_some() {
+                    results.push(("browser: passkey add + sign-in", passkey_round_trip(&browser, &ctx).await));
+                }
+                // Lumisound's bridge has the same /app-auth flow (LUMI_E2E_URL, https).
+                if let Some(lumi) = env("LUMI_E2E_URL") {
+                    results.push(("browser: Lumisound /app-auth passkey", lumi_app_auth(&browser, &ctx, &lumi).await));
+                }
                 if ctx.user.is_some() {
                     for (name, path) in [("browser: settings (full module)", "/settings"), ("browser: upload (full module)", "/upload"), ("browser: studio (full module)", "/studio")] {
                         results.push((name, signed_in_page(&browser, &ctx, path).await));
@@ -231,6 +239,87 @@ async fn unknown_user(ctx: &Ctx) -> Check {
     let r = get(ctx, "/api/users/zz-nobody-e2e-404", &[]).await?;
     ensure(r.status() == 404, format!("API status {}", r.status()))?;
     Ok(String::new())
+}
+
+// ---- passkeys ---------------------------------------------------------------------------------------
+/// A throwaway account (NYX_E2E_PASSKEYS=1, https base): sign in, add a
+/// passkey in Settings with Chrome's virtual authenticator, sign out, sign
+/// back in with the passkey. Prints the account name so it can be removed.
+async fn passkey_round_trip(browser: &Browser, ctx: &Ctx) -> Result<String, String> {
+    use chromiumoxide::cdp::browser_protocol::web_authn::{AddVirtualAuthenticatorParams, AuthenticatorProtocol, AuthenticatorTransport, EnableParams, VirtualAuthenticatorOptions};
+    let n: u32 = (Instant::now().elapsed().as_nanos() as u32) ^ std::process::id().wrapping_mul(2654435761);
+    let (user, pass) = (format!("e2epk{n:08x}"), format!("Pk-{n:08x}-pass!"));
+    let r = ctx.http.post(format!("{}/api/auth/register", ctx.base)).json(&serde_json::json!({ "username": user, "password": pass })).send().await.map_err(|e| e.to_string())?;
+    ensure(r.status().is_success(), format!("register {user}: {}", r.status()))?;
+    let (page, errs) = tab(browser).await?;
+    page.execute(EnableParams::default()).await.map_err(|e| format!("WebAuthn.enable: {e}"))?;
+    let opts = VirtualAuthenticatorOptions::builder()
+        .protocol(AuthenticatorProtocol::Ctap2)
+        .transport(AuthenticatorTransport::Internal)
+        .has_resident_key(true)
+        .has_user_verification(true)
+        .is_user_verified(true)
+        .automatic_presence_simulation(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    page.execute(AddVirtualAuthenticatorParams::new(opts)).await.map_err(|e| format!("addVirtualAuthenticator: {e}"))?;
+    open(&page, ctx, "/login").await?;
+    let login = format!("fetch('/api/auth/login',{{method:'POST',headers:{{'content-type':'application/json'}},body:JSON.stringify({{username:'{user}',password:'{pass}'}})}}).then(r=>r.status)");
+    ensure(eval::<i64>(&page, &login).await? == 200, "password sign-in failed")?;
+    open(&page, ctx, "/settings").await?;
+    wait_for(&page, "(()=>{const b=document.querySelector('[data-passkey-register]');return !!b&&!b.hidden})()", 15).await?;
+    eval::<bool>(&page, "(document.querySelector('[data-passkey-register]').click(),true)").await?;
+    wait_for(&page, "document.querySelectorAll('.passkey-row').length>0", 20).await.map_err(|e| format!("passkey not added: {e}"))?;
+    eval::<i64>(&page, "fetch('/api/auth/logout',{method:'POST'}).then(r=>r.status)").await?;
+    open(&page, ctx, "/login").await?;
+    wait_for(&page, "(()=>{const b=document.querySelector('[data-passkey-login]');return !!b&&!b.hidden})()", 15).await?;
+    eval::<bool>(&page, "(document.querySelector('[data-passkey-login]').click(),true)").await?;
+    wait_for(&page, "location.pathname!=='/login'", 20).await.map_err(|e| format!("passkey sign-in didn't leave /login: {e}"))?;
+    let me: i64 = eval(&page, "fetch('/api/me').then(r=>r.status)").await?;
+    ensure(me == 200, format!("signed-in check answered {me}"))?;
+    no_errors(&errs)?;
+    let _ = page.close().await;
+    Ok(format!("account {user} (remove it afterwards)"))
+}
+
+/// Lumisound: a throwaway account signs in on /app-auth?mode=create with its
+/// password, saves a passkey (virtual authenticator), then signs in on
+/// /app-auth with only the passkey; the page's hand-off answer (the
+/// lumisound://auth?code=.. redirect) is read from the page's fetch.
+async fn lumi_app_auth(browser: &Browser, ctx: &Ctx, base: &str) -> Result<String, String> {
+    use chromiumoxide::cdp::browser_protocol::web_authn::{AddVirtualAuthenticatorParams, AuthenticatorProtocol, AuthenticatorTransport, EnableParams, VirtualAuthenticatorOptions};
+    let base = base.trim_end_matches('/');
+    let n: u32 = std::process::id().wrapping_mul(2654435761) ^ (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(7));
+    let (user, pass) = (format!("e2epk{n:08x}"), format!("Pk-{n:08x}-pass!"));
+    let r = ctx.http.post(format!("{base}/auth/register")).json(&serde_json::json!({ "username": user, "email": format!("{user}@outlook.com"), "password": pass })).send().await.map_err(|e| e.to_string())?;
+    ensure(r.status().is_success(), format!("register: {} {}", r.status(), r.text().await.unwrap_or_default().chars().take(160).collect::<String>()))?;
+    let (page, errs) = tab(browser).await?;
+    page.execute(EnableParams::default()).await.map_err(|e| format!("WebAuthn.enable: {e}"))?;
+    let opts = VirtualAuthenticatorOptions::builder().protocol(AuthenticatorProtocol::Ctap2).transport(AuthenticatorTransport::Internal).has_resident_key(true).has_user_verification(true).is_user_verified(true).automatic_presence_simulation(true).build().map_err(|e| e.to_string())?;
+    page.execute(AddVirtualAuthenticatorParams::new(opts)).await.map_err(|e| format!("addVirtualAuthenticator: {e}"))?;
+    // Record hand-off answers instead of following them to lumisound://.
+    let spy = "(()=>{window.__handoff=null;const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);try{if(String(a[0]).match(/app-handoff|login\\/finish/)){r.clone().json().then(j=>{if(j.redirect)window.__handoff=j.redirect})}}catch(e){}return r};return true})()";
+    let q = "state=abcdefgh12&challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    page.goto(format!("{base}/app-auth?{q}&mode=create")).await.map_err(|e| format!("goto: {e}"))?;
+    wait_for(&page, "!!document.querySelector('#pw-form')", 15).await?;
+    eval::<bool>(&page, spy).await?;
+    eval::<bool>(&page, &format!("(document.querySelector('[name=username]').value='{user}',document.querySelector('[name=password]').value='{pass}',document.querySelector('#pw-form').requestSubmit(),true)")).await?;
+    if let Err(e) = wait_for(&page, "(()=>{const c=document.querySelector('#pk-create');return !!c&&!c.hidden})()", 20).await {
+        let state: String = eval(&page, "JSON.stringify({err:document.querySelector('#err')?.textContent,pk:!document.querySelector('#pk-login')?.hidden,missing:!document.querySelector('#pk-missing')?.hidden,code:!document.querySelector('#code-row')?.hidden,href:location.href})").await.unwrap_or_default();
+        return Err(format!("password step: {e}; page {state}; exceptions {:?}", errs.lock().unwrap()));
+    }
+    eval::<bool>(&page, "(document.querySelector('#pk-register').click(),true)").await?;
+    wait_for(&page, "!!window.__handoff", 25).await.map_err(|e| format!("passkey not saved / no hand-off: {e}"))?;
+    let first: String = eval(&page, "window.__handoff").await?;
+    ensure(first.starts_with("lumisound://auth?code="), format!("odd hand-off {first}"))?;
+    page.goto(format!("{base}/app-auth?{q}")).await.map_err(|e| format!("goto: {e}"))?;
+    wait_for(&page, "(()=>{const b=document.querySelector('#pk-login');return !!b&&!b.hidden})()", 15).await?;
+    eval::<bool>(&page, spy).await?;
+    eval::<bool>(&page, "(document.querySelector('#pk-login').click(),true)").await?;
+    wait_for(&page, "!!window.__handoff", 25).await.map_err(|e| format!("passkey sign-in: {e}"))?;
+    no_errors(&errs)?;
+    let _ = page.close().await;
+    Ok(format!("account {user} (remove it afterwards)"))
 }
 
 // ---- browser checks ---------------------------------------------------------------------------

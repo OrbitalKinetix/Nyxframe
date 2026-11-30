@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var showingShareSheet = false
     @State private var showingAgeVerification = false
     @State private var showingTotpEnroll = false
+    @State private var passkeyMessage: String?
     @State private var avatarPickerItem: PhotosPickerItem?
     @State private var isUploadingAvatar = false
     @State private var accentColor = Color(hex: Appearance.defaultAccentHex)
@@ -162,6 +163,26 @@ struct SettingsView: View {
                         showingLogoutConfirm = true
                     }
                 } header: { NyxFormHeader(title: "Account") }
+
+                Section {
+                    Button {
+                        Task {
+                            do {
+                                try await session.signInInBrowser(createPasskey: true)
+                                passkeyMessage = "Passkey saved. Use \"Sign in with a passkey\" if you ever forget your password."
+                            } catch {
+                                if !error.isBrowserSignInCancel { passkeyMessage = error.localizedDescription }
+                            }
+                        }
+                    } label: {
+                        Label("Set up a passkey", systemImage: "person.badge.key.fill")
+                    }
+                    if let passkeyMessage {
+                        Text(passkeyMessage).font(.caption).foregroundStyle(Nyx.mist)
+                    }
+                } header: { NyxFormHeader(title: "Passkeys") } footer: {
+                    Text("Sign in with Face ID or Touch ID instead of a password; it's saved in iCloud Keychain. Manage passkeys on the website under Settings.")
+                }
 
                 Section {
                     if viewModel.totp?.enabled == true {

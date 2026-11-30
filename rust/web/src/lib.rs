@@ -39,6 +39,7 @@ mod music;
 mod nav;
 mod notify;
 mod page;
+mod passkey;
 mod party;
 #[cfg(feature = "members")]
 mod playlists;
@@ -92,6 +93,7 @@ fn wire() {
     ui::start();
     page::start();
     party::start();
+    passkey::start();
 }
 
 /// After a soft navigation swapped in a new page (nav.rs).

@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 
 mod admin;
 mod community;
+mod signin;
 mod forms;
 mod nocturne;
 mod offline;
@@ -23,6 +24,7 @@ pub use offline::*;
 pub use links::*;
 pub use music::*;
 pub use tv::*;
+pub use signin::*;
 
 use serde::Deserialize;
 use serde_json::{Value, json};

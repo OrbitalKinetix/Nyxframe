@@ -119,8 +119,8 @@ NOW PLAYING\n\
 • Widgets, Live Activity, Siri and Shortcuts, Focus filters and Car Mode\n\n\
 TOGETHER\n\
 • Listen Together rooms with friends, shared queues and reactions\n\
-• Profiles, a guestbook and Discord Rich Presence\n\n\
-A free in-app account syncs favorites, playlists, settings and history and unlocks the cloud library. Everything else works without one.\n\nCOMMUNITY\n\
+• Profiles, a guestbook and Discord Rich Presence, with a one-code setup for your Windows or Linux PC (Settings > Discord on your computer)\n\n\
+A free in-app account syncs favorites, playlists, settings and history and unlocks the cloud library; sign in with a passkey (Face ID / Touch ID) as well as a password. Everything else works without one.\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "EC4079", Some("26.0")),
     ("lumisound-tvos", "Lumisound TV", "Your Lumisound library and cloud music on Apple TV.",
@@ -150,7 +150,7 @@ CONNECT\n\
 • Like, react, comment and reply; follow creators and add friends\n\
 • Inbox with activity and messages, collections, and your year in review\n\
 • Home Screen widgets\n\n\
-Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.\n\nCOMMUNITY\n\
+Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.\n\nSign in with a passkey (Face ID / Touch ID) as well as a password; it's also the way back in if you forget the password.\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "7C5CFF", None),
     ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
