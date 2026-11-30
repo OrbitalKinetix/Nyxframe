@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const API: &str = "https://discord.com/api/v10";
-const UA: &str = "NyxframeBot (https://github.com/HollowHeavenXR/Nyxframe, 1.0)";
+const UA: &str = "NyxframeBot (https://github.com/OrbitalKinetix/Nyxframe, 1.0)";
 
 pub fn bot_enabled(app: &App) -> bool {
     !app.settings.discord_bot_token.is_empty()
