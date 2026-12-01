@@ -484,11 +484,66 @@ pub async fn download(req: Req) -> R<Reply> {
     file_response(req, id, true, q).await
 }
 
-/// Zip (store-only) of the allowed items; returns the temp zip path.
-async fn build_zip(app: &App, items: &[Value], viewer: Option<i64>) -> Option<String> {
-    let dir = mf::tmp_path(".zipdir");
-    tokio::fs::create_dir_all(&dir).await.ok()?;
+/// Largest zip a batch / collection download builds (store-only, so about
+/// the size of the files): past this, download in smaller batches.
+const ZIP_MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Where zips are built: a media drive (`_tmp_zips`), never the container's
+/// /tmp on the small system disk -- a 17.5 GB collection zip left there by a
+/// dropped request (2026-12-01) took most of the root disk.
+fn zip_tmp() -> String {
+    format!("{}/_tmp_zips/nyx-{}", crate::storage::pick_root(), crate::auth::random_hex(8))
+}
+
+/// Removes the zip's folder and file if the request goes away before the
+/// zip is handed over (a dropped connection drops this future).
+struct ZipGuard(Option<String>);
+
+impl Drop for ZipGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_file(format!("{dir}.zip"));
+        }
+    }
+}
+
+/// Job helper: zips older than 2 hours (anything a crash left behind).
+pub fn sweep_stale_zips() -> usize {
+    let mut n = 0;
+    for root in crate::storage::roots() {
+        let Ok(rd) = std::fs::read_dir(format!("{root}/_tmp_zips")) else { continue };
+        for e in rd.flatten() {
+            let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|m| m.elapsed().ok()).is_some_and(|a| a.as_secs() > 7200);
+            if old {
+                let p = e.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                n += 1;
+            }
+        }
+    }
+    // Leftovers of the old place (container /tmp).
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("nyx-") && (name.ends_with(".zipdir") || name.ends_with(".zipdir.zip")) {
+                let p = e.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Zip (store-only) of the allowed items; returns the temp zip path, or an
+/// error message for the viewer.
+async fn build_zip(app: &App, items: &[Value], viewer: Option<i64>) -> Result<String, String> {
+    let dir = zip_tmp();
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| "Couldn't prepare the download.".to_string())?;
+    let mut guard = ZipGuard(Some(dir.clone()));
     let mut names = Vec::new();
+    let mut total = 0u64;
     for it in items {
         let owner = viewer.is_some() && it.i("user_id") == viewer;
         if (it.s("visibility").as_deref() == Some("private") && !owner) || (!tobool(it.get("downloads_enabled")) && !owner) {
@@ -498,6 +553,10 @@ async fn build_zip(app: &App, items: &[Value], viewer: Option<i64>) -> Option<St
         let base = it.s("original_filename").unwrap_or_else(|| format!("media-{id}")).replace(['/', '\\'], "_");
         let name = format!("{id}-{base}");
         if let Some(src) = source_or_blob(app, it).await {
+            total += file_size(&src);
+            if total > ZIP_MAX_BYTES {
+                return Err(format!("That's over {} GB in one zip -- download it in smaller batches.", ZIP_MAX_BYTES >> 30));
+            }
             if std::os::unix::fs::symlink(&src, format!("{dir}/{name}")).is_ok() {
                 names.push(name);
             }
@@ -506,16 +565,21 @@ async fn build_zip(app: &App, items: &[Value], viewer: Option<i64>) -> Option<St
     let zip = format!("{dir}.zip");
     let ok = !names.is_empty() && {
         let mut c = tokio::process::Command::new("nice");
-        c.args(["-n", "10", "zip", "-0", "-q"]).arg(&zip).args(&names).current_dir(&dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.args(["-n", "10", "zip", "-0", "-q"]).arg(&zip).args(&names).current_dir(&dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
         mf::run_ok(c).await && file_size(&zip) > 0
     };
     let _ = tokio::fs::remove_dir_all(&dir).await;
     if ok {
-        Some(zip)
+        // Handed over: the reply deletes it once it's open.
+        guard.0 = None;
+        Ok(zip)
     } else {
-        let _ = tokio::fs::remove_file(&zip).await;
-        None
+        Err("None of the selected posts could be downloaded.".to_string())
     }
+}
+
+fn zip_err(e: String) -> Reply {
+    Reply::err(if e.starts_with("That's over") { 413 } else { 404 }, e)
 }
 
 /// Stream a temp zip and delete it once the response finished.
@@ -543,7 +607,7 @@ pub async fn download_batch(req: Req) -> R<Reply> {
             items.push(it);
         }
     }
-    let zip = build_zip(&req.app, &items, viewer).await.ok_or_else(|| Reply::err(404, "None of the selected posts could be downloaded."))?;
+    let zip = build_zip(&req.app, &items, viewer).await.map_err(zip_err)?;
     zip_reply(&req, zip, "gallery-selection.zip").await
 }
 
@@ -561,7 +625,7 @@ pub async fn download_collection(req: Req) -> R<Reply> {
             raw.push(r);
         }
     }
-    let zip = build_zip(&req.app, &raw, viewer).await.ok_or_else(|| Reply::err(404, "None of the posts in this collection could be downloaded."))?;
+    let zip = build_zip(&req.app, &raw, viewer).await.map_err(zip_err)?;
     let name = vstr(detail["collection"].get("name")).unwrap_or_else(|| "collection".into());
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_ ".contains(*c)).collect();
     let safe = crate::util::cut(&safe.split_whitespace().collect::<Vec<_>>().join("-"), 60);
@@ -807,7 +871,12 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     // growing EVENT one (players treat that as live: Apple TV's "live mode",
     // resume points and long jumps going back to the start).
     let fmp4 = video::profile(&quality).is_some_and(|p| p.hevc);
-    for _ in 0..12 {
+    // The stream copy's plan comes from a keyframe scan: instant when it
+    // was scanned ahead of time (upload / `keyframe_backfill`), else it may
+    // take a while on a long video. Wait up to 15 s for it: a playlist that
+    // arrives late plays normally, a growing one turns into "live" for the
+    // whole session on Apple TV.
+    for _ in 0..60 {
         if video::variant_ready(&dir) {
             break;
         }
@@ -844,6 +913,20 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
         };
         if let Some(text) = pick {
             if text.contains("#EXTINF") {
+                if !text.contains("#EXT-X-ENDLIST") {
+                    // No plan yet: players may show this as live. Kept in
+                    // telemetry so it can be watched (should be rare now).
+                    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+                    let key = format!("{id}/{quality}");
+                    let first = {
+                        let mut m = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+                        m.retain(|_, t| t.elapsed().as_secs() < 600);
+                        m.insert(key, std::time::Instant::now()).is_none()
+                    };
+                    if first {
+                        hls_problem(&app, id, &quality, "growing_playlist", None);
+                    }
+                }
                 let text = if qs.is_empty() {
                     text
                 } else {
@@ -986,7 +1069,10 @@ pub async fn hls_iframes(req: Req) -> R<Reply> {
     if frames.is_empty() {
         return Err(Reply::err(404, "No frames yet.").header("Cache-Control", "no-store"));
     }
-    let text = nyxframe_player::m3u8::iframe_playlist(&frames, &qs, ready);
+    // Always a closed (VOD) playlist: an open EVENT I-frame playlist makes
+    // AVPlayer treat the whole video as live. While the rendition is still
+    // encoding it lists the frames so far (no-cache, so the next load has more).
+    let text = nyxframe_player::m3u8::iframe_playlist(&frames, &qs, true);
     let cc = match (public, ready) {
         (true, true) => "public, max-age=86400",
         (false, true) => "private, max-age=86400",

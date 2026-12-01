@@ -85,34 +85,63 @@ private struct MediaDetailContent: View {
         }
     }
 
-    // MARK: Layout
+    // MARK: Layout -- "Liner notes"
+    //
+    // The post's own picture, dimmed far back behind everything; on top a
+    // stage (the picture to press Play on) and the title block side by side,
+    // sized from the screen's real width (the sidebar takes some), then a
+    // band of big numbers, the notes (description, tags, source), reactions,
+    // comments and more like this. Every row fits the screen: nothing runs
+    // off the right edge.
 
     private func content(_ media: MediaItem) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 48) {
-                HStack(alignment: .top, spacing: 60) {
-                    stage(media)
-                        .frame(width: 1060, height: 596)
-                    info(media)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        GeometryReader { geo in
+            let width = geo.size.width - 160
+            let stageW = min(width * 0.56, 1060)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 44) {
+                    HStack(alignment: .top, spacing: 56) {
+                        stage(media)
+                            .frame(width: stageW, height: stageW * 9 / 16)
+                        header(media)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .focusSection()
+                    numbers(media)
+                    notes(media)
+                    reactionsRow(media)
+                    comments(media)
+                    TVMediaShelf(title: "More like this", items: viewModel.similar) { item, all in
+                        navigator.openMedia(item, in: all)
+                    }
                 }
-                .focusSection()
-
-                actions(media)
-                comments(media)
-                TVMediaShelf(title: "More like this", items: viewModel.similar) { item, all in
-                    navigator.openMedia(item, in: all)
-                }
+                .padding(.horizontal, 80)
+                .padding(.vertical, 40)
             }
-            .padding(.horizontal, 80)
-            .padding(.vertical, 40)
+            .background(alignment: .top) { backdrop(media, size: geo.size) }
         }
+    }
+
+    /// The picture far back, fading into the night.
+    private func backdrop(_ media: MediaItem, size: CGSize) -> some View {
+        ZStack {
+            if media.locked != true {
+                TVMediaThumbnail(item: media)
+                    .frame(width: size.width, height: size.height * 0.9)
+                    .clipped()
+                    .opacity(0.22)
+            }
+            LinearGradient(colors: [TVTheme.base.opacity(0.35), TVTheme.base], startPoint: .top, endPoint: .bottom)
+        }
+        .frame(height: size.height * 0.9)
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
     private func stage(_ media: MediaItem) -> some View {
         if media.locked == true {
-            RoundedRectangle(cornerRadius: 24)
+            RoundedRectangle(cornerRadius: 28)
                 .fill(Color.white.opacity(0.06))
                 .overlay(
                     VStack(spacing: 16) {
@@ -130,19 +159,32 @@ private struct MediaDetailContent: View {
             Button {
                 if media.isVideo { playingVideo = true } else { viewingImage = true }
             } label: {
-                ZStack {
+                ZStack(alignment: .bottomLeading) {
                     CachedAsyncImage(url: (media.isVideo ? media.thumbUrl : (media.previewUrl?.nilIfEmpty ?? media.url)).flatMap(URL.init(string:))) { phase in
                         switch phase {
-                        case .success(let image): image.resizable().scaledToFit()
+                        case .success(let image): image.resizable().scaledToFill()
                         default: Color.white.opacity(0.05)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black.opacity(0.5))
-                    Image(systemName: media.isVideo ? "play.circle.fill" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: media.isVideo ? 120 : 44))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .shadow(radius: 12)
+                    .clipped()
+                    LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+                    HStack(spacing: 14) {
+                        Image(systemName: media.isVideo ? "play.fill" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 30, weight: .bold))
+                            .frame(width: 74, height: 74)
+                            .background(TVTheme.accent, in: Circle())
+                        if let p = media.watchProgress, p > 0.02, p < 0.97 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("RESUME").font(TVTheme.kicker).tracking(3)
+                                ProgressView(value: p).tint(TVTheme.ember).frame(width: 260)
+                            }
+                        } else {
+                            Text(media.isVideo ? "PLAY" : "VIEW").font(TVTheme.kicker).tracking(3)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(28)
                 }
             }
             .buttonStyle(.card)
@@ -150,104 +192,160 @@ private struct MediaDetailContent: View {
         }
     }
 
-    private func info(_ media: MediaItem) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+    /// Kicker, title, channel and the three things people do most.
+    private func header(_ media: MediaItem) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 12) {
+                if let c = media.categoryName { Text(c.uppercased()).foregroundStyle(TVTheme.ember) }
+                if let when = media.createdAt { Text("·  \(DateFormatting.relative(when).uppercased())").foregroundStyle(TVTheme.mist) }
+            }
+            .font(TVTheme.kicker)
+            .tracking(3)
+            .lineLimit(1)
             Text(media.title?.nilIfEmpty ?? "Untitled")
-                .font(.title.bold())
-                .lineLimit(3)
+                .font(.system(size: 52, weight: .heavy))
+                .lineLimit(4)
+                .minimumScaleFactor(0.65)
+                .fixedSize(horizontal: false, vertical: true)
             if let username = media.username {
                 TVUserChip(username: username, displayName: media.displayName, avatarUrl: media.userAvatarUrl,
-                           subtitle: DateFormatting.relative(media.createdAt))
+                           subtitle: "@\(username)")
             }
-            if let description = media.description?.nilIfEmpty {
-                Text(description).font(.callout).foregroundStyle(.secondary).lineLimit(6)
-            } else if let yt = viewModel.externalDescription?.description?.nilIfEmpty {
-                // No description of its own: the YouTube source's, as on the website.
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("From the YouTube video", systemImage: "play.rectangle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(yt).font(.callout).foregroundStyle(.secondary).lineLimit(6)
+            // Never more than three across: they keep their full labels.
+            HStack(spacing: 20) {
+                if session.currentUser != nil {
+                    Button {
+                        Task { await viewModel.toggleLike() }
+                    } label: {
+                        Label(media.likedByMe == true ? "Liked" : "Like", systemImage: media.likedByMe == true ? "heart.fill" : "heart")
+                    }
+                    .disabled(viewModel.isTogglingLike)
+                    Button {
+                        Task { await viewModel.toggleBookmark() }
+                    } label: {
+                        Label(media.bookmarkedByMe == true ? "Saved" : "Save", systemImage: media.bookmarkedByMe == true ? "bookmark.fill" : "bookmark")
+                    }
+                    .disabled(viewModel.isTogglingBookmark)
+                }
+                if media.isVideo, media.locked != true {
+                    Button {
+                        Task {
+                            do {
+                                let name = session.currentUser?.displayName ?? session.currentUser?.username ?? "Apple TV"
+                                partyTicket = try await TVPartyHost.start(media: media, name: name)
+                            } catch {
+                                partyError = error.coreMessage
+                            }
+                        }
+                    } label: {
+                        Label("Watch Party", systemImage: "person.3.fill")
+                    }
                 }
             }
-            HStack(spacing: 28) {
-                stat("heart.fill", media.likeCount ?? 0)
-                stat("eye", media.views ?? 0)
-                stat("text.bubble", viewModel.comments.count)
-                if let category = media.categoryName {
-                    Label(([category] + (media.subcategoryNames ?? [])).joined(separator: " / "), systemImage: "folder")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if let extras = media.extraCategoryNames, !extras.isEmpty {
-                    Label(extras.joined(separator: " · "), systemImage: "folder.badge.plus")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+            .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .fixedSize()
+            if let partyError {
+                Text(partyError).font(.caption).foregroundStyle(.orange)
             }
-            if let tags = media.tags, !tags.isEmpty {
-                Text(tags.prefix(12).map { "#\($0)" }.joined(separator: "  "))
-                    .font(.caption)
-                    .foregroundStyle(TVTheme.accent)
-                    .lineLimit(2)
-            }
-            if let source = media.sourceUrl?.nilIfEmpty {
-                Label(source, systemImage: "link").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            if previousId != nil || nextId != nil {
+                HStack(spacing: 20) {
+                    if let previousId {
+                        Button { onNavigate(previousId) } label: { Label("Previous", systemImage: "chevron.left") }
+                    }
+                    if let nextId {
+                        Button { onNavigate(nextId) } label: { Label("Next", systemImage: "chevron.right") }
+                    }
+                }
+                .font(.callout)
+                .fixedSize()
             }
         }
     }
 
-    private func stat(_ icon: String, _ value: Int) -> some View {
-        Label(value.compactString, systemImage: icon).font(.callout).foregroundStyle(.secondary)
+    /// Big numbers, liner-notes style.
+    private func numbers(_ media: MediaItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 70) {
+            figure((media.likeCount ?? 0).compactString, "LIKES")
+            figure((media.views ?? 0).compactString, "VIEWS")
+            figure(viewModel.comments.count.compactString, "COMMENTS")
+            if let p = media.watchProgress, p > 0.02 {
+                figure("\(Int(p * 100))%", "WATCHED")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 26)
+        .padding(.horizontal, 40)
+        .background(TVTheme.panel.opacity(0.75), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
     }
 
-    private func actions(_ media: MediaItem) -> some View {
-        HStack(spacing: 24) {
-            if let previousId {
-                Button { onNavigate(previousId) } label: { Label("Previous", systemImage: "chevron.left") }
+    private func figure(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(value).font(.system(size: 54, weight: .heavy, design: .rounded)).monospacedDigit()
+            Text(label).font(TVTheme.kicker).tracking(3).foregroundStyle(TVTheme.mist)
+        }
+    }
+
+    /// Description (or the YouTube source's), folders, tags and the source.
+    @ViewBuilder
+    private func notes(_ media: MediaItem) -> some View {
+        let own = media.description?.nilIfEmpty
+        let yt = own == nil ? viewModel.externalDescription?.description?.nilIfEmpty : nil
+        let folders = ([media.categoryName].compactMap { $0 } + (media.subcategoryNames ?? []) + (media.extraCategoryNames ?? []))
+        let tags = Array((media.tags ?? []).prefix(10))
+        if own != nil || yt != nil || !folders.isEmpty || !tags.isEmpty || media.sourceUrl?.nilIfEmpty != nil {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("NOTES").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+                if let text = own ?? yt {
+                    if yt != nil {
+                        Label("From the YouTube video", systemImage: "play.rectangle").font(.caption.weight(.semibold)).foregroundStyle(TVTheme.mist)
+                    }
+                    Text(text).font(.callout).foregroundStyle(TVTheme.star.opacity(0.9)).lineLimit(8)
+                        .frame(maxWidth: 1500, alignment: .leading)
+                }
+                if !folders.isEmpty {
+                    Label(folders.joined(separator: "  /  "), systemImage: "folder").font(.caption).foregroundStyle(TVTheme.mist).lineLimit(1)
+                }
+                if !tags.isEmpty {
+                    HStack(spacing: 12) {
+                        ForEach(tags, id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(TVTheme.ember)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(TVTheme.ember.opacity(0.12), in: Capsule())
+                                .lineLimit(1)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if let source = media.sourceUrl?.nilIfEmpty {
+                    Label(source, systemImage: "link").font(.caption2).foregroundStyle(TVTheme.mist).lineLimit(1).truncationMode(.middle)
+                }
             }
-            if session.currentUser != nil {
-                Button {
-                    Task { await viewModel.toggleLike() }
-                } label: {
-                    Label(media.likedByMe == true ? "Liked" : "Like", systemImage: media.likedByMe == true ? "heart.fill" : "heart")
-                }
-                .disabled(viewModel.isTogglingLike)
-                Button {
-                    Task { await viewModel.toggleBookmark() }
-                } label: {
-                    Label(media.bookmarkedByMe == true ? "Saved" : "Save", systemImage: media.bookmarkedByMe == true ? "bookmark.fill" : "bookmark")
-                }
-                .disabled(viewModel.isTogglingBookmark)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func reactionsRow(_ media: MediaItem) -> some View {
+        if session.currentUser != nil {
+            HStack(spacing: 18) {
+                Text("REACT").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.mist)
                 ForEach(Self.reactions, id: \.self) { emoji in
                     let count = viewModel.reactions.counts?[emoji] ?? 0
                     Button {
                         Task { await viewModel.react(emoji: emoji) }
                     } label: {
-                        Text(count > 0 ? "\(emoji) \(count)" : emoji)
+                        Text(count > 0 ? "\(emoji) \(count)" : emoji).fixedSize()
                     }
                     .tint(viewModel.reactions.myReaction == emoji ? TVTheme.accent : nil)
                 }
             }
-            if media.isVideo, media.locked != true {
-                Button {
-                    Task {
-                        do {
-                            let name = session.currentUser?.displayName ?? session.currentUser?.username ?? "Apple TV"
-                            partyTicket = try await TVPartyHost.start(media: media, name: name)
-                        } catch {
-                            partyError = error.coreMessage
-                        }
-                    }
-                } label: {
-                    Label("Watch Party", systemImage: "person.3.fill")
-                }
-            }
-            if let partyError {
-                Text(partyError).font(.caption).foregroundStyle(.orange)
-            }
-            Spacer(minLength: 0)
-            if let nextId {
-                Button { onNavigate(nextId) } label: { Label("Next", systemImage: "chevron.right") }
-            }
+            .focusSection()
         }
-        .focusSection()
     }
 
     private func comments(_ media: MediaItem) -> some View {

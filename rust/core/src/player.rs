@@ -5,7 +5,7 @@
 //! times read.
 
 use crate::{CoreError, NyxCore, on_rt};
-use nyxframe_player::{chapters, m3u8, policy, text, vtt};
+use nyxframe_player::{chapters, endcards, m3u8, policy, text, vtt};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -191,6 +191,76 @@ pub struct PlaybackPlan {
     pub has_captions: bool,
     /// Chapters (from the post's description, else the source video's).
     pub chapters: Vec<VideoChapter>,
+    /// End cards imported from the YouTube source (`end_cards_visible`
+    /// says which are up at a given time).
+    pub end_cards: Vec<EndCard>,
+}
+
+/// One end card: a video / playlist / channel / link tile over the video's
+/// last seconds. `left`/`top`/`width` are fractions of the picture,
+/// `aspect` its width/height. `post_id` = the same video on Nyxframe (open
+/// it there); else `url` (YouTube or the link).
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct EndCard {
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    /// Absolute URL (site-relative thumbnails are made absolute).
+    pub image_url: String,
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub aspect: f64,
+    pub start: f64,
+    pub end: f64,
+    pub url: String,
+    pub post_id: Option<i64>,
+}
+
+fn to_shared(c: &EndCard) -> endcards::EndCard {
+    endcards::EndCard { kind: c.kind.clone(), title: c.title.clone(), start: c.start, end: c.end, ..Default::default() }
+}
+
+/// Indexes of the cards showing at `t` (and, once `ended`, the ones that
+/// were up at the end).
+#[uniffi::export]
+pub fn end_cards_visible(cards: Vec<EndCard>, t: f64, duration: f64, ended: bool) -> Vec<u32> {
+    let shared: Vec<endcards::EndCard> = cards.iter().map(to_shared).collect();
+    endcards::visible(&shared, t, duration, ended).into_iter().map(|i| i as u32).collect()
+}
+
+/// A short label for a card's button (Apple TV): "Watch: Title",
+/// "Channel: Name", "Open: Shop".
+#[uniffi::export]
+pub fn end_card_label(card: EndCard) -> String {
+    let verb = match (card.kind.as_str(), card.post_id.is_some()) {
+        (_, true) | ("video", _) => "Watch",
+        ("playlist", _) => "Playlist",
+        ("channel", _) | ("subscribe", _) => "Channel",
+        _ => "Open",
+    };
+    let t: String = card.title.chars().take(40).collect();
+    if t.is_empty() { verb.to_string() } else { format!("{verb}: {t}") }
+}
+
+fn parse_end_cards(v: &serde_json::Value, base: &str) -> Vec<EndCard> {
+    endcards::from_api(v)
+        .into_iter()
+        .map(|c| EndCard {
+            image_url: if c.image.starts_with('/') { format!("{}{}", base.trim_end_matches('/'), c.image) } else { c.image.clone() },
+            kind: c.kind,
+            title: c.title,
+            subtitle: c.subtitle,
+            left: c.left,
+            top: c.top,
+            width: c.width,
+            aspect: c.aspect,
+            start: c.start,
+            end: c.end,
+            url: c.url,
+            post_id: c.post_id,
+        })
+        .collect()
 }
 
 #[uniffi::export]
@@ -225,6 +295,7 @@ impl NyxCore {
                     .flatten()
                     .filter_map(|c| Some(VideoChapter { start: c.get("start")?.as_f64()?, title: c.get("title")?.as_str()?.to_string() }))
                     .collect(),
+                end_cards: parse_end_cards(&extras["end_cards"], &i.base.read().unwrap().clone()),
             }
         })
         .await
@@ -268,5 +339,9 @@ mod tests {
         assert_eq!(chapter_index_at(c.clone(), 70.0), Some(1));
         assert_eq!(chapter_next_start(c, 5.0), Some(60.0));
         assert!(matches!(description_pieces("at 1:00".into())[1], TextPiece::Stamp { seconds, .. } if seconds == 60.0));
+        let cards = parse_end_cards(&serde_json::json!([{ "kind": "video", "title": "Next", "image": "/api/media/5/thumb", "left": 0.1, "top": 0.2, "width": 0.3, "aspect": 1.77, "start": 10.0, "end": 20.0, "url": "https://youtu.be/x", "post_id": 5 }]), "https://nyx.example/");
+        assert_eq!((cards[0].image_url.as_str(), cards[0].post_id), ("https://nyx.example/api/media/5/thumb", Some(5)));
+        assert_eq!(end_cards_visible(cards.clone(), 15.0, 20.0, false), vec![0]);
+        assert_eq!(end_card_label(cards[0].clone()), "Watch: Next");
     }
 }

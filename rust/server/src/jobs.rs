@@ -84,7 +84,7 @@ where
         // Sweeps that walk or write the media drive wait out disk stalls.
         let disk_heavy = matches!(
             name,
-            "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill"
+            "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill"
         );
         loop {
             if disk_heavy && io_stalled() {
@@ -740,12 +740,19 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
         let floor = env_num("GALLERY_HLS_MIN_FREE_PCT", 8.0) / 100.0;
         let cap = (env_num("GALLERY_HLS_CACHE_MAX_GB", 0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
         let keep_recent = env_num("GALLERY_HLS_KEEP_WATCHED_HOURS", 24.0) as i64 * 3600;
+        // Stream copies ("original") are byte-for-byte the source in TS
+        // segments: remaking one is pure disk IO at ~50x playback speed, and
+        // its plan is instant (`keyframe_backfill`). So they don't wait for
+        // the disk to fill: gone a few hours after the last view, leaving
+        // the room to transcoded rungs, which cost real encoder time.
+        let keep_copies = env_num("GALLERY_HLS_KEEP_COPY_HOURS", 6.0) as i64 * 3600;
         crate::storage::invalidate();
         let space = crate::storage::space();
         let now = crate::util::now();
         // (last watched, root, name, path, size)
         let mut all: Vec<(i64, String, String, String, u64)> = Vec::new();
         let mut per_root: HashMap<String, u64> = HashMap::new();
+        let (mut copies, mut copies_freed) = (Vec::<String>::new(), 0u64);
         for (root, _, _) in &space {
             let Ok(rd) = std::fs::read_dir(format!("{root}/_hls_cache")) else { continue };
             for e in rd.flatten() {
@@ -764,6 +771,17 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
                     .and_then(|t| t.trim().chars().take_while(|c| c.is_ascii_digit()).take(10).collect::<String>().parse::<i64>().ok())
                     .or_else(|| std::fs::metadata(&p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64))
                     .unwrap_or(0);
+                let copy = name.split('_').nth(1) == Some("original");
+                if copy && now - watched >= keep_copies {
+                    if std::fs::remove_dir_all(&p).is_ok() {
+                        if let Some(v) = per_root.get_mut(root) {
+                            *v = v.saturating_sub(size);
+                        }
+                        copies_freed += size;
+                        copies.push(name);
+                    }
+                    continue;
+                }
                 if now - watched < keep_recent {
                     continue;
                 }
@@ -772,6 +790,13 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
         }
         all.sort_by_key(|c| c.0);
         let total: u64 = per_root.values().sum();
+        // Free space as it is after the copies went.
+        let space = if copies_freed > 0 {
+            crate::storage::invalidate();
+            crate::storage::space()
+        } else {
+            space
+        };
         let every_low = !space.is_empty() && space.iter().all(|(_, a, t)| *t == 0 || (*a as f64) < (*t as f64) * floor);
         // Bytes each root must free.
         let mut need: HashMap<String, u64> = HashMap::new();
@@ -784,7 +809,8 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
             }
         }
         let mut over_cap = if cap > 0 && total > cap { total - cap * 9 / 10 } else { 0 };
-        let (mut trimmed, mut freed) = (Vec::new(), 0u64);
+        // The copies already went: they count towards what each root needed.
+        let (mut trimmed, mut freed) = (copies, copies_freed);
         for (_, root, name, path, size) in all {
             let root_need = need.get(&root).copied().unwrap_or(0);
             if root_need == 0 && over_cap == 0 {
@@ -818,6 +844,12 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
     .flatten()?;
     println!("[nyxframe] hls cache trim: removed {} rendition(s), {} bytes", res.0, res.1);
     Some(json!({ "trimmed": res.0, "freed_bytes": res.1 }))
+}
+
+/// Batch / collection zips a crash or dropped request left behind.
+async fn zip_sweep(_app: AppRef) -> Option<Value> {
+    let n = crate::util::blocking(crate::serve::sweep_stale_zips);
+    (n > 0).then(|| json!({ "removed": n }))
 }
 
 async fn expiry_sweep(app: AppRef) -> Option<Value> {
@@ -908,6 +940,38 @@ async fn source_info_backfill(app: AppRef) -> Option<Value> {
     (probed > 0).then(|| json!({ "probed": probed }))
 }
 
+/// Apple TV showed long or old videos as "live": their stream copy needs a
+/// keyframe scan of the whole source before its full VOD playlist exists,
+/// and until then players got the growing one. This scans every video once
+/// ahead of time (newest and most viewed first), a few per pass, only while
+/// nobody is streaming and the disks are calm (ffprobe at idle IO priority).
+async fn keyframe_backfill(app: AppRef) -> Option<Value> {
+    const PER_PASS: usize = 6;
+    let rows = app
+        .db
+        .all(
+            "SELECT id, user_id, media_kind, mime_type, original_filename, storage_path, file_size, created_at, updated_at, visibility, is_adult, deleted_at, content_sha256 \
+             FROM media_items WHERE media_kind='video' AND deleted_at IS NULL ORDER BY views DESC NULLS LAST, id DESC",
+            &[],
+        )
+        .await;
+    let mut scanned = 0;
+    for r in rows {
+        let id = r.i("id").unwrap_or(0);
+        if video::source_cuts_known(&app, id, &r) {
+            continue;
+        }
+        if scanned >= PER_PASS || io_stalled() || video::watched_within(120) {
+            break;
+        }
+        if video::ensure_source_cuts(&app, id, &r).await {
+            scanned += 1;
+            tokio::time::sleep(secs(3)).await;
+        }
+    }
+    (scanned > 0).then(|| json!({ "scanned": scanned }))
+}
+
 // ---- weekly digest ----------------------------------------------------------------------------------
 async fn digest(app: AppRef) -> Option<Value> {
     use chrono::Datelike;
@@ -954,6 +1018,7 @@ pub fn start(app: &AppRef) {
     app.telemetry.start_pruner(s.telemetry_retention_days);
     spawn_loop(app, "weekly_digest", 30, 21600, digest);
     spawn_loop(app, "external_comments", 90, 900, crate::external_comments::sweep);
+    spawn_loop(app, "end_cards", 300, 600, crate::endcards::sweep);
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
     // Puts series (playlist imports, "Part 1/2/3" posts) back in order.
     spawn_loop(app, "order_keeper", 45, 600, crate::tidy::sweep);
@@ -986,6 +1051,7 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "clip_embeddings", 300, 900, crate::localai::embed_sweep);
     // After the first rebalance: keeps the HLS cache under its floor / cap.
     spawn_loop(app, "hls_cache_trim", 420, 1800, hls_trim);
+    spawn_loop(app, "zip_sweep", 60, 1800, zip_sweep);
     // Checks every file on every drive against the database (cleanup.rs).
     if std::env::var("GALLERY_STORAGE_DOCTOR").map(|v| !matches!(v.to_lowercase().as_str(), "false" | "0" | "no")).unwrap_or(true) {
         spawn_loop(app, "storage_doctor", 1800, 21600, crate::cleanup::scheduled);
@@ -1001,6 +1067,7 @@ pub fn start(app: &AppRef) {
     }
     start_codec_backfill(app);
     spawn_loop(app, "source_info_backfill", 600, 600, source_info_backfill);
+    spawn_loop(app, "keyframe_backfill", 900, 300, keyframe_backfill);
     // Upload job recovery, staging prune and the hot-tier mover.
     let a = app.clone();
     tokio::spawn(async move {

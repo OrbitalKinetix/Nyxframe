@@ -5,3 +5,5 @@ edition = "2024"
 description = "Nyxframe's video player engine: HLS playlists, MPEG-TS to fragmented MP4, adaptive quality, scrub thumbnails and resume rules. Shared by the website (WebAssembly) and the apps (through nyxframe-core)."
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

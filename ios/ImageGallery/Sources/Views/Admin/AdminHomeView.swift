@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Site-owner admin (the website's /admin). Every call is in the Rust core
 // (rust/core/src/admin.rs); these views only show and collect.
@@ -627,9 +628,11 @@ struct AdminMusicView: View {
     @State private var library: MusicLibrary?
     @State private var isLoading = false
     @State private var errorMessage: String?
-    @State private var playlistURL = ""
+    @State private var linkURL = ""
     @State private var importCount = 3
     @State private var importNote: String?
+    @State private var picking = false
+    @State private var uploading = false
 
     var body: some View {
         List {
@@ -637,10 +640,44 @@ struct AdminMusicView: View {
                 ErrorLine(message: errorMessage)
                 if let lib = library {
                     Section {
+                        TextField("YouTube / SoundCloud link or playlist", text: $linkURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if linkURL.contains("list=") || linkURL.contains("/playlist") || linkURL.contains("/sets/") {
+                            Stepper("Tracks from the playlist: \(importCount)", value: $importCount, in: 1...max(1, min(25, Int(lib.maxTracks) - lib.tracks.count)))
+                        }
+                        Button("Import link") { Task { await importLink() } }
+                            .disabled(!linkURL.hasPrefix("http") || lib.tracks.count >= Int(lib.maxTracks))
+                        Button {
+                            picking = true
+                        } label: {
+                            Label(uploading ? "Uploading…" : "Upload an audio file", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(uploading || lib.tracks.count >= Int(lib.maxTracks))
+                        if let importNote { Text(importNote).font(.footnote).foregroundStyle(Nyx.mist) }
+                    } header: {
+                        Text("Add music")
+                    } footer: {
+                        Text("Links up to 4 hours long (mixes welcome). Files up to 95 MB: MP3, M4A, WAV, OGG, FLAC. Every track is levelled so none is louder than the next.")
+                    }
+                    if !lib.imports.isEmpty {
+                        Section("Imports") {
+                            ForEach(Array(lib.imports.enumerated()), id: \.offset) { _, job in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(job.title.isEmpty ? job.url : job.title).font(.subheadline).lineLimit(1)
+                                    Text(job.state == "failed" ? "Failed — \(job.error)" : Self.stateLabel(job.state))
+                                        .font(.caption)
+                                        .foregroundStyle(job.state == "failed" ? Color.red : Nyx.mist)
+                                }
+                            }
+                        }
+                    }
+                    Section {
                         ForEach(lib.tracks) { t in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(t.title).font(.subheadline.weight(.semibold))
-                                Text([t.originalFilename, formatBytes(bytes: t.fileSize), t.uploadedBy.isEmpty ? nil : "by \(t.uploadedBy)"].compactMap { $0 }.joined(separator: " · "))
+                                Text([t.artist.isEmpty ? nil : t.artist, t.processing ? "converting…" : Self.length(t.durationSeconds), formatBytes(bytes: t.fileSize), t.uploadedBy.isEmpty ? nil : "by \(t.uploadedBy)"].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption)
                                     .foregroundStyle(Nyx.mist)
                             }
@@ -654,21 +691,7 @@ struct AdminMusicView: View {
                     } header: {
                         Text("Tracks (\(lib.tracks.count) of \(lib.maxTracks))")
                     } footer: {
-                        Text("Swipe a track to delete it. Upload files from the website's admin page.")
-                    }
-                    Section {
-                        TextField("Playlist link", text: $playlistURL)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Stepper("Tracks: \(importCount)", value: $importCount, in: 1...max(1, Int(lib.maxTracks) - lib.tracks.count))
-                        Button("Import") { Task { await importPlaylist() } }
-                            .disabled(!playlistURL.hasPrefix("http") || lib.tracks.count >= Int(lib.maxTracks))
-                        if let importNote { Text(importNote).font(.footnote).foregroundStyle(Nyx.mist) }
-                    } header: {
-                        Text("Import from a playlist")
-                    } footer: {
-                        Text("Picks random tracks from the playlist. The server downloads them in the background; pull to refresh after a minute.")
+                        Text("Swipe a track to delete it.")
                     }
                 } else if isLoading {
                     ProgressView().frame(maxWidth: .infinity)
@@ -680,7 +703,33 @@ struct AdminMusicView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+        // While something imports or converts, refresh every 4 s.
+        .task(id: library?.busy == true) {
+            while library?.busy == true, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                await load(quiet: true)
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio]) { result in
+            if case .success(let url) = result { Task { await upload(url) } }
+        }
         .nyxScreen()
+    }
+
+    private static func stateLabel(_ s: String) -> String {
+        switch s {
+        case "queued": return "Waiting"
+        case "listing": return "Reading the playlist"
+        case "downloading": return "Downloading"
+        case "converting": return "Converting"
+        default: return "Added"
+        }
+    }
+
+    private static func length(_ secs: Double) -> String? {
+        guard secs > 0 else { return nil }
+        let s = Int(secs)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 
     private func delete(_ t: MusicTrack) async {
@@ -692,24 +741,42 @@ struct AdminMusicView: View {
         }
     }
 
-    private func importPlaylist() async {
+    private func importLink() async {
         do {
-            try await NyxCoreBridge.shared.adminImportMusicPlaylist(url: playlistURL.trimmingCharacters(in: .whitespaces), count: UInt32(importCount))
-            importNote = "Importing \(importCount) track\(importCount == 1 ? "" : "s")…"
-            playlistURL = ""
+            try await NyxCoreBridge.shared.adminImportMusic(url: linkURL.trimmingCharacters(in: .whitespaces), count: UInt32(importCount))
+            importNote = "Importing… progress shows below."
+            linkURL = ""
+            await load(quiet: true)
         } catch {
             errorMessage = error.coreMessage
         }
     }
 
-    private func load() async {
-        isLoading = true
-        errorMessage = nil
+    private func upload(_ url: URL) async {
+        uploading = true
+        defer { uploading = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Copy out of the picker's sandbox so the core can stream it.
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: url, to: tmp)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            try await NyxCoreBridge.shared.adminUploadMusic(filePath: tmp.path, fileName: url.lastPathComponent, title: "")
+            importNote = "Uploaded \(url.lastPathComponent); converting now."
+            await load(quiet: true)
+        } catch {
+            errorMessage = error.coreMessage
+        }
+    }
+
+    private func load(quiet: Bool = false) async {
+        if !quiet { isLoading = true; errorMessage = nil }
         defer { isLoading = false }
         do {
             library = try await NyxCoreBridge.shared.adminMusic()
         } catch {
-            errorMessage = error.coreMessage
+            if !quiet { errorMessage = error.coreMessage }
         }
     }
 }

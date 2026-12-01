@@ -7,7 +7,7 @@ struct AccountScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 48) {
+            VStack(alignment: .leading, spacing: 64) {
                 if let user = session.currentUser {
                     AccountSummary(user: user)
                 } else {
@@ -240,14 +240,20 @@ private struct AccountSummary: View {
     @State private var confirmingSignOut = false
 
     var body: some View {
-        HStack(spacing: 48) {
-            TVAvatar(urlString: user.avatarUrl, name: user.displayName ?? user.username, size: 180)
-            VStack(alignment: .leading, spacing: 12) {
-                Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 56, weight: .heavy))
-                Text("@\(user.username)").foregroundStyle(.secondary)
+        HStack(spacing: 56) {
+            ZStack {
+                Circle().fill(RadialGradient(colors: [TVTheme.violet.opacity(0.55), .clear], center: .center, startRadius: 40, endRadius: 170))
+                    .frame(width: 300, height: 300)
+                TVAvatar(urlString: user.avatarUrl, name: user.displayName ?? user.username, size: 190)
+                    .overlay(Circle().strokeBorder(AngularGradient(colors: [TVTheme.ember, TVTheme.violet, TVTheme.cyan, TVTheme.ember], center: .center), lineWidth: 5))
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                Text("SIGNED IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+                Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 64, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.6)
+                Text("@\(user.username)").font(.system(size: 28, weight: .semibold, design: .monospaced)).foregroundStyle(TVTheme.mist)
                 if user.ageVerifiedAt == nil {
                     Label("Age not verified -- 18+ posts stay hidden. Verify on the website.", systemImage: "lock")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(TVTheme.mist)
                 }
                 HStack(spacing: 24) {
                     Button {
@@ -261,8 +267,10 @@ private struct AccountSummary: View {
                         Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 }
-                .padding(.top, 12)
+                .fixedSize()
+                .padding(.top, 10)
             }
+            Spacer(minLength: 0)
         }
         .focusSection()
         .confirmationDialog("Sign out of Nyxframe on this Apple TV?", isPresented: $confirmingSignOut) {
@@ -272,135 +280,276 @@ private struct AccountSummary: View {
     }
 }
 
-// MARK: - Settings
+// MARK: - Soundtrack ("control room")
 
+/// The always-on soundtrack as a deck: what's playing with its art and
+/// progress, the transport, a volume meter, then stations as coloured
+/// cards, switches, the sleep timer and recently played. Everything is the
+/// Rust core's music engine (`NyxMusic`); this only lays it out.
 private struct MusicSettings: View {
     @EnvironmentObject private var music: TVBackgroundMusic
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Background music").font(.title3.bold())
-            Text("Plays around the clock. It fades out when a video starts and fades back in when the video ends. The remote's Play/Pause button also turns it on or off while browsing.")
-                .font(.caption).foregroundStyle(.secondary)
-            TVNowPlayingBadge()
-            HStack(spacing: 24) {
-                Button {
-                    music.toggle()
-                } label: {
-                    Label(music.isEnabled ? "Music On" : "Music Off", systemImage: music.isEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                }
-                Button {
-                    music.volume = (music.volume - 0.1).rounded(toPlaces: 1)
-                } label: {
-                    Label("Quieter", systemImage: "minus")
-                }
-                .disabled(!music.isEnabled || music.volume <= 0.05)
-                Text("Volume \(Int((music.volume * 100).rounded()))%")
-                    .font(.callout.monospacedDigit())
-                    .frame(minWidth: 220)
-                Button {
-                    music.volume = (music.volume + 0.1).rounded(toPlaces: 1)
-                } label: {
-                    Label("Louder", systemImage: "plus")
-                }
-                .disabled(!music.isEnabled || music.volume >= 0.95)
-                Button {
-                    music.skip()
-                } label: {
-                    Label("Next Track", systemImage: "forward.fill")
-                }
-                .disabled(!music.isEnabled || music.trackCount < 2)
-            }
-            .focusSection()
-            if music.trackCount > 0 {
-                Text("\(music.trackCount) track\(music.trackCount == 1 ? "" : "s") in rotation").font(.caption2).foregroundStyle(.secondary)
-            }
-            TVMusicExtras(music: music.music)
+        VStack(alignment: .leading, spacing: 30) {
+            TVAccountHeader(index: 1, kicker: "SOUNDTRACK", title: "Background music",
+                            note: "Plays around the clock, fades out when a video starts and back in when it ends. Play/Pause on the remote turns it on or off while browsing.")
+            TVMusicDeck(music: music.music, owner: music)
+            TVMusicStations(music: music.music)
+            TVMusicSwitches(music: music.music)
+            TVMusicRecent(music: music.music)
         }
     }
 }
 
-/// Stations, crossfade, radio mode, sleep timer, "never play this",
-/// recently played: all handled by the Rust core's music engine.
-private struct TVMusicExtras: View {
-    @ObservedObject var music: NyxMusic
+/// "01 — SOUNDTRACK" heads, matching the shelves elsewhere.
+private struct TVAccountHeader: View {
+    let index: Int
+    let kicker: String
+    let title: String
+    var note: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let track = music.now?.track {
-                HStack(spacing: 18) {
-                    AsyncImage(url: track.artUrl.flatMap(URL.init(string:))) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        LinearGradient(colors: [.purple, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            .overlay(Image(systemName: "music.note").font(.title))
-                    }
-                    .frame(width: 120, height: 120)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(music.now?.radio == true ? "RADIO · \(max(1, music.now?.listening ?? 1)) LISTENING" : "NOW PLAYING").font(.caption2.bold()).foregroundStyle(.secondary)
-                        Text(track.title).font(.headline)
-                        if !track.artist.isEmpty { Text(track.artist).font(.callout).foregroundStyle(.secondary) }
-                        Text(music.now?.stationName ?? "").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Text("Station").font(.callout.bold())
-            ScrollView(.horizontal) {
-                HStack(spacing: 16) {
-                    stationButton("auto", "Auto")
-                    stationButton("all", "Everything")
-                    ForEach(music.stations.filter { $0.trackCount > 0 }, id: \.slug) { st in
-                        stationButton(st.slug, st.name)
-                    }
-                }
-                .padding(.vertical, 8)
-            }
-            HStack(spacing: 24) {
-                Button { music.previous() } label: { Label("Previous", systemImage: "backward.fill") }
-                Button { music.setCrossfade(!music.prefs.crossfade) } label: {
-                    Label("Crossfade", systemImage: music.prefs.crossfade ? "checkmark.circle.fill" : "circle")
-                }
-                Button { music.setRadio(!music.prefs.radio) } label: {
-                    Label("Radio mode", systemImage: music.prefs.radio ? "checkmark.circle.fill" : "circle")
-                }
-                Button { music.hideCurrent() } label: { Label("Never play this", systemImage: "hand.thumbsdown") }
-                    .disabled(music.now?.track == nil)
-            }
-            .focusSection()
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
-                Text("Sleep timer").font(.callout)
-                ForEach([0, 15, 30, 60, 90], id: \.self) { mins in
-                    Button(mins == 0 ? "Off" : "\(mins) min") { music.setSleep(minutes: UInt32(mins)) }
-                }
-                if let left = music.now?.sleepLeftSeconds, left > 0 {
-                    Text("\(Int(left / 60) + 1) min left").font(.caption).foregroundStyle(.secondary)
-                }
+                Text(TVTheme.index(index)).foregroundStyle(TVTheme.ember)
+                Text(kicker).foregroundStyle(TVTheme.mist)
+                Rectangle().fill(TVTheme.mist.opacity(0.25)).frame(height: 1)
             }
-            .focusSection()
-            if let recent = music.now?.recent, !recent.isEmpty {
-                Text("Recently played").font(.callout.bold())
-                ScrollView(.horizontal) {
-                    HStack(spacing: 16) {
-                        ForEach(recent, id: \.id) { t in
-                            Button { music.play(trackId: t.id) } label: {
-                                VStack(alignment: .leading) {
-                                    Text(t.title).font(.caption).lineLimit(1)
-                                    if !t.artist.isEmpty { Text(t.artist).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                                }
-                                .frame(width: 260, alignment: .leading)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 8)
-                }
+            .font(TVTheme.kicker)
+            .tracking(4)
+            Text(title).font(.system(size: 44, weight: .heavy))
+            if let note {
+                Text(note).font(.caption).foregroundStyle(TVTheme.mist).frame(maxWidth: 1300, alignment: .leading)
             }
         }
     }
+}
 
-    private func stationButton(_ slug: String, _ name: String) -> some View {
-        Button { music.setStation(slug) } label: {
-            Label(name, systemImage: music.prefs.station == slug ? "dot.radiowaves.left.and.right" : "radio")
+private struct TVMusicDeck: View {
+    @ObservedObject var music: NyxMusic
+    let owner: TVBackgroundMusic
+
+    var body: some View {
+        let now = music.now
+        let on = !music.prefs.muted
+        HStack(alignment: .center, spacing: 44) {
+            art(now?.track)
+            VStack(alignment: .leading, spacing: 14) {
+                Text(status(now, on: on)).font(TVTheme.kicker).tracking(3).foregroundStyle(on ? TVTheme.cyan : TVTheme.mist)
+                Text(now?.track?.title ?? (now?.trackCount == 0 ? "No soundtrack yet" : "Starting…"))
+                    .font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
+                if let artist = now?.track?.artist, !artist.isEmpty {
+                    Text(artist).font(.title3).foregroundStyle(TVTheme.mist).lineLimit(1)
+                } else if now?.trackCount == 0 {
+                    Text("The site owner adds tracks in Admin → Music (uploads or links, up to 4 hours each).")
+                        .font(.callout).foregroundStyle(TVTheme.mist)
+                }
+                if let n = now, n.length > 0 {
+                    ProgressView(value: min(1, n.position / n.length)).tint(TVTheme.ember).frame(maxWidth: 640)
+                }
+                // Transport: one row, fixed labels, never squeezed.
+                HStack(spacing: 22) {
+                    Button { music.previous() } label: { Image(systemName: "backward.fill") }
+                        .disabled(!on || (now?.trackCount ?? 0) < 2)
+                    Button { owner.toggle() } label: {
+                        Label(on ? "Music On" : "Music Off", systemImage: on ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    }
+                    .tint(on ? TVTheme.accent : nil)
+                    Button { owner.skip() } label: { Image(systemName: "forward.fill") }
+                        .disabled(!on || owner.trackCount < 2)
+                }
+                .fixedSize()
+                volume(on: on)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(36)
+        .background(TVTheme.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .focusSection()
+    }
+
+    private func status(_ now: MusicNowPlaying?, on: Bool) -> String {
+        guard on else { return "OFF" }
+        guard let now else { return "TUNING IN" }
+        if now.silencedForVideo { return "PAUSED FOR A VIDEO" }
+        let station = now.stationName.isEmpty ? "" : " · \(now.stationName.uppercased())"
+        return now.radio ? "RADIO · \(max(1, now.listening)) LISTENING\(station)" : "NOW PLAYING\(station)"
+    }
+
+    private func art(_ track: MusicTrackInfo?) -> some View {
+        ZStack {
+            LinearGradient(colors: [TVTheme.violet, TVTheme.glowAlt], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: "music.note").font(.system(size: 70)).foregroundStyle(.white.opacity(0.7))
+            if let url = track?.artUrl.flatMap(URL.init(string:)) {
+                CachedAsyncImage(url: url) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFill() }
+                }
+            }
+        }
+        .frame(width: 280, height: 280)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: TVTheme.violet.opacity(0.45), radius: 30, y: 12)
+    }
+
+    /// Ten-step meter between Quieter and Louder.
+    private func volume(on: Bool) -> some View {
+        let level = Int((music.prefs.volume * 10).rounded())
+        return HStack(spacing: 18) {
+            Button { owner.volume = max(0, Double(level - 1) / 10) } label: { Image(systemName: "minus") }
+                .disabled(!on || level <= 0)
+            HStack(spacing: 6) {
+                ForEach(0..<10, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(i < level ? AnyShapeStyle(LinearGradient(colors: [TVTheme.cyan, TVTheme.violet], startPoint: .bottom, endPoint: .top)) : AnyShapeStyle(TVTheme.mist.opacity(0.2)))
+                        .frame(width: 14, height: CGFloat(14 + i * 3))
+                }
+            }
+            .frame(height: 46, alignment: .bottom)
+            .accessibilityElement()
+            .accessibilityLabel("Volume \(level * 10) percent")
+            Button { owner.volume = min(1, Double(level + 1) / 10) } label: { Image(systemName: "plus") }
+                .disabled(!on || level >= 10)
+            Text("\(level * 10)%").font(.system(size: 26, weight: .semibold, design: .monospaced)).foregroundStyle(TVTheme.mist)
+        }
+        .fixedSize()
+    }
+}
+
+/// Stations as cards with their own colour.
+private struct TVMusicStations: View {
+    @ObservedObject var music: NyxMusic
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("STATION").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.mist)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 28) {
+                    card("auto", "Auto", "Night after dark, everything else by day", "#4fe3ff")
+                    card("all", "Everything", "Every track in rotation", "#a8a2cc")
+                    ForEach(music.stations.filter { $0.trackCount > 0 }, id: \.slug) { st in
+                        card(st.slug, st.name, st.description.isEmpty ? "\(st.trackCount) tracks" : st.description, st.color)
+                    }
+                }
+                .padding(.vertical, 24)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+
+    private func card(_ slug: String, _ name: String, _ note: String, _ hex: String) -> some View {
+        let on = music.prefs.station == slug
+        let tint = Color(hex: hex.isEmpty ? "#8b5cff" : hex)
+        return Button { music.setStation(slug) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Circle().fill(tint).frame(width: 18, height: 18)
+                    Spacer()
+                    if on { Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(tint) }
+                }
+                Text(name).font(.headline).lineLimit(1)
+                Text(note).font(.caption2).foregroundStyle(TVTheme.mist).lineLimit(2)
+            }
+            .padding(24)
+            .frame(width: 330, height: 180, alignment: .topLeading)
+            .background(LinearGradient(colors: [tint.opacity(on ? 0.45 : 0.18), TVTheme.panel], startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .buttonStyle(.card)
+    }
+}
+
+/// Crossfade, radio mode, never-play-this and the sleep timer.
+private struct TVMusicSwitches: View {
+    @ObservedObject var music: NyxMusic
+    @State private var chosenSleep = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 24) {
+                toggle("Crossfade", "wave.3.right", music.prefs.crossfade) { music.setCrossfade(!music.prefs.crossfade) }
+                toggle("Radio mode", "dot.radiowaves.left.and.right", music.prefs.radio) { music.setRadio(!music.prefs.radio) }
+                Button { music.hideCurrent() } label: { Label("Never Play This", systemImage: "hand.thumbsdown") }
+                    .disabled(music.now?.track == nil)
+            }
+            .fixedSize()
+            .focusSection()
+            HStack(spacing: 16) {
+                Text("SLEEP").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.mist).frame(width: 130, alignment: .leading)
+                ForEach([0, 15, 30, 60, 90], id: \.self) { mins in
+                    TVPill(title: mins == 0 ? "Off" : "\(mins) min", isSelected: isSleep(mins)) {
+                        chosenSleep = mins
+                        music.setSleep(minutes: UInt32(mins))
+                    }
+                }
+                if let left = music.now?.sleepLeftSeconds, left > 0 {
+                    Text("\(Int(left / 60) + 1) min left").font(.caption).foregroundStyle(TVTheme.cyan)
+                }
+            }
+            .fixedSize()
+            .focusSection()
+        }
+    }
+
+    /// The timer the viewer picked, while one is running.
+    private func isSleep(_ mins: Int) -> Bool {
+        let running = (music.now?.sleepLeftSeconds ?? 0) > 0
+        return mins == 0 ? !running : running && chosenSleep == mins
+    }
+
+    private func toggle(_ title: String, _ icon: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                Text(title)
+                Capsule()
+                    .fill(on ? TVTheme.cyan : TVTheme.mist.opacity(0.3))
+                    .frame(width: 58, height: 32)
+                    .overlay(Circle().fill(.white).frame(width: 26).offset(x: on ? 12 : -12))
+            }
+        }
+        .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
+private struct TVMusicRecent: View {
+    @ObservedObject var music: NyxMusic
+
+    var body: some View {
+        if let recent = music.now?.recent, !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("RECENTLY PLAYED").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.mist)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 24) {
+                        ForEach(recent, id: \.id) { t in
+                            Button { music.play(trackId: t.id) } label: {
+                                HStack(spacing: 16) {
+                                    ZStack {
+                                        TVTheme.panel
+                                        if let url = t.artUrl.flatMap(URL.init(string:)) {
+                                            CachedAsyncImage(url: url) { phase in
+                                                if case .success(let image) = phase { image.resizable().scaledToFill() } else { Image(systemName: "music.note") }
+                                            }
+                                        } else {
+                                            Image(systemName: "music.note")
+                                        }
+                                    }
+                                    .frame(width: 84, height: 84)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(t.title).font(.caption).lineLimit(1)
+                                        if !t.artist.isEmpty { Text(t.artist).font(.caption2).foregroundStyle(TVTheme.mist).lineLimit(1) }
+                                    }
+                                }
+                                .frame(width: 380, alignment: .leading)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 16)
+                }
+                .scrollClipDisabled()
+            }
+            .focusSection()
         }
     }
 }
@@ -410,9 +559,8 @@ private struct PlaybackSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Video quality").font(.title3.bold())
-            Text("Used when a video starts. You can also change it from the player's transport bar.")
-                .font(.caption).foregroundStyle(.secondary)
+            TVAccountHeader(index: 2, kicker: "PICTURE", title: "Video quality",
+                            note: "Used when a video starts. You can also change it from the player's transport bar.")
             HStack(spacing: 16) {
                 ForEach(TVVideoURLs.qualities, id: \.0) { option in
                     TVPill(title: option.1, isSelected: TVVideoURLs.isSelected(option.0, saved: quality)) {
@@ -431,7 +579,7 @@ private struct AboutSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("About").font(.title3.bold())
+            TVAccountHeader(index: 3, kicker: "ABOUT", title: "Nyxframe")
             Text("Nyxframe for Apple TV \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 .foregroundStyle(.secondary)
             Label(origin.isEmpty ? "Looking for the server…" : origin, systemImage: "server.rack")

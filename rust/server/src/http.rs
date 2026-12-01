@@ -181,8 +181,10 @@ impl<S: Send + Sync> FromRequest<S> for Req {
         // part way (dropped connection, proxy timeout) is a 408 so clients
         // retry it instead of giving up on the whole upload.
         let declared = parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
-        let raw_body = axum::body::to_bytes(body, MAX_BODY).await.map_err(|_| {
-            if declared.is_none_or(|n| n > MAX_BODY) {
+        // Background-music uploads are whole audio files (one request).
+        let limit = if parts.method == axum::http::Method::POST && parts.uri.path() == "/api/admin/background-music" { crate::music::UPLOAD_BODY } else { MAX_BODY };
+        let raw_body = axum::body::to_bytes(body, limit).await.map_err(|_| {
+            if declared.is_none_or(|n| n > limit) {
                 Reply::err(413, "Request body too large").into_response()
             } else {
                 Reply::err(408, "The request was interrupted. Please try again.").into_response()

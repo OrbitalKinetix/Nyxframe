@@ -108,7 +108,8 @@ SOUND\n\
 • LumiEQ: 10-band EQ with presets and Auto EQ that tunes itself to each song\n\
 • Spatial Audio rooms with head tracking, reverb and Night Mode\n\
 • Effects: Lo-Fi Tape, AM Radio, Vinyl Night, Underwater, Nightcore, Slowed + Reverb\n\
-• Music Haptics and Skip Silent Intros\n\n\
+• Music Haptics and Skip Silent Intros\n\
+• Advanced Sound Options (Settings → Sound): Lumi Pure, true-peak limiting, LumiBoost 2.0, headphone correction, Hearing Tune, Spatial Surround and 8D Pro; they take priority over the basic setting doing the same job and say when a basic one is needed first\n\n\
 LIBRARY\n\
 • Cloud library, Lumisound Radio and tracked playlists that download new songs for you\n\
 • Lumisound Audio files: the original quality kept, upgraded in the background when a better copy exists\n\
@@ -116,6 +117,7 @@ LIBRARY\n\
 • Synced lyrics, smart playlists, stats, a yearly Rewind and achievements\n\n\
 NOW PLAYING\n\
 • 25+ animated artwork styles and 11 seeker styles, or design your own\n\
+• An Advanced tab with the advanced sound options as one-tap shortcuts, and LumiBoost 2.0 on its own slider\n\
 • Widgets, Live Activity, Siri and Shortcuts, Focus filters and Car Mode\n\n\
 TOGETHER\n\
 • Listen Together rooms with friends, shared queues and reactions\n\
@@ -141,6 +143,7 @@ WATCH\n\
 • Cinema player: chapters, Auto quality up to the original, 0.25x to 3x speed, and it picks up where it left off after a dropped connection\n\
 • Replay heatmap and crowd moments show the parts everyone rewatches\n\
 • Clip any moment and share it, or start a watch party that plays in sync with friends\n\
+• End cards from the original YouTube video at the end of a video: tap one to open it here if it's on Nyxframe\n\
 • Save videos for offline viewing in the quality you choose\n\n\
 CREATE\n\
 • Upload up to 20 photos and videos at once from Photos or Files, with optional AI fill-in for titles and categories\n\
@@ -155,9 +158,12 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
      "7C5CFF", None),
     ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
      "Nyxframe for Apple TV: the whole gallery on the big screen, driven by the Siri Remote.\n\n\
+• A new look: Home's featured Marquee (the picture lit up in its own frame, turning through this week's picks), a liner-notes video page with big numbers and notes, and a soundtrack control room in Account\n\
 • Home, Watch, Discover, Trending and Search (including search by what a picture shows), with your library and profile\n\
 • Full-screen player that matches your TV's frame rate, with thumbnails while scrubbing, chapters, Skip, Repeat A-B, every speed from 0.25x to 3x and Picture in Picture\n\
 • Up Next: the next video starts on its own, with a countdown\n\
+• End cards from the original YouTube video as on-screen buttons near the end\n\
+• Long and older videos play as normal videos (no more Live mode)\n\
 • Watch parties: start one on any video or join with a code, with reactions on screen\n\
 • Top Shelf: Continue Watching, Trending and New Videos on the Apple TV Home screen\n\
 • Night Gallery: the collection as an ambient picture frame, with the clock and moon phase\n\

@@ -147,12 +147,36 @@ pub struct MusicTrack {
     pub file_size: i64,
     pub url: String,
     pub uploaded_by: String,
+    pub artist: String,
+    pub duration_seconds: f64,
+    /// Still being converted / levelled on the server.
+    pub processing: bool,
+}
+
+/// One link import and where it is: queued, listing (a playlist),
+/// downloading, converting, done or failed (`error` says why).
+#[derive(uniffi::Record, Clone, Debug, Default, PartialEq)]
+pub struct MusicImport {
+    pub url: String,
+    pub title: String,
+    pub state: String,
+    pub error: String,
+}
+
+impl MusicImport {
+    fn busy(&self) -> bool {
+        matches!(self.state.as_str(), "queued" | "listing" | "downloading" | "converting")
+    }
 }
 
 #[derive(uniffi::Record, Clone, Debug, Default, PartialEq)]
 pub struct MusicLibrary {
     pub tracks: Vec<MusicTrack>,
     pub max_tracks: i64,
+    /// Recent link imports, newest first.
+    pub imports: Vec<MusicImport>,
+    /// Something is still importing or converting: refresh in a few seconds.
+    pub busy: bool,
 }
 
 // ---- parsing (pure, tested below) ------------------------------------------------------------------
@@ -255,9 +279,22 @@ fn parse_music(v: &Value) -> MusicLibrary {
                 file_size: i(r, "file_size"),
                 url: s(r, "url"),
                 uploaded_by: s(r, "uploaded_by_username"),
+                artist: s(r, "artist"),
+                duration_seconds: r.get("duration_seconds").and_then(Value::as_f64).unwrap_or(0.0),
+                processing: r.get("processing").and_then(Value::as_bool).unwrap_or(false),
             })
-            .collect(),
+            .collect::<Vec<_>>(),
         max_tracks: oi(v, "max_tracks").unwrap_or(10),
+        imports: rows(v, "imports").map(|r| MusicImport { url: s(r, "url"), title: s(r, "title"), state: s(r, "state"), error: s(r, "error") }).collect(),
+        busy: false,
+    }
+    .with_busy()
+}
+
+impl MusicLibrary {
+    fn with_busy(mut self) -> Self {
+        self.busy = self.imports.iter().any(MusicImport::busy) || self.tracks.iter().any(|t| t.processing);
+        self
     }
 }
 
@@ -401,6 +438,36 @@ impl NyxCore {
         .await
     }
 
+    /// Uploads an audio file (MP3, M4A, WAV, OGG, FLAC, WebM; up to 95 MB)
+    /// from disk; it's streamed, never read whole. The server converts it
+    /// in the background (`processing` until done).
+    pub async fn admin_upload_music(&self, file_path: String, file_name: String, title: String) -> Result<(), CoreError> {
+        let mime = match file_name.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+            Some("mp3") => "audio/mpeg",
+            Some("wav") => "audio/wav",
+            Some("ogg") | Some("opus") => "audio/ogg",
+            Some("flac") => "audio/flac",
+            Some("webm") => "audio/webm",
+            _ => "audio/mp4",
+        };
+        let mut fields = std::collections::HashMap::new();
+        let t = title.trim();
+        fields.insert("title".to_string(), if t.is_empty() { file_name.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or_else(|| file_name.clone()) } else { t.to_string() });
+        let file = crate::FormFile { field_name: "file".into(), file_name, mime_type: mime.into(), path: Some(file_path), data: None };
+        self.upload("/api/admin/background-music".into(), fields, file).await.map(|_| ())
+    }
+
+    /// Imports one link (a video, a song) or, for a playlist link, up to
+    /// `count` random tracks from it. Anything up to 4 hours long.
+    pub async fn admin_import_music(&self, url: String, count: u32) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move {
+            i.send(Method::POST, "/api/admin/background-music/import", Some(json!({ "url": url.trim(), "count": count.max(1) }))).await?;
+            Ok(())
+        })
+        .await
+    }
+
     /// Import up to `count` random tracks from a playlist link (YouTube etc.).
     /// The server downloads them in the background; refresh the list later.
     pub async fn admin_import_music_playlist(&self, url: String, count: u32) -> Result<(), CoreError> {
@@ -442,6 +509,9 @@ mod tests {
         assert_eq!((inc[0].resolved, inc[1].resolved, inc[0].severity.as_str()), (false, true, "minor"));
         let m = parse_music(&json!({ "tracks": [{ "id": 4, "title": "Song", "file_size": 1000 }] }));
         assert_eq!((m.max_tracks, m.tracks[0].id), (10, 4));
+        assert!(!m.busy && m.imports.is_empty());
+        let m = parse_music(&json!({ "tracks": [], "imports": [{ "url": "https://y", "state": "failed", "error": "Video unavailable" }, { "url": "https://z", "state": "downloading" }] }));
+        assert_eq!((m.imports.len(), m.imports[0].error.as_str(), m.busy), (2, "Video unavailable", true));
     }
 
     #[test]

@@ -24,6 +24,7 @@
 pub mod abr;
 pub mod chapters;
 pub mod clip;
+pub mod endcards;
 pub mod fmp4;
 pub mod heat;
 pub mod m3u8;

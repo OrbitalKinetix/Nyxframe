@@ -140,6 +140,7 @@ private struct TVPlayerSession: View {
     @State private var controller: VideoPlayerController?
     @State private var quality = PlaybackPreferences.quality
     @State private var chapters: [VideoChapter] = []
+    @State private var endCards: [EndCard] = []
     @State private var serverQualities: [(String, String)] = []
     @State private var heat: HeatReporter?
     @StateObject private var clock = TVPlaybackClock()
@@ -205,6 +206,7 @@ private struct TVPlayerSession: View {
             let access = MediaItem.accessQuery(media)
             let plan = await TVPlaybackPlans.shared.plan(for: media.id, accessQuery: access)
             chapters = plan.chapters
+            endCards = plan.endCards
             serverQualities = plan.qualities.map { ($0.key, $0.name) }
             // Cross-device resume (website, iPhone): unless a link asked for
             // a time, or this is a party (the room sets the time).
@@ -329,7 +331,28 @@ private struct TVPlayerSession: View {
                 controller?.seek(to: next)
             })
         }
+        // End cards from the YouTube source (core decides which are up):
+        // ones on Nyxframe play here, others open in the YouTube app.
+        if partyController == nil, !endCards.isEmpty, actions.count < 2 {
+            let up = endCardsVisible(cards: endCards, t: t.position, duration: t.duration, ended: t.duration > 0 && t.position >= t.duration - 0.5)
+            for i in up.prefix(2 - actions.count) {
+                let card = endCards[Int(i)]
+                if let post = card.postId {
+                    actions.append(TVContextualAction(id: "card-\(i)", title: endCardLabel(card: card), systemImage: "play.rectangle.fill") { openPost(Int(post)) })
+                } else if card.kind == "video" || card.kind == "playlist", let app = URL(string: "youtube://" + card.url.replacingOccurrences(of: "https://", with: "")) {
+                    actions.append(TVContextualAction(id: "card-\(i)", title: endCardLabel(card: card), systemImage: "arrow.up.forward.app") { UIApplication.shared.open(app) })
+                }
+            }
+        }
         return actions
+    }
+
+    private func openPost(_ id: Int) {
+        countdown = nil
+        Task {
+            guard let next = try? await GalleryAPIClient.shared.mediaDetail(id: id).media else { return }
+            onNext(next)
+        }
     }
 
     private func changeQuality(_ newQuality: String) {

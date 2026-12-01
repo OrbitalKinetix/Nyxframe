@@ -280,8 +280,8 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
             None => None,
         }
     };
-    let (chapters, heat, moments, scenes) = tokio::join!(crate::external_comments::chapters(&app, id, &own), crate::nocturne::heat::load(&app, id), crate::nocturne::moments::load(&app, id), scenes_task);
-    Ok(Reply::ok(json!({ "sprite": s, "captions": c, "chapters": chapters, "heat": heat, "moments": moments, "scenes": scenes })))
+    let (chapters, heat, moments, scenes, end_cards) = tokio::join!(crate::external_comments::chapters(&app, id, &own), crate::nocturne::heat::load(&app, id), crate::nocturne::moments::load(&app, id), scenes_task, crate::endcards::load(&app, id));
+    Ok(Reply::ok(json!({ "sprite": s, "captions": c, "chapters": chapters, "heat": heat, "moments": moments, "scenes": scenes, "end_cards": end_cards })))
 }
 
 pub async fn sprite_sheet(req: Req) -> R<Reply> {

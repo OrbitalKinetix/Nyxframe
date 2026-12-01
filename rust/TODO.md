@@ -1,5 +1,49 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-01 — owner zip "Revamp the Offset Browsing in NyxFrame"
+- [x] Background music: uploads capped at 32 MB by the request limit and links failed silently (long mixes > 60 MB /
+      5 min download, no cookies during the IPv4 bot wall). Now: upload route allows 95 MB (Cloudflare's cap),
+      files stream to `<music drive>/_music/.incoming` and are moved (not held in memory), imports take up to 4 h
+      (`--match-filter`), signed in first then signed out, conversions get length/8 time. Every import is a job
+      the admin page (web + iPhone) shows: waiting / downloading / converting / added / failed + yt-dlp's reason.
+      iPhone admin can upload files and import single links now (core `admin_upload_music`, `admin_import_music`).
+- [x] Apple TV "Live" mode: (1) the I-frame (scrub) playlist was EVENT while a rendition encoded -> AVPlayer
+      treated the video as live; now always VOD. (2) the stream copy's plan needs a full keyframe scan; the server
+      waited 3 s then served the growing playlist (long videos on USB disks). The scan is now kept per source
+      (`_extras_cache/<id>/keyframes.{cuts,plan}`), made right after upload and by the `keyframe_backfill` job for
+      the library (idle IO, nobody watching), and the playlist waits up to 15 s for it. Growing playlists still
+      served are logged once as hls_error `growing_playlist` — watch it.
+- [x] End cards: `endcards.rs` imports YouTube end screens (watch page player response, signed-in cookies),
+      `_external_comments/<id>.endcards.json`; new uploads after 20 s, the `end_cards` job fills the library
+      (20 per 10 min, pauses 3 h on a bot check), refresh monthly. Served in `playback-extras.end_cards`;
+      video cards on Nyxframe point at that post. Web: overlay placed over the picture (`addons.rs`), iPhone:
+      overlay in NyxPlayerView, Apple TV: contextual actions near the end. Shared logic `player/src/endcards.rs`.
+- [x] Storage: stream copies ("original" rung: byte-for-byte the source in TS) are dropped 6 h after the last view
+      (`GALLERY_HLS_KEEP_COPY_HOURS`); they were 32 GB of the 137 GB HLS cache.
+- [x] Apple TV redesign: Home "Marquee", detail "liner notes", Account "control room"; widths follow the screen
+      (the sidebar made fixed 1060-px stages push rows off the right edge: "W at" party button).
+- [ ] Device check on Apple TV: Marquee rotation pauses on focus, end-card actions, no Live badge on long videos.
+- [ ] Watch `end_cards` job progress (2,226 YouTube posts) and `keyframe_backfill` (2,279 videos).
+
+### Storage & compression plan (for a big library)
+Measured 2026-12-01: 2,279 videos = 633 GB of sources, all H.264 + AAC, median 1.4 Mbps (bpp 0.022; p99 6.1 Mbps) —
+already lean; 3,323 images = 12 GB (1,252 PNG wallpapers = 7.7 GB). HLS cache 137 GB (720p 49 GB, copies 32 GB).
+1. Done: per-title rung bitrates (never above what the source had for those pixels) — `encode_rates`.
+2. Done: stream copies are throwaway (above); transcoded rungs (real encoder time) keep the cache space.
+3. Done: instant VOD plans for every rung (`.plan` from duration, keyframe scan kept per source) = any video starts
+   at once in any quality, without pre-encoding the library.
+4. Next: zero-copy original — serve the source's own keyframe ranges as segments (fMP4/TS on the fly, like
+   nginx-vod-module) instead of writing the copy at all. Biggest structural win; needs segment-boundary audio care.
+5. Next: future uploads over a bitrate ceiling per size/fps (1080p30 > 8 Mbps, 1080p60 > 12, 4K > 35) re-encoded
+   once with x264 CRF 19 at idle, kept only if >= 25 % smaller and SSIM >= 0.985 on three sampled windows.
+   (Not worth it for today's library: nothing is over the ceilings.)
+6. Next: lossless PNG optimisation (oxipng, pixel-identical, ~15-25 % on wallpapers) with the content address
+   rewritten (sha256 names) and previews kept (same pixels).
+7. Not recommended now: HEVC/AV1 re-encodes of the H.264 sources (a second generation of loss on already-thin
+   1.4 Mbps YouTube encodes; this GPU can't encode AV1; browsers need H.264 for the copy rung).
+8. Hardware: FASTSSD sits on a USB2 hub (10 Gbps USB-C port free); pgstore 92 % full — more disk is the real
+   capacity lever for "a big site".
+
 Updated 2026-11-29 (CPU: captions decoder + backlog pacing, ffmpeg hang watchdog + thread caps; Discord panel).
 
 

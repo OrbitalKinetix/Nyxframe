@@ -80,6 +80,8 @@ private struct PlayerStage: View {
     /// playlist), as (key, label). Empty until the plan arrives.
     @State private var serverQualities: [(String, String)] = []
     @State private var chapters: [VideoChapter] = []
+    @State private var endCards: [EndCard] = []
+    @State private var endCardsClosed = false
     /// Press-and-hold fast forward is on (the speed to go back to).
     @State private var holdingFrom: Float?
     /// Quick repeated double taps skip further each time.
@@ -122,6 +124,13 @@ private struct PlayerStage: View {
                 tapZone(skip: -1)
                 tapZone(skip: 0)
                 tapZone(skip: 1)
+            }
+            if !endCards.isEmpty, !endCardsClosed {
+                let up = endCardsVisible(cards: endCards, t: clock.time, duration: clock.duration, ended: clock.duration > 0 && clock.time >= clock.duration - 0.5)
+                if !up.isEmpty {
+                    EndCardsLayer(cards: endCards, visible: up, videoSize: player.currentItem?.presentationSize ?? .zero) { endCardsClosed = true }
+                        .transition(.opacity)
+                }
             }
             if clock.isBuffering && !clock.isPaused {
                 ProgressView().controlSize(.large).tint(.white)
@@ -186,6 +195,7 @@ private struct PlayerStage: View {
             hasCaptions = plan.hasCaptions || clock.legibleOptions(player) != nil
             serverQualities = plan.qualities.map { ($0.key, $0.name) }
             chapters = plan.chapters
+            endCards = plan.endCards
             controller.applyServerResume(plan.startAt)
         }
     }
@@ -646,6 +656,82 @@ private struct PlayerStage: View {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled, !clock.isPaused, scrubbing == nil else { return }
             showControls = false
+        }
+    }
+}
+
+/// End cards from the post's YouTube source, placed over the picture as
+/// YouTube lays them out. Videos also on Nyxframe open here; the rest open
+/// in YouTube / the browser. Which cards are up comes from the Rust core.
+private struct EndCardsLayer: View {
+    let cards: [EndCard]
+    let visible: [UInt32]
+    let videoSize: CGSize
+    let onClose: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    /// The picture's box inside the player (aspect fit).
+    private static func fit(_ video: CGSize, in box: CGSize) -> CGRect {
+        guard video.width > 0, video.height > 0, box.width > 0, box.height > 0 else { return CGRect(origin: .zero, size: box) }
+        let scale = min(box.width / video.width, box.height / video.height)
+        let size = CGSize(width: video.width * scale, height: video.height * scale)
+        return CGRect(x: (box.width - size.width) / 2, y: (box.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let box = Self.fit(videoSize, in: geo.size)
+            ZStack(alignment: .topLeading) {
+                ForEach(visible, id: \.self) { i in
+                    let card = cards[Int(i)]
+                    let w = box.width * CGFloat(card.width)
+                    let h = w / CGFloat(max(card.aspect, 0.1))
+                    Button { open(card) } label: { tile(card).frame(width: w, height: h) }
+                        .buttonStyle(.plain)
+                        .position(x: box.minX + box.width * CGFloat(card.left) + w / 2, y: box.minY + box.height * CGFloat(card.top) + h / 2)
+                }
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26).background(.black.opacity(0.55), in: Circle())
+                }
+                .accessibilityLabel("Hide end cards")
+                .position(x: box.maxX - 20, y: box.minY + 20)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tile(_ card: EndCard) -> some View {
+        let round = card.kind == "channel" || card.kind == "subscribe"
+        ZStack(alignment: .bottomLeading) {
+            Color.black.opacity(0.6)
+            if let url = URL(string: card.imageUrl), !card.imageUrl.isEmpty {
+                CachedAsyncImage(url: url) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+                }
+            }
+            if !round {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(card.title).font(.system(size: 10, weight: .semibold)).lineLimit(2)
+                    Text(card.postId != nil ? "ON NYXFRAME" : card.kind.uppercased()).font(.system(size: 8, weight: .bold)).opacity(0.8)
+                }
+                .foregroundStyle(.white)
+                .padding(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: round ? 999 : 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: round ? 999 : 8, style: .continuous).strokeBorder(.white.opacity(0.18)))
+        .shadow(color: .black.opacity(0.5), radius: 8, y: 4)
+        .accessibilityLabel(endCardLabel(card: card))
+    }
+
+    private func open(_ card: EndCard) {
+        if let post = card.postId, let url = URL(string: "nyxframe://media/\(post)") {
+            openURL(url)
+        } else if let url = URL(string: card.url) {
+            openURL(url)
         }
     }
 }

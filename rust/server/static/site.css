@@ -1331,6 +1331,20 @@ details.ext-desc > div { margin-top: 8px; white-space: pre-wrap; color: var(--te
 .nyxp-hover .nyxp-mtext { font-weight: 500; font-size: 12px; max-width: 280px; padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nyxp-hover .nyxp-mtext:empty { display: none; }
 .nyxp-pops { position: absolute; right: 16px; top: 16px; display: grid; gap: 8px; justify-items: end; pointer-events: none; max-width: min(380px, 70%); z-index: 3; }
+/* End cards imported from the YouTube source (laid out over the picture as on YouTube). */
+.nyxp-endcards { position: absolute; z-index: 3; pointer-events: none; }
+.nyxp-ec { position: absolute; display: block; overflow: hidden; border-radius: 10px; pointer-events: auto; background: rgba(8,6,20,.72); box-shadow: 0 8px 28px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.14); color: #fff; text-decoration: none; transform: translateY(6px); opacity: 0; animation: nyxp-ec-in .35s ease forwards; transition: transform .2s ease, box-shadow .2s ease; }
+.nyxp-ec:hover, .nyxp-ec:focus-visible { transform: scale(1.04); box-shadow: 0 10px 34px rgba(0,0,0,.6), 0 0 0 2px var(--accent, #8b5cff); }
+.nyxp-ec img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.nyxp-ec.channel, .nyxp-ec.subscribe { border-radius: 50%; }
+.nyxp-ec-txt { position: absolute; inset: auto 0 0 0; padding: 18px 8px 6px; background: linear-gradient(transparent, rgba(0,0,0,.85)); display: grid; gap: 1px; font-size: clamp(9px, 1.1vw, 13px); line-height: 1.2; opacity: 0; transition: opacity .2s; }
+.nyxp-ec:hover .nyxp-ec-txt, .nyxp-ec:focus-visible .nyxp-ec-txt, .nyxp-ec.link .nyxp-ec-txt, .nyxp-ec.playlist .nyxp-ec-txt { opacity: 1; }
+.nyxp-ec-txt b { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nyxp-ec-txt small { opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nyxp-ec-txt em { font-style: normal; font-size: .8em; color: var(--accent-ink, #c9b6ff); text-transform: uppercase; letter-spacing: .06em; }
+.nyxp-ec-close { position: absolute; right: 8px; top: 8px; pointer-events: auto; border: 0; border-radius: 99px; width: 26px; height: 26px; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; }
+@keyframes nyxp-ec-in { to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .nyxp-ec { animation: none; opacity: 1; transform: none; } }
 .nyxp-pop { padding: 8px 12px; border-radius: 12px; background: rgba(12,13,20,.82); border: 1px solid rgba(255,255,255,.12); font-size: 13px; animation: nyxp-pop 4.2s ease forwards; }
 .nyxp-pop small { display: block; color: var(--dim); font-size: 11px; margin-top: 2px; }
 @keyframes nyxp-pop { 0% { opacity: 0; transform: translateY(-6px); } 8%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
@@ -1614,6 +1628,10 @@ body.ng-idle .ng-controls { opacity: 0; pointer-events: none; }
 .mtracks { display: grid; gap: 10px; }
 .mtrack { display: grid; grid-template-columns: 72px 1fr auto; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .mtrack.processing { opacity: .7; border-style: dashed; }
+.mimports { display: grid; gap: 6px; margin-bottom: 18px; }
+.mimport { display: flex; gap: 8px; align-items: baseline; font-size: .9rem; min-width: 0; }
+.mimport a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.mimport.failed a { opacity: .75; }
 .mart { width: 72px; height: 72px; border-radius: 10px; overflow: hidden; } .mart img { width: 100%; height: 100%; object-fit: cover; }
 .mmain { display: grid; gap: 6px; min-width: 0; }
 .mline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

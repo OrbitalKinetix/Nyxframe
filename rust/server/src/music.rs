@@ -30,7 +30,13 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 const MAX_TRACKS: i64 = 200;
-const MAX_TRACK_BYTES: usize = 60 * 1024 * 1024;
+/// Uploads: Cloudflare's tunnel refuses requests over 100 MB.
+const MAX_TRACK_BYTES: usize = 95 * 1024 * 1024;
+/// Request body allowed on the upload route (the file plus form overhead).
+pub const UPLOAD_BODY: usize = MAX_TRACK_BYTES + 1024 * 1024;
+/// Imports: anything up to 4 hours (long ambient mixes are the point of a
+/// background soundtrack); live streams are skipped.
+const MAX_IMPORT_SECS: u64 = 4 * 3600;
 const TARGET_LUFS: f64 = -16.0;
 
 fn sniff_audio(c: &[u8]) -> Option<(&'static str, &'static str)> {
@@ -130,7 +136,9 @@ async fn process(app: &App, id: i64, orig: &str, thumb: Option<&str>) -> Result<
     c.args(["-n", "12"]).arg(ffmpeg_bin()).args(["-nostdin", "-v", "error", "-y", "-i"]).arg(orig);
     c.args(["-map", "0:a:0", "-vn", "-af", &af, "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    let ok = tokio::time::timeout(std::time::Duration::from_secs(600), crate::media_files::run_ok(c)).await.unwrap_or(false);
+    // Long mixes take longer: ~1/8 of their length, at least 10 minutes.
+    let limit = std::time::Duration::from_secs((duration / 8.0).max(600.0) as u64);
+    let ok = tokio::time::timeout(limit, crate::media_files::run_ok(c)).await.unwrap_or(false);
     if !ok || crate::media_files::file_size(&tmp) < 1024 {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err("ffmpeg could not convert this audio".into());
@@ -165,10 +173,27 @@ async fn process(app: &App, id: i64, orig: &str, thumb: Option<&str>) -> Result<
     Ok(())
 }
 
-/// Saves an upload to its folder and processes it in the background.
-async fn add_track(app: &AppRef, title: &str, artist: &str, name: &str, mime: &str, ext: &str, data: Vec<u8>, owner: Option<i64>, source: Option<&str>, thumb: Option<String>) -> Result<i64, String> {
+/// Where uploads and imports land before they get a track folder: on the
+/// music drive, so moving them in is a rename (no copy, no root disk).
+fn incoming_dir() -> String {
+    format!("{}/.incoming", music_root())
+}
+
+async fn move_file(from: &str, to: &str) -> Result<(), String> {
+    if tokio::fs::rename(from, to).await.is_ok() {
+        return Ok(());
+    }
+    tokio::fs::copy(from, to).await.map_err(|e| e.to_string())?;
+    let _ = tokio::fs::remove_file(from).await;
+    Ok(())
+}
+
+/// Moves a received file into its track folder and processes it in the
+/// background (nothing is held in memory).
+#[allow(clippy::too_many_arguments)]
+async fn add_track(app: &AppRef, title: &str, artist: &str, name: &str, mime: &str, ext: &str, src: &str, owner: Option<i64>, source: Option<&str>, thumb: Option<String>) -> Result<i64, String> {
+    let size = crate::media_files::file_size(src) as i64;
     let sort = app.db.opt("SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM background_music", &[]).await.and_then(|r| r.i("n")).unwrap_or(0);
-    let size = data.len() as i64;
     let id = app
         .db
         .opt(
@@ -180,14 +205,23 @@ async fn add_track(app: &AppRef, title: &str, artist: &str, name: &str, mime: &s
         .and_then(|r| r.i("id"))
         .ok_or("could not save the track")?;
     let dir = track_dir(id);
-    tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     let orig = format!("{dir}/orig{ext}");
-    tokio::fs::write(&orig, data).await.map_err(|e| e.to_string())?;
+    let placed = async {
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+        move_file(src, &orig).await
+    }
+    .await;
+    if let Err(e) = placed {
+        let _ = app.db.exec("DELETE FROM background_music WHERE id=$1", &[id.into()]).await;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        return Err(format!("could not store the file ({e})"));
+    }
     let _ = app.db.exec("UPDATE background_music SET original_path=$2 WHERE id=$1", &[id.into(), orig.clone().into()]).await;
     let app2 = app.clone();
     tokio::spawn(async move {
         if let Err(e) = process(&app2, id, &orig, thumb.as_deref()).await {
             println!("[nyxframe] music: track {id}: {e}");
+            imports_note_failed_conversion(id, &e);
         }
         if let Some(t) = thumb {
             let _ = tokio::fs::remove_file(t).await;
@@ -405,7 +439,7 @@ pub async fn admin_list(req: Req) -> R<Reply> {
         })
         .collect();
     let stations = if migrated { req.app.db.all("SELECT * FROM music_stations ORDER BY sort_order, slug", &[]).await } else { Vec::new() };
-    Ok(Reply::ok(json!({ "tracks": rows, "stations": stations, "max_tracks": MAX_TRACKS, "migrated": migrated, "listening": listener_counts() })))
+    Ok(Reply::ok(json!({ "tracks": rows, "stations": stations, "max_tracks": MAX_TRACKS, "migrated": migrated, "listening": listener_counts(), "imports": imports_json() })))
 }
 
 async fn track_count(req: &Req) -> i64 {
@@ -419,7 +453,7 @@ pub async fn admin_upload(req: Req) -> R<Reply> {
     }
     let Some(f) = req.file("file").filter(|f| !f.data.is_empty()) else { return Err(Reply::err(400, "Upload is empty.")) };
     if f.data.len() > MAX_TRACK_BYTES {
-        return Err(Reply::err(413, "Tracks must be 60MB or smaller."));
+        return Err(Reply::err(413, "Uploads must be 95 MB or smaller -- import long mixes by link instead."));
     }
     let (mime, ext) = sniff_audio(&f.data).ok_or_else(|| Reply::err(400, "Unsupported audio format. Use MP3, M4A, WAV, OGG, FLAC or WebM."))?;
     let name = crate::sniff::clean_filename(&f.filename, "track");
@@ -430,7 +464,17 @@ pub async fn admin_upload(req: Req) -> R<Reply> {
     if !has_columns(&req.app).await {
         return Err(Reply::err(503, "Apply scripts/pg_music_overhaul.sql first."));
     }
-    let id = add_track(&req.app, &title, "", &name, mime, ext, f.data.to_vec(), Some(uid(&owner)), None, None).await.map_err(|e| Reply::err(500, e))?;
+    let dir = incoming_dir();
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let src = format!("{dir}/{}{ext}", crate::auth::random_hex(8));
+    tokio::fs::write(&src, &f.data).await.map_err(|e| Reply::err(500, format!("Could not save the upload ({e}).")))?;
+    let id = match add_track(&req.app, &title, "", &name, mime, ext, &src, Some(uid(&owner)), None, None).await {
+        Ok(id) => id,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&src).await;
+            return Err(Reply::err(500, e));
+        }
+    };
     audit(&req.app, Some(uid(&owner)), "background_music_upload", "background_music", Some(id), Some(title.clone())).await;
     Ok(Reply::ok(json!({ "id": id, "title": title, "processing": true })))
 }
@@ -520,15 +564,148 @@ fn ytdlp() -> String {
     std::env::var("GALLERY_YTDLP_BIN").unwrap_or_else(|_| "yt-dlp".into())
 }
 
+// ---- link imports --------------------------------------------------------------------------------------------
+// Imports used to fail without a word (only a server log line): a link that
+// was too long, bot-checked or private just never showed up. Each import is
+// now a job the admin page lists with its state and the reason it failed.
+// Jobs live in memory for 6 hours.
+
+#[derive(Clone)]
+struct ImportJob {
+    id: u64,
+    url: String,
+    title: String,
+    state: &'static str,
+    error: String,
+    track_id: Option<i64>,
+    at: Instant,
+}
+
+static IMPORTS: LazyLock<Mutex<Vec<ImportJob>>> = LazyLock::new(Default::default);
+static IMPORT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const IMPORT_KEEP_SECS: u64 = 6 * 3600;
+
+fn import_new(url: &str, state: &'static str) -> u64 {
+    let id = IMPORT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut l = IMPORTS.lock().unwrap_or_else(|e| e.into_inner());
+    l.retain(|j| j.at.elapsed().as_secs() < IMPORT_KEEP_SECS);
+    l.push(ImportJob { id, url: cut(url, 300), title: String::new(), state, error: String::new(), track_id: None, at: Instant::now() });
+    if l.len() > 80 {
+        let drop = l.len() - 80;
+        l.drain(..drop);
+    }
+    id
+}
+
+fn import_set(id: u64, f: impl FnOnce(&mut ImportJob)) {
+    let mut l = IMPORTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(j) = l.iter_mut().find(|j| j.id == id) {
+        f(j);
+        j.at = Instant::now();
+    }
+}
+
+fn import_fail(id: u64, e: &str) {
+    let e = e.to_string();
+    import_set(id, move |j| {
+        j.state = "failed";
+        j.error = e;
+    });
+}
+
+/// A track that downloaded but wouldn't convert: its import shows that.
+fn imports_note_failed_conversion(track_id: i64, e: &str) {
+    let mut l = IMPORTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(j) = l.iter_mut().find(|j| j.track_id == Some(track_id)) {
+        j.state = "failed";
+        j.error = cut(e, 200);
+    }
+}
+
+fn imports_json() -> Vec<Value> {
+    let l = IMPORTS.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter()
+        .rev()
+        .filter(|j| j.at.elapsed().as_secs() < IMPORT_KEEP_SECS)
+        .take(40)
+        .map(|j| json!({ "id": j.id, "url": j.url, "title": j.title, "state": j.state, "error": j.error, "track_id": j.track_id, "age_secs": j.at.elapsed().as_secs() }))
+        .collect()
+}
+
+/// yt-dlp's last ERROR line, without the "ERROR: [youtube] id:" prefix.
+fn ytdlp_error(stderr: &[u8], code: Option<i32>) -> String {
+    if matches!(code, Some(124) | Some(137)) {
+        return "the download took too long".into();
+    }
+    let err = String::from_utf8_lossy(stderr);
+    let line = err.lines().rev().find(|l| l.starts_with("ERROR")).unwrap_or("yt-dlp failed");
+    let mut msg = line.trim_start_matches("ERROR:").trim();
+    if msg.starts_with('[') {
+        if let Some(i) = msg.find("]: ").or_else(|| msg.find("] ")) {
+            msg = msg[i + 2..].trim_start_matches(':').trim();
+        }
+        // "[youtube] abc123: Video unavailable" -> drop the id too.
+        if let Some((head, rest)) = msg.split_once(": ") {
+            if !head.contains(' ') {
+                msg = rest;
+            }
+        }
+    }
+    cut(msg, 200)
+}
+
+/// Runs yt-dlp: signed in first (a private copy of the cookie jar, since
+/// yt-dlp rewrites the jar it's given), then signed out. Ok = its output
+/// (stdout + stderr), Err = why it failed.
+async fn ytdlp_run(args: &[&str], url: &str, secs: u64) -> Result<String, String> {
+    let jar = match std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| !p.trim().is_empty() && Path::new(p.trim()).is_file()) {
+        Some(src) => {
+            let copy = crate::media_files::tmp_path(".cookies.txt");
+            tokio::fs::copy(src.trim(), &copy).await.ok().map(|_| copy)
+        }
+        None => None,
+    };
+    let mut last = String::from("yt-dlp failed");
+    let mut result = None;
+    for signed_in in [true, false] {
+        if signed_in && jar.is_none() {
+            continue;
+        }
+        let mut c = tokio::process::Command::new("timeout");
+        c.args(["-s", "KILL", &secs.to_string(), "nice", "-n", "15"]).arg(ytdlp()).args(args);
+        if signed_in {
+            c.arg("--cookies").arg(jar.as_deref().unwrap_or_default());
+        }
+        c.arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+        match c.output().await {
+            Ok(o) if o.status.success() => {
+                result = Some(format!("{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)));
+                break;
+            }
+            Ok(o) => last = ytdlp_error(&o.stderr, o.status.code()),
+            Err(e) => last = format!("yt-dlp could not start: {e}"),
+        }
+    }
+    if let Some(j) = jar {
+        let _ = tokio::fs::remove_file(j).await;
+    }
+    result.ok_or(last)
+}
+
 /// Downloads one link's audio + thumbnail and adds it as a track.
-async fn import_one(app: &AppRef, url: &str, owner: i64) -> Result<i64, String> {
-    let dir = crate::media_files::tmp_path(".music");
-    tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    let mut c = tokio::process::Command::new("timeout");
-    c.args(["300", "nice", "-n", "15"]).arg(ytdlp()).args(["--no-playlist", "-f", "bestaudio/best", "--write-thumbnail", "--convert-thumbnails", "jpg"]);
-    c.args(["--print-to-file", "%(title)s\n%(uploader)s"]).arg(format!("{dir}/meta.txt")).arg("-o").arg(format!("{dir}/audio.%(ext)s")).arg(url);
-    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    let _ = c.status().await;
+async fn import_one(app: &AppRef, job: u64, url: &str, owner: i64) -> Result<i64, String> {
+    let dir = format!("{}/{}", incoming_dir(), crate::auth::random_hex(8));
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("could not make a download folder ({e})"))?;
+    import_set(job, |j| j.state = "downloading");
+    let filter = format!("!is_live & duration <= {MAX_IMPORT_SECS}");
+    let meta_file = format!("{dir}/meta.txt");
+    let out_tpl = format!("{dir}/audio.%(ext)s");
+    let args = [
+        "--no-playlist", "--no-progress", "-f", "bestaudio/best", "--match-filter", &filter, "--write-thumbnail", "--convert-thumbnails", "jpg",
+        "--print-to-file", "%(title)s\n%(uploader)s", &meta_file, "-o", &out_tpl,
+    ];
+    // Long mixes: up to an hour to download.
+    let ran = ytdlp_run(&args, url, 3600).await;
     let mut audio = None;
     let mut thumb = None;
     if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
@@ -536,35 +713,61 @@ async fn import_one(app: &AppRef, url: &str, owner: i64) -> Result<i64, String> 
             let n = e.file_name().to_string_lossy().to_string();
             if n.ends_with(".jpg") {
                 thumb = Some(e.path().to_string_lossy().into_owned());
-            } else if n.starts_with("audio.") && !n.ends_with(".part") {
+            } else if n.starts_with("audio.") && !n.ends_with(".part") && !n.ends_with(".ytdl") {
                 audio = Some(e.path().to_string_lossy().into_owned());
             }
         }
     }
     let result = async {
-        let audio = audio.ok_or("the link gave no audio")?;
-        let data = tokio::fs::read(&audio).await.map_err(|e| e.to_string())?;
-        if data.len() > MAX_TRACK_BYTES {
-            return Err("the audio is over 60MB".to_string());
-        }
-        let meta = tokio::fs::read_to_string(format!("{dir}/meta.txt")).await.unwrap_or_default();
+        let audio = match (audio, &ran) {
+            (Some(a), _) => a,
+            (None, Ok(out)) if out.contains("does not pass filter") => return Err(format!("longer than {} hours, or a live stream", MAX_IMPORT_SECS / 3600)),
+            (None, Ok(_)) => return Err("the link gave no audio".to_string()),
+            (None, Err(e)) => return Err(e.clone()),
+        };
+        let meta = tokio::fs::read_to_string(&meta_file).await.unwrap_or_default();
         let mut lines = meta.lines();
         let title = cut(lines.next().unwrap_or("").trim(), 120);
         let artist = cut(lines.next().unwrap_or("").trim().trim_end_matches(" - Topic"), 120);
-        let (mime, ext) = sniff_audio(&data).unwrap_or(("audio/mp4", ".m4a"));
+        let t2 = title.clone();
+        import_set(job, move |j| {
+            j.title = t2;
+            j.state = "converting";
+        });
+        let head = {
+            use tokio::io::AsyncReadExt;
+            let mut b = vec![0u8; 64];
+            let n = match tokio::fs::File::open(&audio).await {
+                Ok(mut f) => f.read(&mut b).await.unwrap_or(0),
+                Err(_) => 0,
+            };
+            b.truncate(n);
+            b
+        };
+        let (mime, ext) = sniff_audio(&head).unwrap_or(("audio/mp4", ".m4a"));
         // Keep the thumbnail past this folder: processing reads it later.
         let kept = match &thumb {
             Some(t) => {
-                let k = crate::media_files::tmp_path(".jpg");
-                tokio::fs::copy(t, &k).await.ok().map(|_| k)
+                let k = format!("{}/{}.jpg", incoming_dir(), crate::auth::random_hex(8));
+                move_file(t, &k).await.ok().map(|_| k)
             }
             None => None,
         };
-        add_track(app, if title.is_empty() { "Untitled" } else { &title }, &artist, &format!("import{ext}"), mime, ext, data, Some(owner), Some(url), kept).await
+        add_track(app, if title.is_empty() { "Untitled" } else { &title }, &artist, &format!("import{ext}"), mime, ext, &audio, Some(owner), Some(url), kept).await
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     result
+}
+
+/// (duration secs or None, url) from `--flat-playlist --print "%(duration)s\t%(webpage_url)s"`.
+fn parse_playlist(out: &str) -> Vec<(Option<f64>, String)> {
+    out.lines()
+        .filter_map(|l| {
+            let (d, u) = l.trim().split_once('\t')?;
+            u.starts_with("http").then(|| (d.parse::<f64>().ok(), u.to_string()))
+        })
+        .collect()
 }
 
 /// POST /api/admin/background-music/import `{url, mode: "single"|"playlist", count}`.
@@ -584,23 +787,79 @@ pub async fn admin_import(req: Req) -> R<Reply> {
     let playlist = req.js("mode").as_deref() == Some("playlist") || url.contains("list=") && !url.contains("watch?v=") || url.contains("/playlist");
     let want = remaining.min(req.ji("count").unwrap_or(10)).clamp(1, 25);
     let (app, u2, who) = (req.app.clone(), url.clone(), uid(&owner));
+    let job = import_new(&url, if playlist { "listing" } else { "queued" });
     tokio::spawn(async move {
-        let urls = if playlist {
-            let list = tokio::process::Command::new(ytdlp()).args(["--flat-playlist", "--print", "%(webpage_url)s"]).arg(&u2).stderr(std::process::Stdio::null()).output().await;
-            let mut urls: Vec<String> = list.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| l.starts_with("http")).map(str::to_string).collect()).unwrap_or_default();
+        let jobs: Vec<(u64, String)> = if playlist {
+            let listed = ytdlp_run(&["--flat-playlist", "--no-warnings", "--print", "%(duration)s\t%(webpage_url)s"], &u2, 180).await;
+            let all = match listed {
+                Ok(out) => parse_playlist(&out),
+                Err(e) => {
+                    import_fail(job, &format!("couldn't read the playlist: {e}"));
+                    return;
+                }
+            };
+            let total = all.len();
+            let mut fits: Vec<String> = all.into_iter().filter(|(d, _)| d.is_none_or(|d| d > 0.0 && d <= MAX_IMPORT_SECS as f64)).map(|(_, u)| u).collect();
+            let too_long = total - fits.len();
+            if fits.is_empty() {
+                import_fail(job, &if total == 0 { "the playlist is empty or private".to_string() } else { format!("all {total} videos are longer than {} hours", MAX_IMPORT_SECS / 3600) });
+                return;
+            }
             use rand::seq::SliceRandom;
-            urls.shuffle(&mut rand::rng());
-            urls.truncate(want as usize);
-            urls
+            fits.shuffle(&mut rand::rng());
+            fits.truncate(want as usize);
+            let picked = fits.len();
+            import_set(job, move |j| {
+                j.state = "done";
+                j.title = format!("Playlist: importing {picked} of {total}{}", if too_long > 0 { format!(" ({too_long} over {} h skipped)", MAX_IMPORT_SECS / 3600) } else { String::new() });
+            });
+            fits.into_iter().map(|u| (import_new(&u, "queued"), u)).collect()
         } else {
-            vec![u2.clone()]
+            vec![(job, u2.clone())]
         };
-        for v in urls {
-            if let Err(e) = import_one(&app, &v, who).await {
-                println!("[nyxframe] music import {v}: {e}");
+        for (j, v) in jobs {
+            match import_one(&app, j, &v, who).await {
+                Ok(tid) => import_set(j, move |x| {
+                    x.state = "done";
+                    x.track_id = Some(tid);
+                }),
+                Err(e) => {
+                    println!("[nyxframe] music import {v}: {e}");
+                    import_fail(j, &e);
+                }
             }
         }
     });
     audit(&req.app, Some(uid(&owner)), "background_music_import", "background_music", None, Some(cut(&url, 200))).await;
-    Ok(Reply::json(202, json!({ "status": "importing", "playlist": playlist, "requested": if playlist { want } else { 1 } })))
+    Ok(Reply::json(202, json!({ "status": "importing", "playlist": playlist, "requested": if playlist { want } else { 1 }, "job": job })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ytdlp_errors_read_well() {
+        assert_eq!(ytdlp_error(b"WARNING: x\nERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This video is private\n", Some(1)), "Video unavailable. This video is private");
+        assert_eq!(ytdlp_error(b"ERROR: Unsupported URL: https://open.spotify.com/x\n", Some(1)), "Unsupported URL: https://open.spotify.com/x");
+        assert_eq!(ytdlp_error(b"", Some(137)), "the download took too long");
+    }
+
+    #[test]
+    fn playlist_lines() {
+        let p = parse_playlist("4015\thttps://www.youtube.com/watch?v=a\nNA\thttps://www.youtube.com/watch?v=b\n\ngarbage\n10825.0\thttps://www.youtube.com/watch?v=c\n");
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0], (Some(4015.0), "https://www.youtube.com/watch?v=a".to_string()));
+        assert_eq!(p[1].0, None);
+    }
+
+    #[test]
+    fn jobs_track_state() {
+        let j = import_new("https://x", "queued");
+        import_set(j, |x| x.state = "downloading");
+        import_fail(j, "nope");
+        let v = imports_json();
+        let me = v.iter().find(|x| x["id"] == j).unwrap();
+        assert_eq!((me["state"].as_str(), me["error"].as_str()), (Some("failed"), Some("nope")));
+    }
 }

@@ -4,7 +4,7 @@
 //! them and hands over the playback extras.
 
 use crate::dom::*;
-use nyxframe_player::{clip, heat, policy};
+use nyxframe_player::{clip, endcards, heat, policy};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,6 +48,10 @@ struct Inner {
     /// Looping range (a clip link, or the clip maker's preview).
     clip: Option<(f64, f64)>,
     last_t: f64,
+    /// End cards imported from the YouTube source, and which are up.
+    cards: Vec<endcards::EndCard>,
+    cards_up: Vec<usize>,
+    cards_closed: bool,
 }
 
 pub(crate) struct State {
@@ -95,8 +99,18 @@ pub fn attach(root: &HtmlElement, video: &HtmlVideoElement, cfg: &Value) -> Rc<S
         on(&bar, "pointermove", move |e| hover(&st, &e));
     }
     let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-pops" aria-live="polite"></div><div class="nyxp-clipper" hidden></div>"#);
+    let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-endcards" hidden></div>"#);
     let st = s.clone();
     on(&s.video, "timeupdate", move |_| tick(&st));
+    for ev in ["ended", "seeked", "play"] {
+        let st = s.clone();
+        on(&s.video, ev, move |_| end_cards(&st));
+    }
+    let st = s.clone();
+    on(&win(), "resize", move |_| {
+        st.inner.borrow_mut().cards_up.clear();
+        end_cards(&st);
+    });
     for ev in ["durationchange", "loadedmetadata"] {
         let st = s.clone();
         on(&s.video, ev, move |_| paint(&st));
@@ -157,6 +171,7 @@ pub fn extras(s: &Rc<State>, x: &Value) {
             })
             .collect();
         i.sheet = x["sprite"]["sheet_url"].as_str().unwrap_or("").to_string();
+        i.cards = endcards::from_api(&x["end_cards"]);
         i.scenes = x["scenes"]
             .as_array()
             .into_iter()
@@ -303,7 +318,84 @@ fn paint_clip(s: &State) {
     }
 }
 
+/// Shows the end cards due now, placed over the picture itself (not the
+/// letterbox bars) as YouTube lays them out.
+fn end_cards(s: &Rc<State>) {
+    let root: &Element = s.root.as_ref();
+    let Some(layer) = qin(root, ".nyxp-endcards") else { return };
+    let v = &s.video;
+    let (up, changed) = {
+        let mut i = s.inner.borrow_mut();
+        if i.cards.is_empty() {
+            return;
+        }
+        let up = if i.cards_closed { vec![] } else { endcards::visible(&i.cards, v.current_time(), v.duration(), v.ended()) };
+        let changed = up != i.cards_up;
+        i.cards_up.clone_from(&up);
+        (up, changed)
+    };
+    if !changed {
+        return;
+    }
+    if up.is_empty() {
+        set_hidden(&layer, true);
+        layer.set_inner_html("");
+        return;
+    }
+    // The picture's box inside the player (object-fit: contain).
+    let (cw, ch) = (s.root.client_width() as f64, s.root.client_height() as f64);
+    let (vw, vh) = (v.video_width() as f64, v.video_height() as f64);
+    let (w, h) = if vw > 0.0 && vh > 0.0 && cw > 0.0 && ch > 0.0 { if cw / ch > vw / vh { (ch * vw / vh, ch) } else { (cw, cw * vh / vw) } } else { (cw, ch) };
+    let _ = layer.set_attribute("style", &format!("left:{}px;top:{}px;width:{w}px;height:{h}px", (cw - w) / 2.0, (ch - h) / 2.0));
+    let i = s.inner.borrow();
+    let cards: String = up
+        .iter()
+        .filter_map(|k| i.cards.get(*k))
+        .map(|c| {
+            let (href, ext) = match c.post_id {
+                Some(p) => (format!("/media/{p}"), ""),
+                None => (c.url.clone(), r#" target="_blank" rel="noopener""#),
+            };
+            let img = if c.image.is_empty() { String::new() } else { format!(r#"<img src="{}" alt="" loading="lazy" referrerpolicy="no-referrer">"#, esc(&c.image)) };
+            let badge = match (c.kind.as_str(), c.post_id.is_some()) {
+                (_, true) => "On Nyxframe",
+                ("video", _) => "YouTube",
+                ("playlist", _) => "Playlist",
+                ("channel", _) | ("subscribe", _) => "Channel",
+                _ => "Link",
+            };
+            format!(
+                r#"<a class="nyxp-ec {}" href="{}"{ext} style="left:{:.3}%;top:{:.3}%;width:{:.3}%;aspect-ratio:{:.4}">{img}<span class="nyxp-ec-txt"><b>{}</b>{}<em>{badge}</em></span></a>"#,
+                esc(&c.kind),
+                esc(&href),
+                c.left * 100.0,
+                c.top * 100.0,
+                c.width * 100.0,
+                c.aspect,
+                esc(&c.title),
+                if c.subtitle.is_empty() { String::new() } else { format!("<small>{}</small>", esc(&c.subtitle)) },
+            )
+        })
+        .collect();
+    drop(i);
+    layer.set_inner_html(&format!(r#"{cards}<button type="button" class="nyxp-ec-close" aria-label="Hide end cards">✕</button>"#));
+    set_hidden(&layer, false);
+    if let Some(b) = qin(&layer, ".nyxp-ec-close") {
+        let st = s.clone();
+        on(&b, "click", move |e| {
+            e.stop_propagation();
+            st.inner.borrow_mut().cards_closed = true;
+            end_cards(&st);
+        });
+    }
+    for a in qall_in(&layer, ".nyxp-ec") {
+        // Don't let the player's click-to-pause see these.
+        on(&a, "click", |e| e.stop_propagation());
+    }
+}
+
 fn tick(s: &Rc<State>) {
+    end_cards(s);
     let v = &s.video;
     let t = v.current_time();
     let d = v.duration();

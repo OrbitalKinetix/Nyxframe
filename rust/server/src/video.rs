@@ -871,15 +871,35 @@ fn read_lines(path: &str) -> Option<Vec<f64>> {
     (!v.is_empty()).then_some(v)
 }
 
-/// The stream copy's plan from the source's video packets (one ffprobe pass,
-/// no decoding; runs in the background while the copy starts).
-async fn plan_original(dir: String, src: String) {
-    let out = tokio::process::Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time,flags", "-of", "csv=p=0"])
-        .arg(&src)
+/// The stream copy's keyframe scan, kept per source beside its other extras:
+/// one ffprobe pass over the whole file (on the USB disks that is minutes
+/// for a long video), so it's done once -- right after upload, or by the
+/// `keyframe_backfill` job -- never while someone waits for a playlist.
+const SOURCE_CUTS: &str = "keyframes.cuts";
+const SOURCE_PLAN: &str = "keyframes.plan";
+
+fn source_cut_files(app: &App, id: i64, item: &Value) -> (String, String) {
+    let d = extras_dir(app, id, &digest_seed(id, item));
+    (format!("{d}/{SOURCE_CUTS}"), format!("{d}/{SOURCE_PLAN}"))
+}
+
+/// The source's (cuts, plan) if it was scanned before.
+pub fn source_cuts(app: &App, id: i64, item: &Value) -> Option<(Vec<f64>, Vec<f64>)> {
+    let (c, p) = source_cut_files(app, id, item);
+    Some((read_lines(&c)?, read_lines(&p)?))
+}
+
+/// One ffprobe pass over the source's video packets (no decoding, idle IO
+/// priority): (cuts, plan). None if it can't be read or has < 2 segments.
+async fn scan_keyframes(src: &str, limit_secs: u64) -> Option<(Vec<f64>, Vec<f64>)> {
+    let out = tokio::process::Command::new("ionice")
+        .args(["-c3", "nice", "-n", "15", "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time,flags", "-of", "csv=p=0"])
+        .arg(src)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    let Ok(Ok(o)) = tokio::time::timeout(std::time::Duration::from_secs(600), out).await else { return };
+    let o = tokio::time::timeout(std::time::Duration::from_secs(limit_secs), out).await.ok()?.ok()?;
     let text = String::from_utf8_lossy(&o.stdout);
     let mut packets = vec![];
     let mut frame = 0.0;
@@ -892,12 +912,62 @@ async fn plan_original(dir: String, src: String) {
         packets.push((pts, f.iter().skip(2).any(|x| x.contains('K'))));
     }
     let (cuts, _, end) = keyframe_cuts(&packets, frame);
-    if cuts.len() < 2 {
-        return;
+    (cuts.len() >= 2).then(|| {
+        let plan = durations_from_cuts(&cuts, end);
+        (cuts, plan)
+    })
+}
+
+/// Scans the source once and keeps the result. True when it scanned now.
+pub async fn ensure_source_cuts(app: &App, id: i64, item: &Value) -> bool {
+    if source_cuts(app, id, item).is_some() {
+        return false;
     }
-    crate::util::blocking(|| {
+    let Some(src) = crate::serve::source_path(app, item) else { return false };
+    let (c, p) = source_cut_files(app, id, item);
+    match scan_keyframes(&src, 1800).await {
+        Some((cuts, plan)) => {
+            crate::util::blocking(move || {
+                if let Some(d) = Path::new(&c).parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                write_lines(&c, &cuts);
+                write_lines(&p, &plan);
+            });
+            true
+        }
+        None => {
+            // Unreadable / no keyframes: mark it so the job moves on (the
+            // copy's own scan still runs when someone plays it).
+            crate::util::blocking(move || {
+                if let Some(d) = Path::new(&p).parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(format!("{p}.none"), "");
+            });
+            true
+        }
+    }
+}
+
+/// Whether the backfill already looked at this source (scanned or not scannable).
+pub fn source_cuts_known(app: &App, id: i64, item: &Value) -> bool {
+    let (_, p) = source_cut_files(app, id, item);
+    Path::new(&p).is_file() || Path::new(&format!("{p}.none")).is_file()
+}
+
+/// The stream copy's plan: the kept scan if there is one (instant), else
+/// a scan now (in the background while the copy starts), kept for next time.
+async fn plan_original(dir: String, src: String, kept: (String, String)) {
+    let Some((cuts, plan)) = scan_keyframes(&src, 1800).await else { return };
+    crate::util::blocking(move || {
         write_lines(&format!("{dir}/{CUTS}"), &cuts);
-        write_lines(&format!("{dir}/{PLAN}"), &durations_from_cuts(&cuts, end));
+        write_lines(&format!("{dir}/{PLAN}"), &plan);
+        if let Some(d) = Path::new(&kept.0).parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        write_lines(&kept.0, &cuts);
+        write_lines(&kept.1, &plan);
     });
 }
 
@@ -1080,7 +1150,18 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         }
     }
     if quality == "original" && !exists(&format!("{dir}/{PLAN}")) {
-        tokio::spawn(plan_original(dir.clone(), src.clone()));
+        match source_cuts(app, id, item) {
+            Some((cuts, plan)) => {
+                let d2 = dir.clone();
+                crate::util::blocking(move || {
+                    write_lines(&format!("{d2}/{CUTS}"), &cuts);
+                    write_lines(&format!("{d2}/{PLAN}"), &plan);
+                });
+            }
+            None => {
+                tokio::spawn(plan_original(dir.clone(), src.clone(), source_cut_files(app, id, item)));
+            }
+        }
     }
     // Restart mid-video: the segment a player asked for is far ahead of (or
     // behind) what is encoded. Stream copies need the keyframe cuts for that.

@@ -12,6 +12,7 @@ mod auth;
 mod cleanup;
 mod community;
 mod external_comments;
+mod endcards;
 mod config;
 mod db;
 mod discord;

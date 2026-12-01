@@ -162,14 +162,59 @@ async fn load_music() -> Result<(), ApiErr> {
             )
         })
         .collect();
+    // Link imports: what's downloading, converting, done, or why it failed.
+    let imports = arr(&d["imports"]);
+    let busy = imports.iter().any(|j| matches!(s(j, "state"), "queued" | "listing" | "downloading" | "converting")) || tracks.iter().any(|t| truthy(&t["processing"]));
+    let imp_rows: String = imports
+        .iter()
+        .map(|j| {
+            let st = s(j, "state");
+            let label = match st {
+                "queued" => "Waiting",
+                "listing" => "Reading playlist",
+                "downloading" => "Downloading",
+                "converting" => "Converting",
+                "done" => "Added",
+                _ => "Failed",
+            };
+            let name = if s(j, "title").is_empty() { s(j, "url") } else { s(j, "title") };
+            let why = if st == "failed" { format!(r#" <span class="dim">— {}</span>"#, esc(s(j, "error"))) } else { String::new() };
+            format!(r#"<div class="mimport {}"><span class="pill{}">{label}</span> <a href="{}" target="_blank" rel="noopener">{}</a>{why}</div>"#, esc(st), if st == "failed" { " bad" } else if st == "done" { " good" } else { "" }, esc(s(j, "url")), esc(name))
+        })
+        .collect();
+    let imp_html = if imp_rows.is_empty() { String::new() } else { format!(r#"<h3>Imports</h3><p class="dim">Links up to 4 hours long; long mixes take a few minutes to download and level.</p><div class="mimports">{imp_rows}</div>"#) };
+    if busy {
+        poll_music();
+    }
     bx.set_inner_html(&format!(
-        r#"<h3>Stations</h3><p class="dim">Listeners pick a station in the player; "Night" plays on its own from 22:00 for anyone on Auto.</p><div class="mstations">{st_rows}</div>
+        r#"{imp_html}<h3>Stations</h3><p class="dim">Listeners pick a station in the player; "Night" plays on its own from 22:00 for anyone on Auto.</p><div class="mstations">{st_rows}</div>
         <h3>Tracks <span class="dim">{} of {}</span></h3><p class="dim">Every track is converted to AAC and levelled to -16 LUFS, so none is louder than the next. Trims and volume apply right away; no re-conversion.</p><div class="mtracks">{}</div>"#,
         tracks.len(),
         id(&d, "max_tracks"),
         if rows.is_empty() { r#"<div class="empty small">No tracks yet.</div>"#.to_string() } else { rows }
     ));
     Ok(())
+}
+
+thread_local! {
+    static MUSIC_POLL_AT: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// Refreshes Admin > Music every 4 s while imports or conversions run
+/// (one timer at a time; page timers stop on navigation).
+fn poll_music() {
+    let now = js_sys::Date::now();
+    if now - MUSIC_POLL_AT.with(Cell::get) < 3500.0 {
+        return;
+    }
+    MUSIC_POLL_AT.with(|c| c.set(now));
+    after(4000, || {
+        if q("#admin-music").is_some() {
+            spawn(async {
+                let _ = load_music().await;
+            });
+        }
+    });
 }
 
 /// Saves one track row from its inputs.
@@ -744,6 +789,7 @@ pub fn start() {
         on(&mf, "change", move |_| {
             let Some(file) = m2.files().and_then(|l| l.get(0)) else { return };
             guard(async move {
+                toast_kind(&format!("Uploading {}…", file.name()), "");
                 let fd = web_sys::FormData::new().map_err(|_| ApiErr::from("form"))?;
                 let _ = fd.append_with_blob("file", &file);
                 let name = file.name();

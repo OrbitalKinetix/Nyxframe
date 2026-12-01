@@ -543,6 +543,7 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     media::write_extra_categories(&app.db, media_id, &extra_cats).await;
     // A YouTube source: bring its comments over in the background.
     crate::external_comments::queue(&req.app, media_id, youtube.clone());
+    crate::endcards::queue(&req.app, media_id, youtube.clone());
     if kind == "video" {
         if let Some(p) = mf::legacy_upload_path(&app.settings.uploads_dir, &stored.storage_path) {
             if let Some(c) = crate::video::probe_codecs(&p).await {
@@ -565,7 +566,12 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         tokio::spawn(async move { crate::jobs::warm_image_renditions(&appref, &r, 15).await });
     } else {
         let r = raw.clone();
-        tokio::spawn(async move { crate::serve::prewarm_video_thumb(&appref, media_id, &r).await });
+        tokio::spawn(async move {
+            crate::serve::prewarm_video_thumb(&appref, media_id, &r).await;
+            // The keyframe scan while the file is still in the page cache:
+            // its full playlist is ready the moment anyone presses play.
+            crate::video::ensure_source_cuts(&appref, media_id, &r).await;
+        });
     }
     // notify=false: a background import of older videos (a playlist's
     // backlog) posts quietly.
