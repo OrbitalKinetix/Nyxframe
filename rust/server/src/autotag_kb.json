@@ -7,7 +7,8 @@
    "a": [
     "markiplier",
     "markiplier gaming",
-    "markiplier games"
+    "markiplier games",
+    "markimoo"
    ]
   },
   {
@@ -2912,6 +2913,367 @@
    "i": [
     "visual-novel"
    ]
+  },
+  {
+   "t": "new-super-mario-bros-wii",
+   "k": "game",
+   "a": [
+    "new super mario bros wii",
+    "nsmbw",
+    "newer super mario bros wii",
+    "mario bros wii",
+    "super mario bros wii"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "new-super-mario-bros-u",
+   "k": "game",
+   "a": [
+    "new super mario bros u",
+    "new super luigi u",
+    "nsmbu",
+    "new super mario bros u deluxe"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "new-super-mario-bros",
+   "k": "series",
+   "a": [
+    "new super mario bros",
+    "nsmb",
+    "nsmbds",
+    "new super mario bros ds",
+    "new super mario bros 2",
+    "newer super mario bros ds"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "mario-kart",
+   "k": "game",
+   "a": [
+    "mario kart",
+    "mario kart wii",
+    "mario kart 8",
+    "mario kart 8 deluxe",
+    "mario kart ds",
+    "mario kart world",
+    "mkwii",
+    "mk8",
+    "mk8dx"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "mario-party",
+   "k": "game",
+   "a": [
+    "mario party",
+    "super mario party",
+    "mario party jamboree",
+    "super mario party jamboree"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "super-mario-maker",
+   "k": "game",
+   "a": [
+    "super mario maker",
+    "mario maker",
+    "mario maker 2",
+    "super mario maker 2"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "super-mario-bros-wonder",
+   "k": "game",
+   "a": [
+    "super mario bros wonder",
+    "mario wonder",
+    "super mario wonder"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "luigis-mansion",
+   "k": "game",
+   "a": [
+    "luigis mansion",
+    "luigis mansion 2",
+    "luigis mansion 3",
+    "luigis mansion 2 hd"
+   ],
+   "i": [
+    "mario"
+   ]
+  },
+  {
+   "t": "wii-sports",
+   "k": "game",
+   "a": [
+    "wii sports",
+    "wii sports resort",
+    "wii sports boxing"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "donkey-kong-bananza",
+   "k": "game",
+   "a": [
+    "donkey kong bananza"
+   ],
+   "i": [
+    "donkey-kong"
+   ]
+  },
+  {
+   "t": "breath-of-the-wild",
+   "k": "game",
+   "a": [
+    "breath of the wild",
+    "botw"
+   ],
+   "i": [
+    "the-legend-of-zelda"
+   ]
+  },
+  {
+   "t": "hyrule-warriors",
+   "k": "game",
+   "a": [
+    "hyrule warriors",
+    "age of calamity"
+   ],
+   "i": [
+    "the-legend-of-zelda"
+   ]
+  },
+  {
+   "t": "nintendo-direct",
+   "k": "event",
+   "a": [
+    "nintendo direct",
+    "nintendo directs",
+    "nintendo switch direct",
+    "nintendo switch directs",
+    "e3 direct",
+    "nintendos direct",
+    "direct"
+   ],
+   "i": [
+    "nintendo"
+   ],
+   "c": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "jailbreak",
+   "k": "topic",
+   "a": [
+    "jailbreak",
+    "jailbreaks",
+    "jailbroken",
+    "jailbreaking",
+    "custom firmware",
+    "cfw",
+    "homebrew",
+    "jtag",
+    "rgh"
+   ]
+  },
+  {
+   "t": "sonic-adventure",
+   "k": "game",
+   "a": [
+    "sonic adventure",
+    "sonic adventure 2",
+    "sa2"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "sonic-06",
+   "k": "game",
+   "a": [
+    "sonic 06",
+    "sonic 2006",
+    "sonic the hedgehog 2006"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "food",
+   "k": "topic",
+   "a": [
+    "food",
+    "cooking",
+    "cook",
+    "eat",
+    "eating",
+    "mukbang",
+    "recipe",
+    "snack",
+    "snacks",
+    "flavor",
+    "flavors",
+    "taste test",
+    "baking",
+    "cake",
+    "candy",
+    "pancake",
+    "pancakes",
+    "pizza",
+    "pizzas",
+    "creme brulee",
+    "pretzel",
+    "pretzels",
+    "pie",
+    "pies",
+    "cereal",
+    "burger",
+    "burgers",
+    "hamburger",
+    "cookies",
+    "chocolate",
+    "ice cream",
+    "sushi",
+    "soup",
+    "bread",
+    "pasta",
+    "taco",
+    "tacos",
+    "sandwich",
+    "sandwiches",
+    "cupcake",
+    "cupcakes",
+    "donut",
+    "donuts",
+    "doughnut",
+    "cheese",
+    "coffee",
+    "soda",
+    "fries",
+    "noodles",
+    "ramen",
+    "dessert",
+    "desserts",
+    "breakfast",
+    "dinner",
+    "sour patch kids",
+    "gummy",
+    "gummies",
+    "cakes",
+    "cheesecake",
+    "brownies",
+    "waffles",
+    "popcorn"
+   ]
+  },
+  {
+   "t": "sakura-angels",
+   "k": "game",
+   "a": [
+    "sakura angels"
+   ],
+   "i": [
+    "visual-novel"
+   ]
+  },
+  {
+   "t": "sakura-swim-club",
+   "k": "game",
+   "a": [
+    "sakura swim club"
+   ],
+   "i": [
+    "visual-novel"
+   ]
+  },
+  {
+   "t": "playstation-4",
+   "k": "platform",
+   "a": [
+    "ps4",
+    "playstation 4"
+   ],
+   "i": [
+    "playstation"
+   ]
+  },
+  {
+   "t": "playstation-3",
+   "k": "platform",
+   "a": [
+    "ps3",
+    "playstation 3"
+   ],
+   "i": [
+    "playstation"
+   ]
+  },
+  {
+   "t": "xbox",
+   "k": "platform",
+   "a": [
+    "xbox",
+    "xbox 360",
+    "xbox one",
+    "xbox series x"
+   ]
+  },
+  {
+   "t": "horror",
+   "k": "genre",
+   "a": [
+    "horror",
+    "horror movie",
+    "horror games"
+   ]
+  },
+  {
+   "t": "catgirl",
+   "k": "genre",
+   "a": [
+    "catgirl",
+    "catgirls",
+    "cat girl",
+    "cat girls",
+    "nekomimi"
+   ]
+  },
+  {
+   "t": "comedy",
+   "k": "genre",
+   "a": [
+    "comedy",
+    "comedic"
+   ]
   }
  ],
  "formats": [
@@ -3032,7 +3394,10 @@
    "t": "mods",
    "a": [
     "mod",
-    "mods"
+    "mods",
+    "rom hack",
+    "romhack",
+    "randomizer"
    ]
   },
   {
@@ -3075,7 +3440,10 @@
   {
    "t": "challenge",
    "a": [
-    "challenge"
+    "challenge",
+    "video ends",
+    "the video ends",
+    "nuzlocke"
    ]
   },
   {
@@ -3108,6 +3476,13 @@
   "music",
   "shorts",
   "art",
-  "fan art"
+  "fan art",
+  "entertainment",
+  "general",
+  "miscellaneous",
+  "uploads",
+  "vlogs",
+  "random",
+  "everything else"
  ]
 }

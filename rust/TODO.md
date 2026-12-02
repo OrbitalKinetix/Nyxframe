@@ -23,8 +23,24 @@
       now pass YouTube tags, channel and playlist name (`source_tags_json`, `source_channel`, `source_playlist`).
 - [x] Backfill (`autotag_backfill` job, at start + every 6 h): tagged all 393 posts that had no tags; posts
       with any tag are never changed (e.g. 6671-6675 keep the playlist-wide `Food` tag).
-- [ ] Mankaroy: all 312 of its videos sit in the subcategory "New Super Mario Bros Wii", so every one carries
-      that tag (Cooking Mama too). Re-file them and the tags follow on the next upload/edit.
+- [x] Playlist placement (`autotag::PlaylistMenu`): a playlist's subcategories and tags were put on every video
+      (each Mankaroy video was in all 9 subcategories, every MODDED WARFARE post in all 4, "Food" on every
+      Markiplier Makes video). They're now a menu: games / platforms / topics / formats (and multi-word names)
+      go only on the videos whose title or YouTube keywords name them (KB aliases count: "MKWii" = Mario Kart,
+      "video ends" = Challenges, "rom hack" = Mods, "Pancakes" = food); cast / co-host names, genres, creators,
+      names of the playlist itself, and names no title mentions stay on all; buckets ("Entertainment",
+      "Other") only get videos nothing else matched. `playlists::form_for` sends `candidate_subcategory_names_json`,
+      `candidate_tags`, `playlist_import_id`; `upload::finalize` picks per video against all the playlist's titles.
+- [x] Re-placed and re-tagged all 2,102 existing playlist posts (2026-12-02): offline Rust run
+      (`autotag::tests::placement_dry_run`, NYX_PLACEMENT_OUT) + one SQL transaction. Mankaroy now: 225
+      Entertainment, 27 NSMBW, 25 Challenges, 17 Mario Kart, 6 Wii Sports, 6 Mods, 3 Luigi's Mansion, 2 DK
+      Bananza, 1 Directs. MODDED WARFARE: PS5 only on PS5 videos, Jailbreak News only on news. Tags lowercase,
+      stale ones that just spelled out the old placement dropped, "markimoo"/"mark" gone, people's own tags kept.
+      Backups: tables `backup_20261202_media_tags_subs`, `backup_20261202_media_item_subcategories` (drop after
+      a week if nobody complains).
+- [ ] Extra categories from a playlist (MODDED WARFARE's "PS5 Piracy", "Console Jailbreaks") are still put on
+      every video, and they feed tags (`ps5-piracy` on PS4 posts). Same menu treatment if wanted.
+- [ ] 2 posts now have no subcategory (e.g. SnapCube "Sonic Destruction": none of its 4 game subcategories fit).
 - [ ] Grow `autotag_kb.json` as new franchises show up (add aliases + `i` implications + `c` context).
 
 

@@ -456,6 +456,30 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     if ids.is_empty() && names_raw.is_empty() && confident {
         names_raw.extend(analysis.as_ref().unwrap().subcategory_names.iter().map(|n| json!(n)));
     }
+    // A playlist import's subcategories and tags: only the ones that fit
+    // this video (autotag::PlaylistMenu), judged against all the playlist's titles.
+    let source_tags: Vec<String> = plain_json_list(form.get("source_tags_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    let menu_subs: Vec<String> = plain_json_list(form.get("candidate_subcategory_names_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).filter(|s| !s.trim().is_empty()).collect();
+    let menu_tags: Vec<String> = form.get("candidate_tags").map(|t| t.split([',', '\n']).map(|x| x.trim().trim_start_matches('#').to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let mut picked_tags: Vec<String> = vec![];
+    if !menu_subs.is_empty() || !menu_tags.is_empty() {
+        let titles: Vec<String> = match form.get("playlist_import_id").and_then(|v| v.trim().parse::<i64>().ok()) {
+            Some(pid) => app.db.all("SELECT title FROM playlist_import_items WHERE import_id=$1 AND title IS NOT NULL", &[pid.into()]).await.iter().filter_map(|r| r.s("title")).collect(),
+            None => vec![],
+        };
+        let context: Vec<String> = [form.get("source_playlist"), form.get("source_channel"), form.get("category_name")].into_iter().flatten().cloned().collect();
+        // Every title is matched against every name: CPU work, off the runtime.
+        let (title_c, st) = (title.clone(), source_tags.clone());
+        let (s, t) = tokio::task::spawn_blocking(move || {
+            let menu = crate::autotag::PlaylistMenu { context: &context, titles: &titles };
+            let v = crate::autotag::VideoText { title: &title_c, source_tags: &st };
+            (menu.subcategories(&menu_subs, &v), menu.tags(&menu_tags, &v))
+        })
+        .await
+        .unwrap_or_default();
+        names_raw.extend(s.into_iter().map(|n| json!(n)));
+        picked_tags = t;
+    }
     if let Some(e) = placement_names_error(&app, form).await {
         return err(400, &e);
     }
@@ -485,15 +509,16 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
             }
         }
         let sub_names: Vec<String> = if subs.is_empty() { vec![] } else { app.db.all("SELECT name FROM subcategories WHERE id = ANY($1)", &[P::IntArray(subs.clone())]).await.iter().filter_map(|r| r.s("name")).collect() };
-        let source_tags: Vec<String> = plain_json_list(form.get("source_tags_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         let learned = crate::autotag::learned(&app).await;
         let max = app.settings.max_tags_per_upload.max(1) as usize;
+        let mut user = tags_hint.clone();
+        user.extend(picked_tags.iter().cloned());
         let auto = crate::autotag::generate(
             &crate::autotag::Input {
                 title: &title,
                 description: description.as_deref().unwrap_or(""),
                 filename,
-                user_tags: &tags_hint,
+                user_tags: &user,
                 categories: &cat_names,
                 subcategories: &sub_names,
                 source_tags: &source_tags,
@@ -503,7 +528,7 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
             &learned,
             max,
         );
-        crate::autotag::merge(&tags_hint, &auto, &tags, max, app.settings.max_tag_length)
+        crate::autotag::merge(&user, &auto, &tags, max, app.settings.max_tag_length)
     };
     stage(Stage::Stage("fingerprinting"));
     let (sha, fp) = pre.await.unwrap_or((None, None));

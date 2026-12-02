@@ -159,8 +159,6 @@ enum Field {
 
 struct Hit {
     tag: String,
-    /// Named in the title (or file name) itself.
-    titled: bool,
     rank: u8,
     order: usize,
     needs: Vec<String>,
@@ -225,7 +223,7 @@ pub fn generate(input: &Input, learned: &[Learned], max: usize) -> Vec<String> {
                         continue;
                     }
                     order += 1;
-                    hits.push(Hit { tag: e.t.clone(), titled: field == Field::Title, rank: rank_of(&e.k), order, needs, implies: e.i.clone() });
+                    hits.push(Hit { tag: e.t.clone(), rank: rank_of(&e.k), order, needs, implies: e.i.clone() });
                     found = true;
                 }
             }
@@ -240,7 +238,7 @@ pub fn generate(input: &Input, learned: &[Learned], max: usize) -> Vec<String> {
                     };
                     if ok {
                         order += 1;
-                        hits.push(Hit { tag: l.tag.clone(), titled: field == Field::Title, rank: rank_of("learned"), order, needs: vec![], implies: vec![] });
+                        hits.push(Hit { tag: l.tag.clone(), rank: rank_of("learned"), order, needs: vec![], implies: vec![] });
                         found = true;
                     }
                 }
@@ -344,7 +342,9 @@ pub fn generate(input: &Input, learned: &[Learned], max: usize) -> Vec<String> {
     }
     // A let's play names its game: a known game / franchise anywhere, or one
     // of the site's own names in the title itself.
-    let named_game = accepted.iter().map(|&n| &hits[n]).any(|h| kb.by_tag.get(&h.tag).is_some_and(|&i| matches!(kb.entities[i].k.as_str(), "game" | "franchise" | "series")) || (h.titled && h.rank == rank_of("learned")));
+    // A let's play names a known game: the site's own names are as often a
+    // show or a reading series ("Your Human and You - Chapter 3 - Part 1").
+    let named_game = accepted.iter().map(|&n| &hits[n]).any(|h| kb.by_tag.get(&h.tag).is_some_and(|&i| matches!(kb.entities[i].k.as_str(), "game" | "franchise" | "series")));
     // "Episode 3" is as often a show as a let's play: only with a known game.
     let known_game = accepted.iter().any(|&n| kb.by_tag.get(&hits[n].tag).is_some_and(|&i| kb.entities[i].k == "game"));
     tags.extend(formats(input, named_game, known_game, &user).into_iter().take(2));
@@ -392,7 +392,10 @@ fn formats(input: &Input, named_game: bool, known_game: bool, user: &HashSet<Str
         || words.windows(2).any(|w| matches!(w[0], "part" | "pt" | "ep" | "day" | "night") && w[1].chars().all(|c| c.is_ascii_digit()));
     let episode = words.windows(2).any(|w| w[0] == "episode" && w[1].chars().all(|c| c.is_ascii_digit()));
     let tutorial = ["tutorial", "how to", "guide", "setup", "update"].iter().any(|w| norm.contains(w));
-    if ((numbered && named_game) || (episode && known_game)) && !tutorial {
+    // Numbered fan animations, dubs and readings aren't anyone playing a game.
+    let not_play = ["animation", "animated", "reanimated", "fandub", "fandubs", "dub", "dubbed", "parody", "parodies", "ai generated", "ai series", "sfm", "fanfic", "reading", "music video", "comedy", "skit"];
+    let not_play = not_play.iter().any(|w| has_phrase(&norm, w)) || user.iter().any(|u| not_play.iter().any(|w| has_phrase(&normalize(&u.replace('-', " ")), w)));
+    if ((numbered && named_game) || (episode && known_game)) && !tutorial && !not_play {
         out.insert(0, "lets-play".into());
     }
     if input.source_tags.iter().any(|t| t.eq_ignore_ascii_case("shorts") || t.eq_ignore_ascii_case("#shorts")) {
@@ -420,6 +423,268 @@ pub fn merge(user: &[String], auto: &[String], extra: &[String], max: usize, max
     out
 }
 
+// ---- playlist placement -------------------------------------------------------------------------------
+//
+// A playlist import lists subcategories and tags for its videos. Before
+// 2026-12-02 every video got all of them (a Mankaroy "New Super Luigi U"
+// video sat in Mario Kart, Wii Sports and Luigi's Mansion). They are a menu:
+// - specific entries (a game, character, platform, topic or format that some
+//   of the playlist's videos name and others don't) go only on the videos
+//   that name them;
+// - whole-playlist entries (themes and people: "Noble", "Catgirls", "Horror",
+//   anything naming the playlist / channel / category itself, or that no
+//   title or every title names) stay on every video;
+// - catch-all buckets ("Entertainment", "Other") only get the videos no
+//   specific entry matched.
+
+/// Lowercase words with a plural / possessive "s" taken off ("Wii's" = "wii",
+/// "Challenges" = "challenge", "Bros" = "bro"), so either form matches.
+pub fn singular_words(s: &str) -> String {
+    normalize(&s.replace(['-', '_'], " ")).split(' ').filter(|w| !w.is_empty()).map(|w| if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") { &w[..w.len() - 1] } else { w }).collect::<Vec<_>>().join(" ")
+}
+
+fn has_phrase(hay: &str, needle: &str) -> bool {
+    !needle.is_empty() && format!(" {hay} ").contains(&format!(" {needle} "))
+}
+
+/// The KB entity a placement name stands for: its own tag, or an alias of
+/// something narrower than a whole franchise ("Mario Kart" = mario-kart,
+/// "Jailbreaks" = jailbreak; "Sonic 06" = sonic-06, not all of Sonic).
+fn entity_for(words: &str) -> Option<&'static Entity> {
+    let kb = &*KB;
+    if words.is_empty() {
+        return None;
+    }
+    if let Some(e) = kb.entities.iter().find(|e| singular_words(&e.t.replace('-', " ")) == words) {
+        return Some(e);
+    }
+    kb.entities.iter().find(|e| !matches!(e.k.as_str(), "franchise" | "company") && e.a.iter().any(|a| singular_words(a) == words) && !(!e.c.is_empty() && !words.contains(' ')))
+}
+
+fn format_for(words: &str) -> Option<String> {
+    let kb = &*KB;
+    kb.formats.iter().find(|(a, t)| singular_words(a) == words || singular_words(&t.replace('-', " ")) == words).map(|(_, t)| t.clone())
+}
+
+/// What one video says about itself, for placement matching.
+pub struct VideoText<'a> {
+    pub title: &'a str,
+    pub source_tags: &'a [String],
+}
+
+/// Whether `name` (a subcategory / tag) is about this video: named in its
+/// title or keywords, or the KB entity / format it stands for is found there.
+pub fn names_video(name: &str, v: &VideoText) -> bool {
+    let words = singular_words(&split_parens(name).into_iter().last().unwrap_or_default());
+    let words = if words.is_empty() { singular_words(name) } else { words };
+    let full = singular_words(name);
+    let texts: Vec<String> = std::iter::once(v.title.to_string()).chain(v.source_tags.iter().take(60).cloned()).map(|t| singular_words(&t)).collect();
+    if texts.iter().any(|t| has_phrase(t, &full) || has_phrase(t, &words)) {
+        return true;
+    }
+    let input = Input { title: v.title, source_tags: v.source_tags, ..Default::default() };
+    if let Some(e) = entity_for(&full).or_else(|| entity_for(&words)) {
+        return generate(&input, &[], 64).contains(&e.t);
+    }
+    if let Some(f) = format_for(&full).or_else(|| format_for(&words)) {
+        let none = HashSet::new();
+        return formats(&input, true, true, &none).contains(&f);
+    }
+    false
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Role {
+    Bucket,
+    Whole,
+    /// Decided by how many of the playlist's titles name it.
+    ByTitles,
+}
+
+fn role(name: &str, context: &[String]) -> Role {
+    let kb = &*KB;
+    let full = singular_words(name);
+    if kb.generic.iter().any(|g| singular_words(g) == full) {
+        return Role::Bucket;
+    }
+    // Names the playlist, channel or category itself.
+    let parts: Vec<String> = split_parens(name).iter().map(|p| singular_words(p)).filter(|p| !p.is_empty()).collect();
+    if context.iter().map(|c| singular_words(c)).any(|c| parts.iter().any(|p| has_phrase(&c, p))) {
+        return Role::Whole;
+    }
+    if let Some(e) = entity_for(&full) {
+        return if matches!(e.k.as_str(), "genre" | "company" | "creator") { Role::Whole } else { Role::ByTitles };
+    }
+    if format_for(&full).is_some() || full.contains(' ') {
+        return Role::ByTitles;
+    }
+    // One word nothing knows: a co-host or a cast member ("Noble", "Joker",
+    // "Palutena"), there for the whole playlist even if a title names them.
+    Role::Whole
+}
+
+/// A KB character / group: in a whole story even when few titles name it.
+fn cast_member(name: &str) -> bool {
+    entity_for(&singular_words(name)).is_some_and(|e| matches!(e.k.as_str(), "character" | "group"))
+}
+
+/// A ByTitles name that no title names: a story-wide cast member or a theme
+/// stays on every video; a game, event, platform, topic or format that never
+/// shows up fits none of them.
+fn unnamed_is_whole(name: &str) -> bool {
+    let full = singular_words(name);
+    if format_for(&full).is_some() {
+        return false;
+    }
+    match entity_for(&full) {
+        Some(e) => matches!(e.k.as_str(), "character" | "group" | "series" | "song"),
+        None => true,
+    }
+}
+
+/// A playlist's settings and the titles of all its videos.
+pub struct PlaylistMenu<'a> {
+    /// The playlist's title, its channel and its main category (not the extra
+    /// categories: "PS5 Piracy" there doesn't make every video a PS5 one).
+    pub context: &'a [String],
+    pub titles: &'a [String],
+}
+
+impl PlaylistMenu<'_> {
+    /// How many of the playlist's titles name `name`.
+    fn named_by(&self, name: &str) -> usize {
+        self.titles.iter().filter(|t| names_video(name, &VideoText { title: t, source_tags: &[] })).count()
+    }
+
+    fn applies(&self, name: &str, v: &VideoText, counts: &mut HashMap<String, usize>) -> Option<bool> {
+        match role(name, self.context) {
+            Role::Bucket => None,
+            Role::Whole => Some(true),
+            Role::ByTitles => {
+                let n = *counts.entry(name.to_string()).or_insert_with(|| self.named_by(name));
+                // A cast member the odd title names ("Mane 6" in 2 of 44
+                // chapters of a pony story) is still in all of it.
+                let cast = (n == 0 && unnamed_is_whole(name)) || (cast_member(name) && n * 4 < self.titles.len());
+                Some(cast || (n > 0 && n >= self.titles.len()) || names_video(name, v))
+            }
+        }
+    }
+
+    /// The subcategories (of `names`, the playlist's list) this video belongs in.
+    pub fn subcategories(&self, names: &[String], v: &VideoText) -> Vec<String> {
+        self.subcategories_cached(names, v, &mut HashMap::new())
+    }
+
+    pub fn subcategories_cached(&self, names: &[String], v: &VideoText, counts: &mut HashMap<String, usize>) -> Vec<String> {
+        if names.len() <= 1 {
+            return names.to_vec();
+        }
+        let (mut specific, mut whole, mut buckets) = (vec![], vec![], vec![]);
+        for n in names {
+            let r = role(n, self.context);
+            match self.applies(n, v, counts) {
+                None => buckets.push(n.clone()),
+                Some(true) if r == Role::Whole => whole.push(n.clone()),
+                Some(true) => {
+                    // A ByTitles name nobody / everybody names counts as whole.
+                    let c = counts.get(n.as_str()).copied().unwrap_or(0);
+                    let cast = (c == 0 && unnamed_is_whole(n)) || (cast_member(n) && c * 4 < self.titles.len());
+                    if cast || c >= self.titles.len() || !names_video(n, v) { whole.push(n.clone()) } else { specific.push(n.clone()) }
+                }
+                Some(false) => {}
+            }
+        }
+        if specific.is_empty() {
+            specific = buckets;
+        }
+        specific.extend(whole);
+        specific
+    }
+
+    /// The playlist's tags that fit this video, in the library's spelling
+    /// where the KB knows the name ("MLP" -> my-little-pony, "Markimoo" ->
+    /// markiplier); a bare prefix of a context name ("Mark") is dropped.
+    pub fn tags(&self, tags: &[String], v: &VideoText) -> Vec<String> {
+        self.tags_cached(tags, v, &mut HashMap::new())
+    }
+
+    pub fn tags_cached(&self, tags: &[String], v: &VideoText, counts: &mut HashMap<String, usize>) -> Vec<String> {
+        let kb = &*KB;
+        let mut out: Vec<String> = vec![];
+        let context_words: Vec<String> = self.context.iter().flat_map(|c| singular_words(c).split(' ').map(str::to_string).collect::<Vec<_>>()).collect();
+        for t in tags {
+            let words = normalize(&t.replace(['-', '_'], " "));
+            if words.is_empty() {
+                continue;
+            }
+            let prefix_junk = !words.contains(' ') && words.len() < 6 && context_words.iter().any(|w| w.len() > words.len() && w.starts_with(&words));
+            if prefix_junk {
+                continue;
+            }
+            // A KB alias that can't mean anything else: the canonical tag.
+            let canon = kb.alias.get(&words).and_then(|ids| (ids.len() == 1).then(|| &kb.entities[ids[0]])).filter(|e| !ambiguous(&words, e)).map(|e| e.t.clone());
+            if self.applies(t, v, counts) == Some(true) {
+                out.push(canon.unwrap_or_else(|| t.to_lowercase()));
+            }
+        }
+        let mut seen = HashSet::new();
+        out.retain(|t| seen.insert(t.to_lowercase()));
+        out
+    }
+}
+
+#[cfg(test)]
+/// A post as it is now (for re-placing / re-tagging).
+pub struct PostNow<'a> {
+    pub title: &'a str,
+    pub description: &'a str,
+    pub filename: &'a str,
+    pub tags: &'a [String],
+    /// Main category first, then the extra ones.
+    pub categories: &'a [String],
+    pub subcategories: &'a [String],
+}
+
+#[cfg(test)]
+fn same(a: &str, b: &str) -> bool {
+    tag_of(a) == tag_of(b)
+}
+
+#[cfg(test)]
+/// The tags this post's last automatic run gave it (to tell them apart from
+/// ones a person added since).
+fn old_auto(p: &PostNow, learned: &[Learned], max: usize) -> Vec<String> {
+    generate(&Input { title: p.title, description: p.description, filename: p.filename, categories: p.categories, subcategories: p.subcategories, ..Default::default() }, learned, max)
+}
+
+#[cfg(test)]
+/// A playlist post's new (subcategories, tags): the menu entries that fit it,
+/// subcategories that aren't from the menu kept, tags a person added kept,
+/// stale automatic ones and menu tags that don't fit dropped, fresh
+/// automatic tags after.
+#[allow(clippy::too_many_arguments)]
+pub fn replan(menu: &PlaylistMenu, menu_subs: &[String], menu_tags: &[String], p: &PostNow, learned: &[Learned], max: usize, max_len: i64, counts: &mut HashMap<String, usize>) -> (Vec<String>, Vec<String>) {
+    let v = VideoText { title: p.title, source_tags: &[] };
+    let mut subs: Vec<String> = if menu_subs.len() > 1 { menu.subcategories_cached(menu_subs, &v, counts) } else { menu_subs.to_vec() };
+    for s in p.subcategories {
+        if !menu_subs.iter().any(|m| same(m, s)) && !subs.iter().any(|x| same(x, s)) {
+            subs.push(s.clone());
+        }
+    }
+    let picked = menu.tags_cached(menu_tags, &v, counts);
+    // Automatic tags from the last run, and ones that just spell out the
+    // post's old placement (every video carried all the menu's names).
+    let mut stale = old_auto(p, learned, max);
+    stale.extend(p.subcategories.iter().chain(p.categories).flat_map(|n| split_parens(n)).map(|n| tag_of(&n)));
+    let kept: Vec<String> = p.tags.iter().filter(|t| !menu_tags.iter().any(|m| same(m, t)) && !stale.iter().any(|a| same(a, t))).cloned().collect();
+    let mut user = picked;
+    user.extend(kept);
+    let auto = generate(&Input { title: p.title, description: p.description, filename: p.filename, user_tags: &user, categories: p.categories, subcategories: &subs, ..Default::default() }, learned, max);
+    // The library's tag style: lowercase (tag search is case-sensitive).
+    let user: Vec<String> = user.iter().map(|t| t.to_lowercase()).collect();
+    (subs, merge(&user, &auto, &[], max, max_len))
+}
+
 // ---- learned vocabulary -----------------------------------------------------------------------------
 
 static LEARNED: LazyLock<Mutex<(Option<std::time::Instant>, Arc<Vec<Learned>>)>> = LazyLock::new(|| Mutex::new((None, Arc::new(vec![]))));
@@ -436,7 +701,8 @@ pub fn learned_from(names: &[String], max_len: usize) -> Vec<Learned> {
             if words.len() < 3 || count > 5 || kb.generic.contains(&words) || kb.alias.contains_key(&words) || words.chars().all(|c| c.is_ascii_digit() || c == ' ') || numbered_name(&words) {
                 continue;
             }
-            let tag = words.replace(' ', "-");
+            // A format's name ("Challenges", "Mods") tags as the format ("challenge").
+            let tag = format_for(&singular_words(&part)).unwrap_or_else(|| words.replace(' ', "-"));
             if tag.len() > max_len || out.iter().any(|l| l.words == words) {
                 continue;
             }
@@ -500,6 +766,106 @@ mod tests {
             let (cats, subs) = (s(&[f.get(1).copied().unwrap_or("")]), s(&[f.get(2).copied().unwrap_or("")]));
             let t = generate(&Input { title: f[0], categories: &cats, subcategories: &subs, ..Default::default() }, &learned, 12);
             println!("{}\n    [{} / {}] now {}\n    -> {}", f[0], cats[0], subs[0], f.get(3).unwrap_or(&""), t.join(", "));
+        }
+    }
+
+    #[test]
+    fn playlist_menu_mankaroy() {
+        let subs = s(&["New Super Mario Bros Wii", "Challenges", "Mods", "Entertainment", "Donkey Kong Bananza", "Mario Kart", "Luigi's Mansion", "Nintendo Switch Directs", "Wii Sports"]);
+        let titles = s(&[
+            "New Super Mario Bros Wii 4 Player Speedrun is DUMB", "New super mario bros wii's best super skill.", "Mario Kart Wii, but the tracks are upside down",
+            "Mario Kart DS, but with a steering wheel", "the koopa dance challenge is actual bullsh*t.", "Thanks for everything.", "F**K WII SPORTS",
+            "I Played Wii Sports Resort For The First Time", "The True End of Donkey Kong Bananza was ELITE.", "Luigi's Mansion 2 HD is pretty damn fun :)",
+            "Was Nintendo's E3 2021 Direct ANY Good?", "The worst Mario rom hack of 2025.", "New super luigi u, but if I die the video ends.", "Cooking Mama is not what I used to remember...",
+            "Saving Every Toad in Modded Mario Bros Wii",
+        ]);
+        let ctx = s(&["Mankaroy", "Mankaroy"]);
+        let m = PlaylistMenu { context: &ctx, titles: &titles };
+        let pick = |t: &str| m.subcategories(&subs, &VideoText { title: t, source_tags: &[] });
+        assert_eq!(pick("New Super Mario Bros Wii 4 Player Speedrun is DUMB"), s(&["New Super Mario Bros Wii"]));
+        assert_eq!(pick("New super mario bros wii's best super skill."), s(&["New Super Mario Bros Wii"]));
+        assert_eq!(pick("Saving Every Toad in Modded Mario Bros Wii"), s(&["New Super Mario Bros Wii"]));
+        assert_eq!(pick("Mario Kart DS, but with a steering wheel"), s(&["Mario Kart"]));
+        assert_eq!(pick("the koopa dance challenge is actual bullsh*t."), s(&["Challenges"]));
+        assert_eq!(pick("New super luigi u, but if I die the video ends."), s(&["Challenges"]));
+        assert_eq!(pick("The worst Mario rom hack of 2025."), s(&["Mods"]));
+        assert_eq!(pick("I Played Wii Sports Resort For The First Time"), s(&["Wii Sports"]));
+        assert_eq!(pick("Luigi's Mansion 2 HD is pretty damn fun :)"), s(&["Luigi's Mansion"]));
+        assert_eq!(pick("The True End of Donkey Kong Bananza was ELITE."), s(&["Donkey Kong Bananza"]));
+        assert_eq!(pick("Was Nintendo's E3 2021 Direct ANY Good?"), s(&["Nintendo Switch Directs"]));
+        let learned = learned_from(&subs, 32);
+        let t = generate(&Input { title: "We failed the WEAKEST Try Not to Laugh challenge", subcategories: &s(&["Challenges"]), ..Default::default() }, &learned, 12);
+        assert!(t.contains(&"challenge".to_string()) && !t.contains(&"challenges".to_string()), "{t:?}");
+        assert_eq!(pick("Thanks for everything."), s(&["Entertainment"]));
+        assert_eq!(pick("Cooking Mama is not what I used to remember..."), s(&["Entertainment"]));
+    }
+
+    #[test]
+    fn playlist_menu_whole_playlist_names_stay() {
+        // Nekopara: Noble (a co-host) and Catgirls describe every video.
+        let titles = s(&["LET'S FLIP OUR SKIRTS FOR MASTER! - Ep 8 - Nekopara", "BATH TIME WITH NEKOS! - Ep 10 - Nekopara", "Chocola's big day - Ep 2"]);
+        let ctx = s(&["Nekopara Vol 0", "Lost Pause", "Nekopara Vol 0"]);
+        let m = PlaylistMenu { context: &ctx, titles: &titles };
+        let got = m.subcategories(&s(&["Noble", "Nekopara", "Catgirls", "Chocola", "Vanilla"]), &VideoText { title: "BATH TIME WITH NEKOS! - Ep 10 - Nekopara", source_tags: &[] });
+        // Cast names stay on every episode, even the ones a title names.
+        assert_eq!(got, s(&["Noble", "Nekopara", "Catgirls", "Chocola", "Vanilla"]));
+        // MODDED WARFARE: PS5 only on PS5 videos; Console Piracy (no title says it) everywhere.
+        let titles = s(&["New etaHEN 1.9b Released for PS5", "How to burn XGD2 and older Xbox 360 games", "PS5 Jailbreak News: Umtx release", "How to Jailbreak the PS3 on 4.90"]);
+        let ctx = s(&["MODDED WARFARE", "MODDED WARFARE"]);
+        let m = PlaylistMenu { context: &ctx, titles: &titles };
+        let subs = s(&["PS5", "Jailbreak News", "Console Piracy"]);
+        assert_eq!(m.subcategories(&subs, &VideoText { title: "How to burn XGD2 and older Xbox 360 games", source_tags: &[] }), s(&["Console Piracy"]));
+        assert_eq!(m.subcategories(&subs, &VideoText { title: "PS5 Jailbreak News: Umtx release", source_tags: &[] }), s(&["PS5", "Jailbreak News", "Console Piracy"]));
+    }
+
+    #[test]
+    fn playlist_tags() {
+        let titles = s(&["Markiplier Makes: NAIL ART", "Markiplier Makes: Cake", "Markiplier Makes: LEGO"]);
+        let ctx = s(&["Markiplier Makes", "Markiplier", "Markiplier"]);
+        let m = PlaylistMenu { context: &ctx, titles: &titles };
+        let tags = s(&["Markiplier", "Markimoo", "Mark", "Food"]);
+        assert_eq!(m.tags(&tags, &VideoText { title: "Markiplier Makes: NAIL ART", source_tags: &[] }), s(&["markiplier"]));
+        assert_eq!(m.tags(&tags, &VideoText { title: "Markiplier Makes: Pancakes", source_tags: &[] }), s(&["markiplier", "food"]));
+        let m3 = PlaylistMenu { context: &s(&["MODDED WARFARE"]), titles: &s(&["PS5 Jailbreak News: Umtx", "Halo 3 Aimbot Trolling (2012)", "PS4 GoldHEN released"]) };
+        assert_eq!(m3.tags(&s(&["PS5", "Jailbreak-News"]), &VideoText { title: "Halo 3 Aimbot Trolling (2012)", source_tags: &[] }), Vec::<String>::new());
+        assert_eq!(m.tags(&tags, &VideoText { title: "Markiplier Makes: Cake", source_tags: &[] }), s(&["markiplier", "food"]));
+        let m2 = PlaylistMenu { context: &s(&["StarlyCookie"]), titles: &s(&["Rarity steals the MASTER EMERALD"]) };
+        assert_eq!(m2.tags(&s(&["MLP", "AI", "Hasbro"]), &VideoText { title: "Rarity steals the MASTER EMERALD", source_tags: &[] }), s(&["my-little-pony", "ai", "hasbro"]));
+    }
+
+    /// Re-places playlist posts exported from the DB (see rust/TODO.md):
+    /// NYX_PLACEMENT_PLAYLISTS=playlists.jsonl ({id, title, cats, subs, tags, titles}),
+    /// NYX_PLACEMENT_SAMPLE=posts.jsonl ({import, id, title, tags, cats, subs}),
+    /// NYX_AUTOTAG_NAMES=names.txt, optional NYX_PLACEMENT_OUT=plan.jsonl ({id, subs, tags});
+    /// cargo test -p nyxframe autotag::tests::placement_dry_run -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn placement_dry_run() {
+        let (Ok(lists), Ok(sample), Ok(names)) = (std::env::var("NYX_PLACEMENT_PLAYLISTS"), std::env::var("NYX_PLACEMENT_SAMPLE"), std::env::var("NYX_AUTOTAG_NAMES")) else { return };
+        let names: Vec<String> = std::fs::read_to_string(names).unwrap().lines().map(str::to_string).collect();
+        let learned = learned_from(&names, 32);
+        let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect() };
+        let lists: HashMap<i64, serde_json::Value> = std::fs::read_to_string(lists).unwrap().lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).map(|v| (v["id"].as_i64().unwrap(), v)).collect();
+        let mut counts: HashMap<i64, HashMap<String, usize>> = HashMap::new();
+        let mut out = String::new();
+        for l in std::fs::read_to_string(sample).unwrap().lines() {
+            let r: serde_json::Value = serde_json::from_str(l).unwrap();
+            let pid = r["import"].as_i64().unwrap_or(0);
+            let p = &lists[&pid];
+            let (pcats, psubs, titles) = (strs(&p["cats"]), strs(&p["subs"]), strs(&p["titles"]));
+            let ptags: Vec<String> = p["tags"].as_str().unwrap_or("").split([',', '\n']).map(|x| x.trim().trim_start_matches('#').to_string()).filter(|x| !x.is_empty()).collect();
+            let ctx: Vec<String> = [p["title"].as_str().unwrap_or("").to_string()].into_iter().chain(pcats.first().cloned()).collect();
+            let menu = PlaylistMenu { context: &ctx, titles: &titles };
+            let (tags, cats, subs) = (strs(&r["tags"]), strs(&r["cats"]), strs(&r["subs"]));
+            let title = r["title"].as_str().unwrap_or("");
+            let post = PostNow { title, description: "", filename: "", tags: &tags, categories: &cats, subcategories: &subs };
+            let (ns, nt) = replan(&menu, &psubs, &ptags, &post, &learned, 12, 32, counts.entry(pid).or_default());
+            println!("{} | {}\n    subs {:?}\n      -> {:?}\n    tags {:?}\n      -> {:?}", r["id"], title, subs, ns, tags, nt);
+            out.push_str(&serde_json::json!({ "id": r["id"], "subs": ns, "tags": nt }).to_string());
+            out.push('\n');
+        }
+        if let Ok(path) = std::env::var("NYX_PLACEMENT_OUT") {
+            std::fs::write(path, out).unwrap();
         }
     }
 
@@ -575,8 +941,8 @@ mod tests {
         // KB names (tattletail, the joy of creation) and generic buckets aren't learned twice.
         assert!(learned.iter().all(|l| l.words != "tattletail" && l.words != "videos"));
         let t = generate(&Input { title: "I \"Eat\" Every Flavor of Takis", subcategories: &s(&["Markiplier Reviews Stuff"]), categories: &s(&["Markiplier"]), ..Default::default() }, &learned, 12);
-        assert_eq!(t, s(&["markiplier", "markiplier-reviews-stuff"]));
-        let learned2 = learned_from(&s(&["Episode 1", "Sakura Angels", "My Little Portal"]), 32);
+        assert_eq!(t, s(&["markiplier", "markiplier-reviews-stuff", "food"]));
+        let learned2 = learned_from(&s(&["Episode 1", "My Little Portal"]), 32);
         assert!(learned2.iter().all(|l| l.words != "episode 1"));
         let t = generate(&Input { title: "My Little Portal: Episode 1 (HD)", ..Default::default() }, &learned2, 12);
         assert!(!t.contains(&"lets-play".to_string()), "{t:?}");

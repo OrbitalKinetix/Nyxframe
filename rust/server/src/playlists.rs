@@ -576,7 +576,12 @@ pub fn form_for(row: &Value, title: &str, video_id: &str) -> crate::upload::Form
     let mut f = crate::upload::Form::new();
     f.insert("title".into(), clean_imported_title(title, &words(&row["title_remove"])));
     f.insert("source_url".into(), video_url(video_id));
-    f.insert("tags".into(), row.s("tags").unwrap_or_default());
+    // The playlist's tags and subcategories are a menu: upload::finalize
+    // gives each video the ones that fit it (autotag::PlaylistMenu).
+    f.insert("candidate_tags".into(), row.s("tags").unwrap_or_default());
+    if let Some(id) = row.i("id") {
+        f.insert("playlist_import_id".into(), id.to_string());
+    }
     f.insert("visibility".into(), row.s("visibility").unwrap_or_else(|| "public".into()));
     f.insert("is_adult".into(), b("is_adult", false));
     f.insert("comments_enabled".into(), b("comments_enabled", true));
@@ -593,7 +598,7 @@ pub fn form_for(row: &Value, title: &str, video_id: &str) -> crate::upload::Form
         f.insert("extra_category_names_json".into(), json!(cats[1..]).to_string());
     }
     if !subs.is_empty() {
-        f.insert("subcategory_names_json".into(), json!(subs).to_string());
+        f.insert("candidate_subcategory_names_json".into(), json!(subs).to_string());
     }
     f
 }
@@ -1477,7 +1482,9 @@ mod tests {
         assert_eq!(f["title"], "A title");
         assert_eq!(f["category_name"], "Music");
         assert_eq!(f["extra_category_names_json"], r#"["Live","Concerts"]"#);
-        assert_eq!(f["subcategory_names_json"], r#"["Pop","2026"]"#);
+        assert_eq!(f["candidate_subcategory_names_json"], r#"["Pop","2026"]"#);
+        assert_eq!(f["candidate_tags"], "a, b");
+        assert!(!f.contains_key("tags") && !f.contains_key("subcategory_names_json"));
         assert_eq!(f["source_url"], "https://www.youtube.com/watch?v=abcdefghijk");
         // The source link is each video's own page, and it parses back to the video.
         assert_eq!(crate::upload::youtube_id(&f["source_url"]).as_deref(), Some("abcdefghijk"));
