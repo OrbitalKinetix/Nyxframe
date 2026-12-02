@@ -299,7 +299,9 @@ pub async fn find_or_create_category(db: &crate::db::Db, name: &str, kind: &str,
         return r.i("id");
     }
     let kind = if ["image", "video", "mixed"].contains(&kind) { kind } else { "mixed" };
-    db.opt("INSERT INTO categories (name, slug, media_kind, created_by) VALUES ($1, $2, $3, $4) RETURNING id", &[name.into(), slug.into(), kind.into(), user_id.into()]).await.and_then(|r| r.i("id"))
+    let id = db.opt("INSERT INTO categories (name, slug, media_kind, created_by) VALUES ($1, $2, $3, $4) RETURNING id", &[name.into(), slug.into(), kind.into(), user_id.into()]).await.and_then(|r| r.i("id"));
+    crate::autotag::refresh();
+    id
 }
 
 async fn find_or_create_subcategory(db: &crate::db::Db, category_id: i64, name: &str, user_id: i64) -> Option<i64> {

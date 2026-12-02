@@ -1,0 +1,3113 @@
+{
+ "_doc": "Auto-tag knowledge base (autotag.rs). t = canonical tag (lowercase, dashes, as the library already spells it); k = kind (creator, series, franchise, game, character, group, song); a = aliases, matched as whole words after normalising (lowercase, apostrophes dropped, punctuation = space); i = tags it implies (booru implications, followed transitively); c = context: the entity only counts when one of these tags is also found (ambiguous names like Foxy, Mira, Shadow).",
+ "entities": [
+  {
+   "t": "markiplier",
+   "k": "creator",
+   "a": [
+    "markiplier",
+    "markiplier gaming",
+    "markiplier games"
+   ]
+  },
+  {
+   "t": "markiplier-makes",
+   "k": "series",
+   "a": [
+    "markiplier makes"
+   ],
+   "i": [
+    "markiplier"
+   ]
+  },
+  {
+   "t": "unus-annus",
+   "k": "series",
+   "a": [
+    "unus annus"
+   ],
+   "i": [
+    "markiplier"
+   ]
+  },
+  {
+   "t": "distractible",
+   "k": "series",
+   "a": [
+    "distractible"
+   ],
+   "i": [
+    "markiplier"
+   ]
+  },
+  {
+   "t": "jacksepticeye",
+   "k": "creator",
+   "a": [
+    "jacksepticeye",
+    "jack septic eye"
+   ]
+  },
+  {
+   "t": "pewdiepie",
+   "k": "creator",
+   "a": [
+    "pewdiepie"
+   ]
+  },
+  {
+   "t": "theradbrad",
+   "k": "creator",
+   "a": [
+    "theradbrad",
+    "the rad brad"
+   ]
+  },
+  {
+   "t": "etika",
+   "k": "creator",
+   "a": [
+    "etika",
+    "etikaworldnetwork",
+    "etika world network"
+   ]
+  },
+  {
+   "t": "coryxkenshin",
+   "k": "creator",
+   "a": [
+    "coryxkenshin"
+   ]
+  },
+  {
+   "t": "dashiegames",
+   "k": "creator",
+   "a": [
+    "dashiegames",
+    "dashiexp"
+   ]
+  },
+  {
+   "t": "game-theory",
+   "k": "creator",
+   "a": [
+    "game theory",
+    "the game theorists",
+    "film theory",
+    "matpat"
+   ]
+  },
+  {
+   "t": "8-bit-ryan",
+   "k": "creator",
+   "a": [
+    "8 bit ryan",
+    "8bitryan"
+   ]
+  },
+  {
+   "t": "funhaus",
+   "k": "creator",
+   "a": [
+    "funhaus"
+   ]
+  },
+  {
+   "t": "lost-pause",
+   "k": "creator",
+   "a": [
+    "lost pause"
+   ]
+  },
+  {
+   "t": "mankaroy",
+   "k": "creator",
+   "a": [
+    "mankaroy"
+   ]
+  },
+  {
+   "t": "seereax",
+   "k": "creator",
+   "a": [
+    "seereax"
+   ]
+  },
+  {
+   "t": "bringus-studios",
+   "k": "creator",
+   "a": [
+    "bringus studios",
+    "bringus"
+   ]
+  },
+  {
+   "t": "balena-productions",
+   "k": "creator",
+   "a": [
+    "balena productions"
+   ]
+  },
+  {
+   "t": "snapcube",
+   "k": "creator",
+   "a": [
+    "snapcube"
+   ]
+  },
+  {
+   "t": "five-nights-at-freddys",
+   "k": "franchise",
+   "a": [
+    "fnaf",
+    "five nights at freddys",
+    "five nights at freddy",
+    "fnaf 1",
+    "fnaf 2",
+    "fnaf 3",
+    "fnaf 4",
+    "fnaf world",
+    "sister location",
+    "freddy fazbears pizzeria simulator",
+    "pizzeria simulator",
+    "ultimate custom night",
+    "fnaf security breach",
+    "fnaf ruin",
+    "fnaf help wanted",
+    "secret of the mimic",
+    "fnaf movie"
+   ],
+   "i": [
+    "scottgames"
+   ]
+  },
+  {
+   "t": "scottgames",
+   "k": "company",
+   "a": [
+    "scottgames",
+    "scott cawthon"
+   ]
+  },
+  {
+   "t": "fnaf-fan-game",
+   "k": "game",
+   "a": [
+    "fnaf fan game",
+    "fnaf fangame"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "the-joy-of-creation",
+   "k": "game",
+   "a": [
+    "the joy of creation",
+    "joy of creation",
+    "tjoc",
+    "tjoc r",
+    "tjoc sm"
+   ],
+   "i": [
+    "fnaf-fan-game",
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "fredinas-nightclub",
+   "k": "game",
+   "a": [
+    "fredinas nightclub",
+    "fredina s nightclub",
+    "fap nights at frennis"
+   ],
+   "i": [
+    "fnaf-fan-game",
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "freddy-fazbear",
+   "k": "character",
+   "a": [
+    "freddy fazbear",
+    "freddy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "golden-freddy",
+   "k": "character",
+   "a": [
+    "golden freddy",
+    "goldenfreddy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "bonnie",
+   "k": "character",
+   "a": [
+    "bonnie",
+    "withered bonnie"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "chica",
+   "k": "character",
+   "a": [
+    "chica",
+    "withered chica"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "foxy",
+   "k": "character",
+   "a": [
+    "foxy",
+    "withered foxy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "springtrap",
+   "k": "character",
+   "a": [
+    "springtrap"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "mangle",
+   "k": "character",
+   "a": [
+    "mangle"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "the-puppet",
+   "k": "character",
+   "a": [
+    "the puppet",
+    "puppet",
+    "marionette",
+    "the marionette"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "toy-freddy",
+   "k": "character",
+   "a": [
+    "toy freddy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "toy-bonnie",
+   "k": "character",
+   "a": [
+    "toy bonnie"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "toy-chica",
+   "k": "character",
+   "a": [
+    "toy chica"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "circus-baby",
+   "k": "character",
+   "a": [
+    "circus baby"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "ennard",
+   "k": "character",
+   "a": [
+    "ennard"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "ballora",
+   "k": "character",
+   "a": [
+    "ballora"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "glamrock-freddy",
+   "k": "character",
+   "a": [
+    "glamrock freddy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "roxanne-wolf",
+   "k": "character",
+   "a": [
+    "roxanne wolf",
+    "roxy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "montgomery-gator",
+   "k": "character",
+   "a": [
+    "montgomery gator",
+    "monty"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "vanny",
+   "k": "character",
+   "a": [
+    "vanny"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ],
+   "c": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "william-afton",
+   "k": "character",
+   "a": [
+    "william afton",
+    "purple guy"
+   ],
+   "i": [
+    "five-nights-at-freddys"
+   ]
+  },
+  {
+   "t": "frenni",
+   "k": "character",
+   "a": [
+    "frenni"
+   ],
+   "i": [
+    "fredinas-nightclub"
+   ]
+  },
+  {
+   "t": "tattletail",
+   "k": "game",
+   "a": [
+    "tattletail",
+    "tattle tail"
+   ],
+   "i": [
+    "horror-game"
+   ]
+  },
+  {
+   "t": "poppy-playtime",
+   "k": "game",
+   "a": [
+    "poppy playtime",
+    "huggy wuggy"
+   ],
+   "i": [
+    "horror-game"
+   ]
+  },
+  {
+   "t": "bendy-and-the-ink-machine",
+   "k": "game",
+   "a": [
+    "bendy and the ink machine",
+    "bendy and the dark revival",
+    "batim"
+   ],
+   "i": [
+    "horror-game"
+   ]
+  },
+  {
+   "t": "hello-neighbor",
+   "k": "game",
+   "a": [
+    "hello neighbor"
+   ],
+   "i": [
+    "horror-game"
+   ]
+  },
+  {
+   "t": "outlast",
+   "k": "game",
+   "a": [
+    "outlast"
+   ],
+   "i": [
+    "horror-game"
+   ]
+  },
+  {
+   "t": "amnesia",
+   "k": "game",
+   "a": [
+    "amnesia the dark descent",
+    "amnesia the bunker",
+    "amnesia rebirth"
+   ],
+   "i": [
+    "horror-game"
+   ]
+  },
+  {
+   "t": "horror-game",
+   "k": "genre",
+   "a": [
+    "horror game",
+    "scary game",
+    "indie horror"
+   ]
+  },
+  {
+   "t": "kpop-demon-hunters",
+   "k": "franchise",
+   "a": [
+    "kpop demon hunters",
+    "k pop demon hunters",
+    "kpopdemonhunters",
+    "kpdh",
+    "k pop demon hunter",
+    "kpop demon hunter"
+   ],
+   "i": [
+    "netflix"
+   ]
+  },
+  {
+   "t": "huntrix",
+   "k": "group",
+   "a": [
+    "huntrix",
+    "huntr x",
+    "huntrx"
+   ],
+   "i": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "saja-boys",
+   "k": "group",
+   "a": [
+    "saja boys",
+    "saja boy"
+   ],
+   "i": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "rumi",
+   "k": "character",
+   "a": [
+    "rumi"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "mira",
+   "k": "character",
+   "a": [
+    "mira"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "zoey",
+   "k": "character",
+   "a": [
+    "zoey"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "jinu",
+   "k": "character",
+   "a": [
+    "jinu"
+   ],
+   "i": [
+    "saja-boys"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "abby-kpop-demon-hunters",
+   "k": "character",
+   "a": [
+    "abby"
+   ],
+   "i": [
+    "saja-boys"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "baby-kpop-demon-hunters",
+   "k": "character",
+   "a": [
+    "baby saja"
+   ],
+   "i": [
+    "saja-boys"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "gwi-ma",
+   "k": "character",
+   "a": [
+    "gwi ma",
+    "gwima"
+   ],
+   "i": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "celine-kpop-demon-hunters",
+   "k": "character",
+   "a": [
+    "celine"
+   ],
+   "i": [
+    "kpop-demon-hunters"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "golden-kpop-demon-hunters",
+   "k": "song",
+   "a": [
+    "golden"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "soda-pop",
+   "k": "song",
+   "a": [
+    "soda pop"
+   ],
+   "i": [
+    "saja-boys"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "your-idol",
+   "k": "song",
+   "a": [
+    "your idol"
+   ],
+   "i": [
+    "saja-boys"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "how-its-done",
+   "k": "song",
+   "a": [
+    "how its done"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "takedown",
+   "k": "song",
+   "a": [
+    "takedown"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "what-it-sounds-like",
+   "k": "song",
+   "a": [
+    "what it sounds like"
+   ],
+   "i": [
+    "huntrix"
+   ],
+   "c": [
+    "kpop-demon-hunters"
+   ]
+  },
+  {
+   "t": "kpop",
+   "k": "genre",
+   "a": [
+    "kpop",
+    "k pop"
+   ]
+  },
+  {
+   "t": "date-a-live",
+   "k": "franchise",
+   "a": [
+    "date a live",
+    "date a live ii",
+    "date a live iii",
+    "date a live iv",
+    "date a live v",
+    "dal anime"
+   ],
+   "i": [
+    "anime"
+   ]
+  },
+  {
+   "t": "date-a-live-spirit-pledge",
+   "k": "game",
+   "a": [
+    "spirit pledge",
+    "date a live spirit pledge"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "kurumi-tokisaki",
+   "k": "character",
+   "a": [
+    "kurumi tokisaki",
+    "tokisaki kurumi",
+    "kurumi"
+   ],
+   "i": [
+    "date-a-live"
+   ],
+   "c": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "tohka-yatogami",
+   "k": "character",
+   "a": [
+    "tohka yatogami",
+    "yatogami tohka",
+    "tohka"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "kotori-itsuka",
+   "k": "character",
+   "a": [
+    "kotori itsuka",
+    "itsuka kotori",
+    "kotori"
+   ],
+   "i": [
+    "date-a-live"
+   ],
+   "c": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "origami-tobiichi",
+   "k": "character",
+   "a": [
+    "origami tobiichi",
+    "tobiichi origami",
+    "origami"
+   ],
+   "i": [
+    "date-a-live"
+   ],
+   "c": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "yoshino-himekawa",
+   "k": "character",
+   "a": [
+    "yoshino himekawa",
+    "himekawa yoshino",
+    "yoshino",
+    "yoshinon"
+   ],
+   "i": [
+    "date-a-live"
+   ],
+   "c": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "miku-izayoi",
+   "k": "character",
+   "a": [
+    "miku izayoi",
+    "izayoi miku"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "natsumi",
+   "k": "character",
+   "a": [
+    "natsumi"
+   ],
+   "i": [
+    "date-a-live"
+   ],
+   "c": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "mukuro-hoshimiya",
+   "k": "character",
+   "a": [
+    "mukuro hoshimiya",
+    "hoshimiya mukuro",
+    "mukuro"
+   ],
+   "i": [
+    "date-a-live"
+   ],
+   "c": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "kaguya-yamai",
+   "k": "character",
+   "a": [
+    "kaguya yamai",
+    "yamai kaguya"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "yuzuru-yamai",
+   "k": "character",
+   "a": [
+    "yuzuru yamai",
+    "yamai yuzuru"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "nia-honjou",
+   "k": "character",
+   "a": [
+    "nia honjou",
+    "honjou nia"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "mio-takamiya",
+   "k": "character",
+   "a": [
+    "mio takamiya",
+    "takamiya mio"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "mana-takamiya",
+   "k": "character",
+   "a": [
+    "mana takamiya",
+    "takamiya mana"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "shido-itsuka",
+   "k": "character",
+   "a": [
+    "shido itsuka",
+    "shidou itsuka",
+    "itsuka shido",
+    "itsuka shidou"
+   ],
+   "i": [
+    "date-a-live"
+   ]
+  },
+  {
+   "t": "sonic-the-hedgehog",
+   "k": "franchise",
+   "a": [
+    "sonic the hedgehog",
+    "sonic",
+    "sonic hedgehog",
+    "sonic 06",
+    "sonic 2006",
+    "sonic frontiers",
+    "sonic mania",
+    "sonic adventure",
+    "sonic adventure 2",
+    "sonic generations",
+    "shadow generations",
+    "sonic x shadow generations",
+    "sonic forces",
+    "sonic colors",
+    "sonic unleashed",
+    "sonic superstars",
+    "sonic riders",
+    "sonic heroes",
+    "sonic lost world",
+    "sonic boom",
+    "sonic prime",
+    "sonic movie",
+    "sonic 3 movie",
+    "sonic racing crossworlds",
+    "sonic channel"
+   ],
+   "i": [
+    "sega"
+   ]
+  },
+  {
+   "t": "sonic-frontiers",
+   "k": "game",
+   "a": [
+    "sonic frontiers"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "sonic-mania",
+   "k": "game",
+   "a": [
+    "sonic mania"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "sonic-riders",
+   "k": "game",
+   "a": [
+    "sonic riders"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "shadow-the-hedgehog",
+   "k": "character",
+   "a": [
+    "shadow the hedgehog",
+    "shadow"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "tails",
+   "k": "character",
+   "a": [
+    "tails",
+    "miles tails prower",
+    "miles prower"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "knuckles",
+   "k": "character",
+   "a": [
+    "knuckles",
+    "knuckles the echidna"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "amy-rose",
+   "k": "character",
+   "a": [
+    "amy rose",
+    "amy"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "rouge-the-bat",
+   "k": "character",
+   "a": [
+    "rouge the bat",
+    "rouge"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "silver-the-hedgehog",
+   "k": "character",
+   "a": [
+    "silver the hedgehog",
+    "silver"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "blaze-the-cat",
+   "k": "character",
+   "a": [
+    "blaze the cat",
+    "blaze"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ],
+   "c": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "big-the-cat",
+   "k": "character",
+   "a": [
+    "big the cat"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "cream-the-rabbit",
+   "k": "character",
+   "a": [
+    "cream the rabbit"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "dr-eggman",
+   "k": "character",
+   "a": [
+    "dr eggman",
+    "doctor eggman",
+    "eggman",
+    "dr robotnik",
+    "doctor robotnik",
+    "robotnik"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "metal-sonic",
+   "k": "character",
+   "a": [
+    "metal sonic"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "super-sonic",
+   "k": "character",
+   "a": [
+    "super sonic"
+   ],
+   "i": [
+    "sonic-the-hedgehog"
+   ]
+  },
+  {
+   "t": "sega",
+   "k": "company",
+   "a": [
+    "sega"
+   ]
+  },
+  {
+   "t": "dragon-ball",
+   "k": "franchise",
+   "a": [
+    "dragon ball",
+    "dragonball",
+    "dragon ball z",
+    "dragonball z",
+    "dbz",
+    "dragon ball super",
+    "dbs",
+    "dragon ball gt",
+    "dragon ball daima",
+    "dragon ball sparking zero",
+    "sparking zero",
+    "dragon ball fighterz",
+    "fighterz",
+    "dragon ball xenoverse",
+    "xenoverse",
+    "xenoverse 2",
+    "budokai tenkaichi",
+    "dragon ball z kakarot",
+    "dragon ball legends",
+    "dragon ball heroes",
+    "dbz abridged"
+   ],
+   "i": [
+    "anime"
+   ]
+  },
+  {
+   "t": "dragon-ball-super",
+   "k": "series",
+   "a": [
+    "dragon ball super",
+    "dbs",
+    "dbs broly"
+   ],
+   "i": [
+    "dragon-ball"
+   ],
+   "c": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "son-goku",
+   "k": "character",
+   "a": [
+    "son goku",
+    "goku",
+    "kakarot",
+    "ultra instinct",
+    "mui goku"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "vegeta",
+   "k": "character",
+   "a": [
+    "vegeta",
+    "prince vegeta"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "son-gohan",
+   "k": "character",
+   "a": [
+    "son gohan",
+    "gohan",
+    "gohan beast"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "piccolo",
+   "k": "character",
+   "a": [
+    "piccolo"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "frieza",
+   "k": "character",
+   "a": [
+    "frieza",
+    "freeza",
+    "golden frieza",
+    "black frieza"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "cell",
+   "k": "character",
+   "a": [
+    "cell",
+    "perfect cell"
+   ],
+   "i": [
+    "dragon-ball"
+   ],
+   "c": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "majin-buu",
+   "k": "character",
+   "a": [
+    "majin buu",
+    "kid buu",
+    "super buu",
+    "buu"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "broly",
+   "k": "character",
+   "a": [
+    "broly"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "trunks",
+   "k": "character",
+   "a": [
+    "trunks",
+    "future trunks"
+   ],
+   "i": [
+    "dragon-ball"
+   ],
+   "c": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "goten",
+   "k": "character",
+   "a": [
+    "goten",
+    "son goten"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "gogeta",
+   "k": "character",
+   "a": [
+    "gogeta"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "vegetto",
+   "k": "character",
+   "a": [
+    "vegito",
+    "vegetto"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "android-18",
+   "k": "character",
+   "a": [
+    "android 18"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "krillin",
+   "k": "character",
+   "a": [
+    "krillin",
+    "kuririn"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "beerus",
+   "k": "character",
+   "a": [
+    "beerus",
+    "lord beerus"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "whis",
+   "k": "character",
+   "a": [
+    "whis"
+   ],
+   "i": [
+    "dragon-ball"
+   ],
+   "c": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "jiren",
+   "k": "character",
+   "a": [
+    "jiren"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "goku-black",
+   "k": "character",
+   "a": [
+    "goku black"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "super-saiyan",
+   "k": "form",
+   "a": [
+    "super saiyan",
+    "ssj"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "super-saiyan-blue",
+   "k": "form",
+   "a": [
+    "super saiyan blue",
+    "ssgss"
+   ],
+   "i": [
+    "dragon-ball"
+   ],
+   "c": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "super-saiyan-4",
+   "k": "form",
+   "a": [
+    "super saiyan 4",
+    "ssj4"
+   ],
+   "i": [
+    "dragon-ball"
+   ]
+  },
+  {
+   "t": "my-little-pony",
+   "k": "franchise",
+   "a": [
+    "my little pony",
+    "mlp",
+    "mlp fim",
+    "friendship is magic",
+    "mlp g5",
+    "brony"
+   ],
+   "i": [
+    "hasbro"
+   ]
+  },
+  {
+   "t": "equestria-girls",
+   "k": "series",
+   "a": [
+    "equestria girls",
+    "mlp eg",
+    "rainbow rocks",
+    "friendship games",
+    "legend of everfree"
+   ],
+   "i": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "the-dazzlings",
+   "k": "group",
+   "a": [
+    "the dazzlings",
+    "dazzlings"
+   ],
+   "i": [
+    "equestria-girls"
+   ]
+  },
+  {
+   "t": "aria-blaze",
+   "k": "character",
+   "a": [
+    "aria blaze"
+   ],
+   "i": [
+    "the-dazzlings"
+   ]
+  },
+  {
+   "t": "adagio-dazzle",
+   "k": "character",
+   "a": [
+    "adagio dazzle",
+    "adagio"
+   ],
+   "i": [
+    "the-dazzlings"
+   ],
+   "c": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "sonata-dusk",
+   "k": "character",
+   "a": [
+    "sonata dusk"
+   ],
+   "i": [
+    "the-dazzlings"
+   ]
+  },
+  {
+   "t": "sunset-shimmer",
+   "k": "character",
+   "a": [
+    "sunset shimmer"
+   ],
+   "i": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "twilight-sparkle",
+   "k": "character",
+   "a": [
+    "twilight sparkle",
+    "twilight"
+   ],
+   "i": [
+    "mane-six"
+   ],
+   "c": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "rainbow-dash",
+   "k": "character",
+   "a": [
+    "rainbow dash",
+    "dashie"
+   ],
+   "i": [
+    "mane-six"
+   ]
+  },
+  {
+   "t": "pinkie-pie",
+   "k": "character",
+   "a": [
+    "pinkie pie",
+    "pinkamena"
+   ],
+   "i": [
+    "mane-six"
+   ]
+  },
+  {
+   "t": "fluttershy",
+   "k": "character",
+   "a": [
+    "fluttershy"
+   ],
+   "i": [
+    "mane-six"
+   ]
+  },
+  {
+   "t": "applejack",
+   "k": "character",
+   "a": [
+    "applejack"
+   ],
+   "i": [
+    "mane-six"
+   ]
+  },
+  {
+   "t": "rarity",
+   "k": "character",
+   "a": [
+    "rarity"
+   ],
+   "i": [
+    "mane-six"
+   ],
+   "c": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "mane-six",
+   "k": "group",
+   "a": [
+    "mane six",
+    "mane 6"
+   ],
+   "i": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "spike",
+   "k": "character",
+   "a": [
+    "spike"
+   ],
+   "i": [
+    "my-little-pony"
+   ],
+   "c": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "starlight-glimmer",
+   "k": "character",
+   "a": [
+    "starlight glimmer"
+   ],
+   "i": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "trixie",
+   "k": "character",
+   "a": [
+    "trixie",
+    "the great and powerful trixie"
+   ],
+   "i": [
+    "my-little-pony"
+   ],
+   "c": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "princess-celestia",
+   "k": "character",
+   "a": [
+    "princess celestia",
+    "celestia"
+   ],
+   "i": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "princess-luna",
+   "k": "character",
+   "a": [
+    "princess luna",
+    "nightmare moon"
+   ],
+   "i": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "derpy-hooves",
+   "k": "character",
+   "a": [
+    "derpy hooves",
+    "derpy"
+   ],
+   "i": [
+    "my-little-pony"
+   ],
+   "c": [
+    "my-little-pony"
+   ]
+  },
+  {
+   "t": "hasbro",
+   "k": "company",
+   "a": [
+    "hasbro"
+   ]
+  },
+  {
+   "t": "resident-evil",
+   "k": "franchise",
+   "a": [
+    "resident evil",
+    "biohazard",
+    "re2 remake",
+    "re3 remake",
+    "re4 remake",
+    "resident evil village",
+    "resident evil requiem",
+    "re9",
+    "re village",
+    "re4",
+    "re2",
+    "re3",
+    "re7"
+   ],
+   "i": [
+    "capcom"
+   ]
+  },
+  {
+   "t": "leon-s.-kennedy",
+   "k": "character",
+   "a": [
+    "leon kennedy",
+    "leon s kennedy",
+    "leon"
+   ],
+   "i": [
+    "resident-evil"
+   ],
+   "c": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "ada-wong",
+   "k": "character",
+   "a": [
+    "ada wong"
+   ],
+   "i": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "jill-valentine",
+   "k": "character",
+   "a": [
+    "jill valentine"
+   ],
+   "i": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "claire-redfield",
+   "k": "character",
+   "a": [
+    "claire redfield"
+   ],
+   "i": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "chris-redfield",
+   "k": "character",
+   "a": [
+    "chris redfield"
+   ],
+   "i": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "albert-wesker",
+   "k": "character",
+   "a": [
+    "albert wesker",
+    "wesker"
+   ],
+   "i": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "ashley-graham",
+   "k": "character",
+   "a": [
+    "ashley graham"
+   ],
+   "i": [
+    "resident-evil"
+   ],
+   "c": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "lady-dimitrescu",
+   "k": "character",
+   "a": [
+    "lady dimitrescu",
+    "dimitrescu"
+   ],
+   "i": [
+    "resident-evil"
+   ]
+  },
+  {
+   "t": "capcom",
+   "k": "company",
+   "a": [
+    "capcom"
+   ]
+  },
+  {
+   "t": "monster-hunter",
+   "k": "franchise",
+   "a": [
+    "monster hunter",
+    "mh world",
+    "mhw",
+    "monster hunter world",
+    "iceborne",
+    "monster hunter rise",
+    "mh rise",
+    "sunbreak",
+    "monster hunter wilds",
+    "mh wilds",
+    "monster hunter stories"
+   ],
+   "i": [
+    "capcom"
+   ]
+  },
+  {
+   "t": "monster-hunter-world",
+   "k": "game",
+   "a": [
+    "monster hunter world",
+    "mhw",
+    "mh world",
+    "iceborne"
+   ],
+   "i": [
+    "monster-hunter"
+   ]
+  },
+  {
+   "t": "monster-hunter-rise",
+   "k": "game",
+   "a": [
+    "monster hunter rise",
+    "mh rise",
+    "sunbreak"
+   ],
+   "i": [
+    "monster-hunter"
+   ]
+  },
+  {
+   "t": "monster-hunter-wilds",
+   "k": "game",
+   "a": [
+    "monster hunter wilds",
+    "mh wilds"
+   ],
+   "i": [
+    "monster-hunter"
+   ]
+  },
+  {
+   "t": "rathalos",
+   "k": "character",
+   "a": [
+    "rathalos"
+   ],
+   "i": [
+    "monster-hunter"
+   ]
+  },
+  {
+   "t": "zinogre",
+   "k": "character",
+   "a": [
+    "zinogre"
+   ],
+   "i": [
+    "monster-hunter"
+   ]
+  },
+  {
+   "t": "xenoblade",
+   "k": "franchise",
+   "a": [
+    "xenoblade",
+    "xenoblade chronicles",
+    "xenoblade chronicles x"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "xenoblade-chronicles-2",
+   "k": "game",
+   "a": [
+    "xenoblade chronicles 2",
+    "xenoblade 2",
+    "xc2",
+    "torna the golden country"
+   ],
+   "i": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "xenoblade-chronicles-3",
+   "k": "game",
+   "a": [
+    "xenoblade chronicles 3",
+    "xenoblade 3",
+    "xc3",
+    "future redeemed"
+   ],
+   "i": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "pyra",
+   "k": "character",
+   "a": [
+    "pyra",
+    "homura"
+   ],
+   "i": [
+    "xenoblade-chronicles-2"
+   ],
+   "c": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "mythra",
+   "k": "character",
+   "a": [
+    "mythra",
+    "hikari"
+   ],
+   "i": [
+    "xenoblade-chronicles-2"
+   ],
+   "c": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "nia",
+   "k": "character",
+   "a": [
+    "nia"
+   ],
+   "i": [
+    "xenoblade"
+   ],
+   "c": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "poppi",
+   "k": "character",
+   "a": [
+    "poppi",
+    "poppi qtpi"
+   ],
+   "i": [
+    "xenoblade-chronicles-2"
+   ]
+  },
+  {
+   "t": "rex",
+   "k": "character",
+   "a": [
+    "rex"
+   ],
+   "i": [
+    "xenoblade-chronicles-2"
+   ],
+   "c": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "noah",
+   "k": "character",
+   "a": [
+    "noah"
+   ],
+   "i": [
+    "xenoblade-chronicles-3"
+   ],
+   "c": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "mio",
+   "k": "character",
+   "a": [
+    "mio"
+   ],
+   "i": [
+    "xenoblade-chronicles-3"
+   ],
+   "c": [
+    "xenoblade"
+   ]
+  },
+  {
+   "t": "eunie",
+   "k": "character",
+   "a": [
+    "eunie"
+   ],
+   "i": [
+    "xenoblade-chronicles-3"
+   ]
+  },
+  {
+   "t": "hyperdimension-neptunia",
+   "k": "franchise",
+   "a": [
+    "hyperdimension neptunia",
+    "neptunia",
+    "megadimension neptunia",
+    "neptunia vii",
+    "neptunia reverse",
+    "sisters vs sisters",
+    "neptunia x senran kagura"
+   ],
+   "i": [
+    "idea-factory"
+   ]
+  },
+  {
+   "t": "neptune",
+   "k": "character",
+   "a": [
+    "neptune",
+    "purple heart"
+   ],
+   "i": [
+    "hyperdimension-neptunia"
+   ],
+   "c": [
+    "hyperdimension-neptunia"
+   ]
+  },
+  {
+   "t": "nepgear",
+   "k": "character",
+   "a": [
+    "nepgear",
+    "purple sister"
+   ],
+   "i": [
+    "hyperdimension-neptunia"
+   ]
+  },
+  {
+   "t": "noire",
+   "k": "character",
+   "a": [
+    "noire",
+    "black heart"
+   ],
+   "i": [
+    "hyperdimension-neptunia"
+   ],
+   "c": [
+    "hyperdimension-neptunia"
+   ]
+  },
+  {
+   "t": "blanc",
+   "k": "character",
+   "a": [
+    "blanc",
+    "white heart"
+   ],
+   "i": [
+    "hyperdimension-neptunia"
+   ],
+   "c": [
+    "hyperdimension-neptunia"
+   ]
+  },
+  {
+   "t": "vert",
+   "k": "character",
+   "a": [
+    "vert",
+    "green heart"
+   ],
+   "i": [
+    "hyperdimension-neptunia"
+   ],
+   "c": [
+    "hyperdimension-neptunia"
+   ]
+  },
+  {
+   "t": "idea-factory",
+   "k": "company",
+   "a": [
+    "idea factory",
+    "compile heart"
+   ]
+  },
+  {
+   "t": "super-smash-bros.",
+   "k": "franchise",
+   "a": [
+    "super smash bros",
+    "smash bros",
+    "super smash brothers",
+    "smash ultimate",
+    "ssbu",
+    "super smash bros ultimate",
+    "smash bros ultimate",
+    "super smash bros melee",
+    "smash 4"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "mario",
+   "k": "franchise",
+   "a": [
+    "super mario",
+    "mario",
+    "super mario bros",
+    "mario kart",
+    "mario party",
+    "super mario odyssey",
+    "super mario wonder",
+    "mario galaxy",
+    "mario 64",
+    "paper mario",
+    "luigis mansion"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "the-legend-of-zelda",
+   "k": "franchise",
+   "a": [
+    "the legend of zelda",
+    "legend of zelda",
+    "zelda",
+    "breath of the wild",
+    "botw",
+    "tears of the kingdom",
+    "totk",
+    "ocarina of time",
+    "majoras mask",
+    "echoes of wisdom"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "link",
+   "k": "character",
+   "a": [
+    "link"
+   ],
+   "i": [
+    "the-legend-of-zelda"
+   ],
+   "c": [
+    "the-legend-of-zelda",
+    "super-smash-bros."
+   ]
+  },
+  {
+   "t": "kirby",
+   "k": "franchise",
+   "a": [
+    "kirby",
+    "kirby and the forgotten land",
+    "kirby air riders",
+    "kirby air ride"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "pokemon",
+   "k": "franchise",
+   "a": [
+    "pokemon",
+    "pokémon",
+    "pikachu",
+    "pokemon scarlet",
+    "pokemon violet",
+    "pokemon legends z a",
+    "pokemon legends arceus",
+    "pokemon sword",
+    "pokemon shield"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "pikachu",
+   "k": "character",
+   "a": [
+    "pikachu"
+   ],
+   "i": [
+    "pokemon"
+   ]
+  },
+  {
+   "t": "metroid",
+   "k": "franchise",
+   "a": [
+    "metroid",
+    "metroid prime",
+    "metroid dread",
+    "samus aran",
+    "samus"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "fire-emblem",
+   "k": "franchise",
+   "a": [
+    "fire emblem",
+    "fire emblem engage",
+    "fire emblem three houses"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "animal-crossing",
+   "k": "franchise",
+   "a": [
+    "animal crossing",
+    "animal crossing new horizons"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "donkey-kong",
+   "k": "franchise",
+   "a": [
+    "donkey kong",
+    "donkey kong bananza",
+    "dk country"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "kid-icarus",
+   "k": "franchise",
+   "a": [
+    "kid icarus",
+    "kid icarus uprising"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "splatoon",
+   "k": "franchise",
+   "a": [
+    "splatoon",
+    "splatoon 3"
+   ],
+   "i": [
+    "nintendo"
+   ]
+  },
+  {
+   "t": "nintendo",
+   "k": "company",
+   "a": [
+    "nintendo",
+    "nintendo switch",
+    "switch 2",
+    "nintendo direct"
+   ]
+  },
+  {
+   "t": "kingdom-hearts",
+   "k": "franchise",
+   "a": [
+    "kingdom hearts",
+    "kh3",
+    "kingdom hearts iii",
+    "kingdom hearts 3"
+   ]
+  },
+  {
+   "t": "final-fantasy",
+   "k": "franchise",
+   "a": [
+    "final fantasy",
+    "ff7",
+    "ffvii",
+    "ff7 remake",
+    "ff7 rebirth",
+    "final fantasy vii",
+    "final fantasy xvi",
+    "ff16",
+    "ffxiv",
+    "final fantasy xiv"
+   ]
+  },
+  {
+   "t": "cloud-strife",
+   "k": "character",
+   "a": [
+    "cloud strife"
+   ],
+   "i": [
+    "final-fantasy"
+   ]
+  },
+  {
+   "t": "tifa-lockhart",
+   "k": "character",
+   "a": [
+    "tifa lockhart",
+    "tifa"
+   ],
+   "i": [
+    "final-fantasy"
+   ]
+  },
+  {
+   "t": "aerith-gainsborough",
+   "k": "character",
+   "a": [
+    "aerith gainsborough",
+    "aerith"
+   ],
+   "i": [
+    "final-fantasy"
+   ]
+  },
+  {
+   "t": "sephiroth",
+   "k": "character",
+   "a": [
+    "sephiroth"
+   ],
+   "i": [
+    "final-fantasy"
+   ]
+  },
+  {
+   "t": "persona",
+   "k": "franchise",
+   "a": [
+    "persona 5",
+    "persona 4",
+    "persona 3",
+    "persona 3 reload",
+    "p5r"
+   ],
+   "i": [
+    "atlus"
+   ]
+  },
+  {
+   "t": "atlus",
+   "k": "company",
+   "a": [
+    "atlus"
+   ]
+  },
+  {
+   "t": "overwatch",
+   "k": "franchise",
+   "a": [
+    "overwatch",
+    "overwatch 2",
+    "ow2"
+   ],
+   "i": [
+    "blizzard"
+   ]
+  },
+  {
+   "t": "overwatch-2",
+   "k": "game",
+   "a": [
+    "overwatch 2",
+    "ow2"
+   ],
+   "i": [
+    "overwatch"
+   ]
+  },
+  {
+   "t": "d.va",
+   "k": "character",
+   "a": [
+    "d va",
+    "dva"
+   ],
+   "i": [
+    "overwatch"
+   ]
+  },
+  {
+   "t": "widowmaker",
+   "k": "character",
+   "a": [
+    "widowmaker"
+   ],
+   "i": [
+    "overwatch"
+   ]
+  },
+  {
+   "t": "tracer",
+   "k": "character",
+   "a": [
+    "tracer"
+   ],
+   "i": [
+    "overwatch"
+   ],
+   "c": [
+    "overwatch"
+   ]
+  },
+  {
+   "t": "mercy",
+   "k": "character",
+   "a": [
+    "mercy"
+   ],
+   "i": [
+    "overwatch"
+   ],
+   "c": [
+    "overwatch"
+   ]
+  },
+  {
+   "t": "kiriko",
+   "k": "character",
+   "a": [
+    "kiriko"
+   ],
+   "i": [
+    "overwatch"
+   ]
+  },
+  {
+   "t": "blizzard",
+   "k": "company",
+   "a": [
+    "blizzard",
+    "blizzard entertainment"
+   ]
+  },
+  {
+   "t": "portal",
+   "k": "franchise",
+   "a": [
+    "portal 2",
+    "portal 1",
+    "portal stories mel",
+    "portal revolution",
+    "aperture science",
+    "aperture laboratories"
+   ],
+   "i": [
+    "valve"
+   ]
+  },
+  {
+   "t": "portal-2",
+   "k": "game",
+   "a": [
+    "portal 2"
+   ],
+   "i": [
+    "portal"
+   ]
+  },
+  {
+   "t": "glados",
+   "k": "character",
+   "a": [
+    "glados"
+   ],
+   "i": [
+    "portal"
+   ]
+  },
+  {
+   "t": "chell",
+   "k": "character",
+   "a": [
+    "chell"
+   ],
+   "i": [
+    "portal"
+   ],
+   "c": [
+    "portal"
+   ]
+  },
+  {
+   "t": "wheatley",
+   "k": "character",
+   "a": [
+    "wheatley"
+   ],
+   "i": [
+    "portal"
+   ]
+  },
+  {
+   "t": "companion-cube",
+   "k": "character",
+   "a": [
+    "companion cube",
+    "weighted companion cube"
+   ],
+   "i": [
+    "portal"
+   ]
+  },
+  {
+   "t": "half-life",
+   "k": "franchise",
+   "a": [
+    "half life",
+    "half life 2",
+    "half life alyx",
+    "hl2"
+   ],
+   "i": [
+    "valve"
+   ]
+  },
+  {
+   "t": "garrys-mod",
+   "k": "game",
+   "a": [
+    "garrys mod",
+    "gmod"
+   ],
+   "i": [
+    "valve"
+   ]
+  },
+  {
+   "t": "team-fortress-2",
+   "k": "game",
+   "a": [
+    "team fortress 2",
+    "tf2"
+   ],
+   "i": [
+    "valve"
+   ]
+  },
+  {
+   "t": "valve",
+   "k": "company",
+   "a": [
+    "valve",
+    "valve software"
+   ]
+  },
+  {
+   "t": "grand-theft-auto",
+   "k": "franchise",
+   "a": [
+    "grand theft auto",
+    "gta",
+    "gta 5",
+    "gta v",
+    "gta online",
+    "gta 6",
+    "gta vi",
+    "gta san andreas",
+    "gta iv",
+    "gta 4"
+   ],
+   "i": [
+    "rockstar-games"
+   ]
+  },
+  {
+   "t": "gta-6",
+   "k": "game",
+   "a": [
+    "gta 6",
+    "gta vi",
+    "grand theft auto 6",
+    "grand theft auto vi"
+   ],
+   "i": [
+    "grand-theft-auto"
+   ]
+  },
+  {
+   "t": "gta-5",
+   "k": "game",
+   "a": [
+    "gta 5",
+    "gta v",
+    "grand theft auto 5",
+    "grand theft auto v",
+    "gta online"
+   ],
+   "i": [
+    "grand-theft-auto"
+   ]
+  },
+  {
+   "t": "red-dead-redemption",
+   "k": "franchise",
+   "a": [
+    "red dead redemption",
+    "red dead redemption 2",
+    "rdr2"
+   ],
+   "i": [
+    "rockstar-games"
+   ]
+  },
+  {
+   "t": "rockstar-games",
+   "k": "company",
+   "a": [
+    "rockstar games"
+   ]
+  },
+  {
+   "t": "minecraft",
+   "k": "game",
+   "a": [
+    "minecraft",
+    "minecraft hardcore",
+    "minecraft mods"
+   ]
+  },
+  {
+   "t": "fortnite",
+   "k": "game",
+   "a": [
+    "fortnite",
+    "fortnite battle royale"
+   ]
+  },
+  {
+   "t": "roblox",
+   "k": "game",
+   "a": [
+    "roblox"
+   ]
+  },
+  {
+   "t": "among-us",
+   "k": "game",
+   "a": [
+    "among us"
+   ]
+  },
+  {
+   "t": "undertale",
+   "k": "game",
+   "a": [
+    "undertale",
+    "deltarune"
+   ]
+  },
+  {
+   "t": "doki-doki-literature-club",
+   "k": "game",
+   "a": [
+    "doki doki literature club",
+    "ddlc",
+    "doki doki"
+   ],
+   "i": [
+    "visual-novel"
+   ]
+  },
+  {
+   "t": "umamusume",
+   "k": "franchise",
+   "a": [
+    "umamusume",
+    "uma musume",
+    "umamusume pretty derby",
+    "pretty derby"
+   ]
+  },
+  {
+   "t": "genshin-impact",
+   "k": "game",
+   "a": [
+    "genshin impact",
+    "genshin"
+   ],
+   "i": [
+    "hoyoverse"
+   ]
+  },
+  {
+   "t": "honkai-star-rail",
+   "k": "game",
+   "a": [
+    "honkai star rail",
+    "hsr"
+   ],
+   "i": [
+    "hoyoverse"
+   ]
+  },
+  {
+   "t": "zenless-zone-zero",
+   "k": "game",
+   "a": [
+    "zenless zone zero"
+   ],
+   "i": [
+    "hoyoverse"
+   ]
+  },
+  {
+   "t": "hoyoverse",
+   "k": "company",
+   "a": [
+    "hoyoverse",
+    "mihoyo"
+   ]
+  },
+  {
+   "t": "jurassic-park",
+   "k": "franchise",
+   "a": [
+    "jurassic park",
+    "jurassic world",
+    "jurassic world rebirth"
+   ]
+  },
+  {
+   "t": "batman",
+   "k": "franchise",
+   "a": [
+    "batman",
+    "arkham knight",
+    "arkham city",
+    "arkham asylum"
+   ],
+   "i": [
+    "dc"
+   ]
+  },
+  {
+   "t": "dc",
+   "k": "company",
+   "a": [
+    "dc comics"
+   ]
+  },
+  {
+   "t": "marvel",
+   "k": "franchise",
+   "a": [
+    "marvel",
+    "marvel rivals",
+    "avengers",
+    "spider man",
+    "spiderman",
+    "deadpool"
+   ]
+  },
+  {
+   "t": "hololive",
+   "k": "group",
+   "a": [
+    "hololive",
+    "hololive en"
+   ],
+   "i": [
+    "vtuber"
+   ]
+  },
+  {
+   "t": "vtuber",
+   "k": "genre",
+   "a": [
+    "vtuber",
+    "vtubers"
+   ]
+  },
+  {
+   "t": "playstation",
+   "k": "company",
+   "a": [
+    "playstation"
+   ]
+  },
+  {
+   "t": "ps5",
+   "k": "platform",
+   "a": [
+    "ps5",
+    "playstation 5"
+   ],
+   "i": [
+    "playstation"
+   ]
+  },
+  {
+   "t": "netflix",
+   "k": "company",
+   "a": [
+    "netflix"
+   ]
+  },
+  {
+   "t": "anime",
+   "k": "genre",
+   "a": [
+    "anime"
+   ]
+  },
+  {
+   "t": "visual-novel",
+   "k": "genre",
+   "a": [
+    "visual novel"
+   ]
+  },
+  {
+   "t": "nekopara",
+   "k": "game",
+   "a": [
+    "nekopara"
+   ],
+   "i": [
+    "visual-novel"
+   ]
+  }
+ ],
+ "formats": [
+  {
+   "t": "lets-play",
+   "a": [
+    "lets play",
+    "let s play",
+    "playthrough",
+    "blind playthrough"
+   ]
+  },
+  {
+   "t": "walkthrough",
+   "a": [
+    "walkthrough",
+    "full walkthrough"
+   ]
+  },
+  {
+   "t": "gameplay",
+   "a": [
+    "gameplay",
+    "full game"
+   ]
+  },
+  {
+   "t": "reaction",
+   "a": [
+    "reaction",
+    "reacts to",
+    "reacting to",
+    "react to"
+   ]
+  },
+  {
+   "t": "review",
+   "a": [
+    "review",
+    "reviews"
+   ]
+  },
+  {
+   "t": "trailer",
+   "a": [
+    "trailer",
+    "teaser trailer",
+    "official trailer"
+   ]
+  },
+  {
+   "t": "music-video",
+   "a": [
+    "official music video",
+    "music video",
+    "official mv",
+    "mv"
+   ]
+  },
+  {
+   "t": "lyrics",
+   "a": [
+    "lyrics",
+    "lyric video"
+   ]
+  },
+  {
+   "t": "amv",
+   "a": [
+    "amv"
+   ]
+  },
+  {
+   "t": "animation",
+   "a": [
+    "animation",
+    "animated",
+    "fan animation"
+   ]
+  },
+  {
+   "t": "compilation",
+   "a": [
+    "compilation",
+    "best moments",
+    "funniest moments",
+    "funny moments"
+   ]
+  },
+  {
+   "t": "shorts",
+   "a": [
+    "shorts"
+   ]
+  },
+  {
+   "t": "asmr",
+   "a": [
+    "asmr"
+   ]
+  },
+  {
+   "t": "livestream",
+   "a": [
+    "livestream",
+    "live stream",
+    "vod"
+   ]
+  },
+  {
+   "t": "speedrun",
+   "a": [
+    "speedrun",
+    "speed run"
+   ]
+  },
+  {
+   "t": "mods",
+   "a": [
+    "mod",
+    "mods"
+   ]
+  },
+  {
+   "t": "fan-game",
+   "a": [
+    "fan game",
+    "fangame"
+   ]
+  },
+  {
+   "t": "ending",
+   "a": [
+    "ending",
+    "true ending",
+    "secret ending",
+    "all endings",
+    "final boss"
+   ]
+  },
+  {
+   "t": "cover",
+   "a": [
+    "song cover",
+    "cover song"
+   ]
+  },
+  {
+   "t": "parody",
+   "a": [
+    "parody",
+    "abridged"
+   ]
+  },
+  {
+   "t": "tier-list",
+   "a": [
+    "tier list"
+   ]
+  },
+  {
+   "t": "challenge",
+   "a": [
+    "challenge"
+   ]
+  },
+  {
+   "t": "documentary",
+   "a": [
+    "documentary"
+   ]
+  },
+  {
+   "t": "news",
+   "a": [
+    "news"
+   ]
+  }
+ ],
+ "generic_categories": [
+  "videos",
+  "gifs",
+  "memes",
+  "wallpapers",
+  "phone backgrounds",
+  "desktop backgrounds",
+  "profile pictures",
+  "cartoon",
+  "crossovers",
+  "images",
+  "uncategorized",
+  "other",
+  "misc",
+  "music",
+  "shorts",
+  "art",
+  "fan art"
+ ]
+}

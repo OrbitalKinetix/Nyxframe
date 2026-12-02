@@ -708,7 +708,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                     @let next = similar.iter().find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
                     @let cfg = json!({
                         "id": id, "qs": qs, "poster": poster, "resume": resume, "start": start_at, "title": title_of(&item), "creator": who,
-                        "direct": item.s("url"), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
+                        "direct": item.s("url").map(|u| crate::mp4sync::direct_url(&u)), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
                         "next": if party.is_some() || clip.is_some() { None } else { next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url") })) },
                         "clip": clip.map(|c| [c.start, c.end]), "party": party,
                         "downloads": tobool(item.get("downloads_enabled")) || (viewer.is_some() && viewer == item.i("user_id")),

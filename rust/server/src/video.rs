@@ -7,7 +7,9 @@ use crate::app::App;
 use crate::db::J;
 use crate::media_files::{exists, ffmpeg_bin, ffprobe_bin, run_out};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use crate::app::AppRef;
 use std::path::Path;
 use std::process::Stdio;
 use tokio::process::Command;
@@ -891,7 +893,7 @@ pub fn source_cuts(app: &App, id: i64, item: &Value) -> Option<(Vec<f64>, Vec<f6
 
 /// One ffprobe pass over the source's video packets (no decoding, idle IO
 /// priority): (cuts, plan). None if it can't be read or has < 2 segments.
-async fn scan_keyframes(src: &str, limit_secs: u64) -> Option<(Vec<f64>, Vec<f64>)> {
+async fn scan_keyframes(src: &str, limit_secs: u64, idr: Option<Vec<bool>>) -> Option<(Vec<f64>, Vec<f64>)> {
     let out = tokio::process::Command::new("ionice")
         .args(["-c3", "nice", "-n", "15", "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time,flags", "-of", "csv=p=0"])
         .arg(src)
@@ -911,6 +913,17 @@ async fn scan_keyframes(src: &str, limit_secs: u64) -> Option<(Vec<f64>, Vec<f64
         }
         packets.push((pts, f.iter().skip(2).any(|x| x.contains('K'))));
     }
+    // Cut only at IDR frames: a segment starting on an open-GOP I-frame
+    // can't be decoded on its own (see mp4sync). ffprobe lists packets in
+    // decode order, the same order as the stss entries.
+    if let Some(idr) = idr {
+        let mut keys: Vec<bool> = packets.iter().map(|p| p.1).collect();
+        if crate::mp4sync::idr_only(&mut keys, &idr) {
+            for (p, k) in packets.iter_mut().zip(keys) {
+                p.1 = k;
+            }
+        }
+    }
     let (cuts, _, end) = keyframe_cuts(&packets, frame);
     (cuts.len() >= 2).then(|| {
         let plan = durations_from_cuts(&cuts, end);
@@ -924,8 +937,9 @@ pub async fn ensure_source_cuts(app: &App, id: i64, item: &Value) -> bool {
         return false;
     }
     let Some(src) = crate::serve::source_path(app, item) else { return false };
+    ensure_sync(app, id, item).await;
     let (c, p) = source_cut_files(app, id, item);
-    match scan_keyframes(&src, 1800).await {
+    match scan_keyframes(&src, 1800, sync_idr(&extras_dir(app, id, &digest_seed(id, item)))).await {
         Some((cuts, plan)) => {
             crate::util::blocking(move || {
                 if let Some(d) = Path::new(&c).parent() {
@@ -950,6 +964,86 @@ pub async fn ensure_source_cuts(app: &App, id: i64, item: &Value) -> bool {
     }
 }
 
+// ---- sync samples (mp4sync) ------------------------------------------------------------------------
+
+static SYNC_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Option<Arc<crate::mp4sync::Patch>>>>> = std::sync::LazyLock::new(Default::default);
+static SYNC_RUNNING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+
+/// The kept per-source IDR flags, when that source has non-IDR sync samples.
+fn sync_idr(dir: &str) -> Option<Vec<bool>> {
+    crate::mp4sync::load(dir).flatten().map(|i| i.idr).filter(|v| v.iter().any(|b| !b))
+}
+
+/// Whether the source's sync samples were scanned (fixable or not).
+pub fn sync_known(app: &App, id: i64, item: &Value) -> bool {
+    crate::mp4sync::load(&extras_dir(app, id, &digest_seed(id, item))).is_some()
+}
+
+/// The `/file` patch for this source: Some(Some) = splice it in, Some(None) =
+/// nothing to fix, None = not scanned yet (a scan starts in the background).
+pub fn sync_patch(app: &AppRef, id: i64, item: &Value) -> Option<Option<Arc<crate::mp4sync::Patch>>> {
+    let dir = extras_dir(app, id, &digest_seed(id, item));
+    if let Some(p) = SYNC_CACHE.lock().ok().and_then(|c| c.get(&dir).cloned()) {
+        return Some(p);
+    }
+    match crate::mp4sync::load(&dir) {
+        Some(info) => {
+            let p = info.and_then(|i| i.patch).map(Arc::new);
+            if let Ok(mut c) = SYNC_CACHE.lock() {
+                if c.len() > 8192 {
+                    c.clear();
+                }
+                c.insert(dir, p.clone());
+            }
+            Some(p)
+        }
+        None => {
+            let (app, item) = (app.clone(), item.clone());
+            tokio::spawn(async move {
+                ensure_sync(&app, id, &item).await;
+            });
+            None
+        }
+    }
+}
+
+/// Scans the source's sync samples once and keeps the result. True when it
+/// scanned now. A source found to have non-IDR ones also loses its kept
+/// keyframe scan (made before this knew), so its stream copy is re-planned.
+pub async fn ensure_sync(app: &App, id: i64, item: &Value) -> bool {
+    let dir = extras_dir(app, id, &digest_seed(id, item));
+    if crate::mp4sync::load(&dir).is_some() {
+        return false;
+    }
+    let Some(src) = crate::serve::source_path(app, item) else { return false };
+    if !SYNC_RUNNING.lock().map(|mut r| r.insert(id)).unwrap_or(false) {
+        return false;
+    }
+    let started = std::time::Instant::now();
+    let res = tokio::task::spawn_blocking(move || {
+        let info = crate::mp4sync::scan(&src).ok().flatten();
+        let mixed = info.as_ref().is_some_and(|i| i.idr.iter().any(|b| !b));
+        crate::mp4sync::save(&dir, if mixed { info.as_ref() } else { None });
+        if mixed {
+            for f in [SOURCE_CUTS, SOURCE_PLAN] {
+                let _ = std::fs::remove_file(format!("{dir}/{f}"));
+            }
+            let _ = std::fs::remove_file(format!("{dir}/{SOURCE_PLAN}.none"));
+        }
+        info.map(|i| (i.idr.len(), i.idr.iter().filter(|b| !**b).count(), i.patch.is_some()))
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Ok(mut r) = SYNC_RUNNING.lock() {
+        r.remove(&id);
+    }
+    if let Some((n, bad, patched)) = res.filter(|r| r.1 > 0) {
+        println!("[nyxframe] sync samples: post {id}: {bad} of {n} keyframes are not IDR (patched={patched}, {} ms)", started.elapsed().as_millis());
+    }
+    true
+}
+
 /// Whether the backfill already looked at this source (scanned or not scannable).
 pub fn source_cuts_known(app: &App, id: i64, item: &Value) -> bool {
     let (_, p) = source_cut_files(app, id, item);
@@ -959,7 +1053,8 @@ pub fn source_cuts_known(app: &App, id: i64, item: &Value) -> bool {
 /// The stream copy's plan: the kept scan if there is one (instant), else
 /// a scan now (in the background while the copy starts), kept for next time.
 async fn plan_original(dir: String, src: String, kept: (String, String)) {
-    let Some((cuts, plan)) = scan_keyframes(&src, 1800).await else { return };
+    let idr = Path::new(&kept.0).parent().and_then(|d| sync_idr(&d.to_string_lossy()));
+    let Some((cuts, plan)) = scan_keyframes(&src, 1800, idr).await else { return };
     crate::util::blocking(move || {
         write_lines(&format!("{dir}/{CUTS}"), &cuts);
         write_lines(&format!("{dir}/{PLAN}"), &plan);

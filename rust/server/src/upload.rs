@@ -471,6 +471,40 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         Ok(c) => c,
         Err(e) => return err(400, &e),
     };
+    // Automatic tags (autotag.rs) from everything the upload says about
+    // itself: the uploader's tags lead, then the generated ones, then any
+    // the AI suggester added.
+    let tags = {
+        let mut cat_names: Vec<String> = vec![];
+        let mut ids = vec![category_id];
+        ids.extend(extra_cats.iter().copied());
+        let rows = app.db.all("SELECT id, name FROM categories WHERE id = ANY($1)", &[P::IntArray(ids.clone())]).await;
+        for id in &ids {
+            if let Some(n) = rows.iter().find(|r| r.i("id") == Some(*id)).and_then(|r| r.s("name")) {
+                cat_names.push(n);
+            }
+        }
+        let sub_names: Vec<String> = if subs.is_empty() { vec![] } else { app.db.all("SELECT name FROM subcategories WHERE id = ANY($1)", &[P::IntArray(subs.clone())]).await.iter().filter_map(|r| r.s("name")).collect() };
+        let source_tags: Vec<String> = plain_json_list(form.get("source_tags_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let learned = crate::autotag::learned(&app).await;
+        let max = app.settings.max_tags_per_upload.max(1) as usize;
+        let auto = crate::autotag::generate(
+            &crate::autotag::Input {
+                title: &title,
+                description: description.as_deref().unwrap_or(""),
+                filename,
+                user_tags: &tags_hint,
+                categories: &cat_names,
+                subcategories: &sub_names,
+                source_tags: &source_tags,
+                channel: form.get("source_channel").map(String::as_str).unwrap_or(""),
+                playlist: form.get("source_playlist").map(String::as_str).unwrap_or(""),
+            },
+            &learned,
+            max,
+        );
+        crate::autotag::merge(&tags_hint, &auto, &tags, max, app.settings.max_tag_length)
+    };
     stage(Stage::Stage("fingerprinting"));
     let (sha, fp) = pre.await.unwrap_or((None, None));
     let Some(sha) = sha else { return err(500, "Could not store uploaded file: hash failed") };
@@ -1214,6 +1248,19 @@ pub async fn analyze_media(request: Request) -> R<Reply> {
         }
     }
     drop(guard);
+    let mut a = a;
+    {
+        let (cats, subs) = placement_names(&app, &form).await;
+        let learned = crate::autotag::learned(&app).await;
+        let max = app.settings.max_tags_per_upload.max(1) as usize;
+        let title = if title_hint.is_empty() { a.title.clone() } else { title_hint.clone() };
+        let auto = crate::autotag::generate(
+            &crate::autotag::Input { title: &title, description: &desc_hint, filename: &filename, user_tags: &tags_hint, categories: &cats, subcategories: &subs, ..Default::default() },
+            &learned,
+            max,
+        );
+        a.tags = crate::autotag::merge(&tags_hint, &auto, &a.tags, max, app.settings.max_tag_length);
+    }
     let mut analysis = a.to_json();
     analysis.as_object_mut().map(|o| o.remove("suggested_filename_base"));
     Ok(Reply::ok(json!({ "analysis": analysis, "media_kind": kind, "mime_type": mime, "original_filename": filename, "possible_duplicates": dups, "possible_site_duplicates": site_dups })))

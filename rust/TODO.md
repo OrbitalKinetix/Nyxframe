@@ -1,5 +1,33 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-02 — "This video couldn't load" on seek + automatic tags
+- [x] Seek errors: telemetry showed every web failure was direct MP4 play, MEDIA_ERR_DECODE (code 3) after
+      playback started, all 3 recoveries failed (posts 6563, 6336, 5959, 5953). Cause: YouTube imports mark
+      open-GOP I-frames (NAL 1) as sync samples in `stss` next to real IDR frames (NAL 5); a seek restarts
+      decoding there and the B-frames after it reference pictures before it. Reproduced in Chromium (6563 at
+      150 s: "PIPELINE_ERROR_DECODE ... is_key_frame=0"). Files that play fine have IDR-only sync samples.
+- [x] Fix `server/src/mp4sync.rs`: one scan per source (moov + a few bytes per keyframe) kept as
+      `_extras_cache/<id>/sync.{idr,patch}`; `/file` splices in an `stss` listing only IDR frames, padded with
+      a `free` box to the same length (file on disk untouched, Range offsets unchanged). Stream-copy HLS cuts
+      only at IDR frames too (kept keyframe scans of affected sources are redone). Scans: first play, upload,
+      and the `keyframe_backfill` job (60 per pass). Direct URLs carry `?sv=1` so browsers drop old moovs.
+- [x] Deployed 2026-12-02: Chromium 29/29 random seeks pass on 6563, 5953, 6336, 5959 (local + public URL);
+      before: decode error. A video never scanned still gets the old table on its very first play (the scan
+      runs then, ~1-75 s on the USB disks); `keyframe_backfill` scans the rest of the library at idle.
+- [ ] Watch `media_playback` errors with code 3 over the next days (should drop to ~0).
+- [x] Auto tags `server/src/autotag.rs` + `autotag_kb.json` (247 entities): alias dictionary with context
+      rules for ambiguous names (Foxy, Mira, Shadow, Cell...), booru-style implications (rumi -> huntrix ->
+      kpop-demon-hunters), YouTube keywords kept only when they name a known entity, plus the site's own
+      category/subcategory names as learned vocabulary. Runs in `upload::finalize` (site, iPhone, chunked,
+      playlist imports) and the analyze endpoint; uploader's tags first and never dropped. Playlist imports
+      now pass YouTube tags, channel and playlist name (`source_tags_json`, `source_channel`, `source_playlist`).
+- [x] Backfill (`autotag_backfill` job, at start + every 6 h): tagged all 393 posts that had no tags; posts
+      with any tag are never changed (e.g. 6671-6675 keep the playlist-wide `Food` tag).
+- [ ] Mankaroy: all 312 of its videos sit in the subcategory "New Super Mario Bros Wii", so every one carries
+      that tag (Cooking Mama too). Re-file them and the tags follow on the next upload/edit.
+- [ ] Grow `autotag_kb.json` as new franchises show up (add aliases + `i` implications + `c` context).
+
+
 ## 2026-12-01 — owner zip "Revamp the Offset Browsing in NyxFrame"
 - [x] Background music: uploads capped at 32 MB by the request limit and links failed silently (long mixes > 60 MB /
       5 min download, no cookies during the IPv4 bot wall). Now: upload route allows 95 MB (Cloudflare's cap),

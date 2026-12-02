@@ -955,21 +955,79 @@ async fn keyframe_backfill(app: AppRef) -> Option<Value> {
             &[],
         )
         .await;
-    let mut scanned = 0;
+    // The sync-sample check (mp4sync) reads only the moov and one small
+    // piece of each keyframe, so many more of those fit in a pass.
+    const SYNC_PER_PASS: usize = 60;
+    let (mut scanned, mut synced) = (0, 0);
     for r in rows {
         let id = r.i("id").unwrap_or(0);
-        if video::source_cuts_known(&app, id, &r) {
+        let sync_known = video::sync_known(&app, id, &r);
+        if sync_known && video::source_cuts_known(&app, id, &r) {
             continue;
         }
-        if scanned >= PER_PASS || io_stalled() || video::watched_within(120) {
+        if io_stalled() || video::watched_within(120) {
             break;
+        }
+        if !sync_known {
+            if synced >= SYNC_PER_PASS {
+                break;
+            }
+            if video::ensure_sync(&app, id, &r).await {
+                synced += 1;
+            }
+        }
+        if video::source_cuts_known(&app, id, &r) || scanned >= PER_PASS {
+            continue;
         }
         if video::ensure_source_cuts(&app, id, &r).await {
             scanned += 1;
             tokio::time::sleep(secs(3)).await;
         }
     }
-    (scanned > 0).then(|| json!({ "scanned": scanned }))
+    (scanned + synced > 0).then(|| json!({ "scanned": scanned, "sync_checked": synced }))
+}
+
+/// Posts with no tags at all get the automatic ones (autotag.rs) from their
+/// title, description, file name, categories and subcategories. Posts that
+/// have any tag are never touched; one with nothing to find stays empty.
+async fn autotag_backfill(app: AppRef) -> Option<Value> {
+    let rows = app
+        .db
+        .all(
+            "SELECT m.id, m.title, COALESCE(m.description, '') AS description, COALESCE(m.original_filename, '') AS fname, \
+               COALESCE((SELECT string_agg(c.name, E'\\x1f' ORDER BY (c.id = m.category_id) DESC, c.name) FROM categories c \
+                 WHERE c.id = m.category_id OR c.id IN (SELECT category_id FROM media_item_categories WHERE media_id = m.id)), '') AS cats, \
+               COALESCE((SELECT string_agg(s.name, E'\\x1f' ORDER BY (s.id = m.subcategory_id) DESC, s.name) FROM subcategories s \
+                 WHERE s.id = m.subcategory_id OR s.id IN (SELECT subcategory_id FROM media_item_subcategories WHERE media_id = m.id)), '') AS subs \
+             FROM media_items m WHERE m.deleted_at IS NULL AND (m.tags IS NULL OR m.tags IN ('', '[]')) ORDER BY m.id DESC LIMIT 2000",
+            &[],
+        )
+        .await;
+    if rows.is_empty() {
+        return None;
+    }
+    let learned = crate::autotag::learned(&app).await;
+    let max = app.settings.max_tags_per_upload.max(1) as usize;
+    let split = |v: Option<String>| -> Vec<String> { v.unwrap_or_default().split('\u{1f}').filter(|s| !s.is_empty()).map(str::to_string).collect() };
+    let (mut tagged, mut nothing) = (0, 0);
+    for r in &rows {
+        let (cats, subs) = (split(r.s("cats")), split(r.s("subs")));
+        let (title, desc, fname) = (r.s("title").unwrap_or_default(), r.s("description").unwrap_or_default(), r.s("fname").unwrap_or_default());
+        let auto = crate::autotag::generate(&crate::autotag::Input { title: &title, description: &desc, filename: &fname, categories: &cats, subcategories: &subs, ..Default::default() }, &learned, max);
+        let tags = crate::autotag::merge(&[], &auto, &[], max, app.settings.max_tag_length);
+        if tags.is_empty() {
+            nothing += 1;
+            continue;
+        }
+        let id = r.i("id").unwrap_or(0);
+        if app.db.exec("UPDATE media_items SET tags=$2 WHERE id=$1 AND (tags IS NULL OR tags IN ('', '[]'))", &[id.into(), json!(tags).to_string().into()]).await.is_ok() {
+            tagged += 1;
+        }
+    }
+    if tagged > 0 {
+        println!("[nyxframe] autotag backfill: tagged {tagged} post(s), {nothing} with nothing to tag");
+    }
+    Some(json!({ "tagged": tagged, "nothing_found": nothing }))
 }
 
 // ---- weekly digest ----------------------------------------------------------------------------------
@@ -1068,6 +1126,7 @@ pub fn start(app: &AppRef) {
     start_codec_backfill(app);
     spawn_loop(app, "source_info_backfill", 600, 600, source_info_backfill);
     spawn_loop(app, "keyframe_backfill", 900, 300, keyframe_backfill);
+    spawn_loop(app, "autotag_backfill", 120, 6 * 3600, autotag_backfill);
     // Upload job recovery, staging prune and the hot-tier mover.
     let a = app.clone();
     tokio::spawn(async move {

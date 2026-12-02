@@ -435,6 +435,9 @@ struct Downloaded {
     title: Option<String>,
     /// Age-restricted on YouTube: posted as 18+.
     adult: bool,
+    /// The video's own keywords and channel name (for automatic tags).
+    tags: Vec<String>,
+    channel: Option<String>,
 }
 
 /// YouTube's answer to a signed-out request for an age-restricted video.
@@ -519,7 +522,7 @@ async fn download_once(dir: &str, import_id: i64, video_id: &str, max_bytes: i64
         .arg(max_bytes.to_string())
         .arg("-o")
         .arg(format!("{dir}/pl{import_id}_{video_id}.{}%(ext)s", variant_tag(signed_in, format)))
-        .args(["--print", "before_dl:nyxsize=%(filesize,filesize_approx)s", "--print", "after_move:nyxpath=%(filepath)s", "--print", "after_move:nyxage=%(age_limit)s", "--print", "after_move:nyxtitle=%(title)s"])
+        .args(["--print", "before_dl:nyxsize=%(filesize,filesize_approx)s", "--print", "after_move:nyxpath=%(filepath)s", "--print", "after_move:nyxage=%(age_limit)s", "--print", "after_move:nyxtitle=%(title)s", "--print", "after_move:nyxtags=%(tags)j", "--print", "after_move:nyxchannel=%(channel)s"])
         .arg("--")
         .arg(video_id);
     let out = match c.spawn() {
@@ -543,8 +546,10 @@ fn parse_output(text: &str, max_bytes: i64) -> Result<Downloaded, String> {
     let path = field("nyxpath=").map(str::to_string).filter(|p| crate::media_files::file_size(p) > 0);
     let adult = field("nyxage=").and_then(|a| a.parse::<i64>().ok()).is_some_and(|a| a >= 18);
     let title = field("nyxtitle=").map(nyxframe_forms::clean_title).filter(|t| !t.is_empty());
+    let tags: Vec<String> = field("nyxtags=").and_then(|t| serde_json::from_str::<Vec<String>>(t).ok()).unwrap_or_default().into_iter().take(80).map(|t| crate::util::cut(t.trim(), 80)).filter(|t| !t.is_empty()).collect();
+    let channel = field("nyxchannel=").map(|c| crate::util::cut(c, 120)).filter(|c| !c.is_empty());
     match (path, size) {
-        (Some(path), _) => Ok(Downloaded { path, title, adult }),
+        (Some(path), _) => Ok(Downloaded { path, title, adult, tags, channel }),
         // --max-filesize skips without an error.
         (None, Some(n)) if n > max_bytes => Err(format!("The video is {}, larger than the upload limit ({}).", gb(n), gb(max_bytes))),
         (None, _) => Err("The download came back empty.".into()),
@@ -658,7 +663,7 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     let _ = app.db.exec("UPDATE playlist_import_items SET status='downloading', attempts=$3, updated_at=now() WHERE import_id=$1 AND video_id=$2", &[import_id.into(), vid.as_str().into(), attempts.into()]).await;
     let dir = downloads_dir(app);
     let t0 = std::time::Instant::now();
-    let Downloaded { path, title: yt_title, adult } = match download(&dir, import_id, &vid, app.settings.max_upload_bytes).await {
+    let Downloaded { path, title: yt_title, adult, tags: yt_tags, channel } = match download(&dir, import_id, &vid, app.settings.max_upload_bytes).await {
         Ok(d) => d,
         Err(e) => {
             let outcome = retry_or_fail(app, import_id, &vid, attempts, e).await;
@@ -677,6 +682,15 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     }
     let title = yt_title.or_else(|| item.s("title")).unwrap_or_else(|| format!("YouTube video {vid}"));
     let mut form = form_for(&p, &title, &vid);
+    // For the automatic tags (autotag.rs): what YouTube says about the video
+    // and the playlist it came from.
+    form.insert("source_tags_json".into(), json!(yt_tags).to_string());
+    if let Some(c) = channel {
+        form.insert("source_channel".into(), c);
+    }
+    if let Some(t) = p.s("title") {
+        form.insert("source_playlist".into(), t);
+    }
     if adult {
         form.insert("is_adult".into(), "true".into());
     }

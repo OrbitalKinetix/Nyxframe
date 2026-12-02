@@ -167,6 +167,12 @@ fn ram_reply(data: bytes::Bytes, ctype: &str, headers: &[(&str, String)]) -> Rep
 }
 
 pub async fn file_reply(req: &Req, path: &str, ctype: &str, headers: &[(&str, String)], ranges: bool) -> R<Reply> {
+    file_reply_patched(req, path, ctype, headers, ranges, None).await
+}
+
+/// file_reply with a same-length patch spliced over the bytes it covers
+/// (mp4sync: the `stss` table listing only IDR frames).
+pub async fn file_reply_patched(req: &Req, path: &str, ctype: &str, headers: &[(&str, String)], ranges: bool, patch: Option<&crate::mp4sync::Patch>) -> R<Reply> {
     let cacheable = ram_cacheable(ctype, ranges);
     if cacheable {
         if let Some(data) = crate::ramcache::get(path) {
@@ -206,8 +212,28 @@ pub async fn file_reply(req: &Req, path: &str, ctype: &str, headers: &[(&str, St
         } else {
             256 * 1024
         };
-        let stream = tokio_util::io::ReaderStream::with_capacity(f.take(len), chunk);
-        let mut r = Reply::stream(status, Body::from_stream(stream), ctype).header("Content-Length", len.to_string());
+        let split = if total == 0 { None } else { patch.and_then(|p| crate::mp4sync::split(start, end, p).map(|sp| (sp, p.bytes.clone()))) };
+        let body = match split {
+            None => Body::from_stream(tokio_util::io::ReaderStream::with_capacity(f.take(len), chunk)),
+            Some((sp, bytes)) => {
+                use futures_util::StreamExt;
+                // `f` sits at `start`, which is where `before` begins (or
+                // inside the patch, when there's no `before`).
+                let before = tokio_util::io::ReaderStream::with_capacity(f.take(sp.before.map_or(0, |b| b.1)), chunk);
+                let (a, b) = sp.patch.unwrap_or((0, 0));
+                let mid = futures_util::stream::iter([Ok::<_, std::io::Error>(bytes::Bytes::from(bytes).slice(a..b))]);
+                let after = match sp.after {
+                    Some((at, n)) => {
+                        let mut g = tokio::fs::File::open(path).await.map_err(|_| Reply::err(404, "File is missing."))?;
+                        let _ = g.seek(std::io::SeekFrom::Start(at)).await;
+                        tokio_util::io::ReaderStream::with_capacity(g.take(n), chunk).left_stream()
+                    }
+                    None => futures_util::stream::empty().right_stream(),
+                };
+                Body::from_stream(before.chain(mid).chain(after))
+            }
+        };
+        let mut r = Reply::stream(status, body, ctype).header("Content-Length", len.to_string());
         if status == 206 {
             r = r.header("Content-Range", format!("bytes {start}-{end}/{total}"));
         }
@@ -451,7 +477,10 @@ async fn file_response(req: Req, id: i64, download: bool, quality: Option<String
             return file_reply(&req, &t, "video/mp4", &[("Cache-Control", cc.into()), ("X-Video-Quality", q), ("X-Video-Codec", "h264/aac".into())], true).await;
         }
     }
-    file_reply(&req, &src, &mime, &[("Cache-Control", cc.into())], true).await
+    // Seeks restart at real IDR frames only (mp4sync); the first request
+    // of a source not scanned yet starts its scan and gets the file as is.
+    let patch = if item.s("media_kind").as_deref() == Some("video") { video::sync_patch(&app, id, &item).flatten() } else { None };
+    file_reply_patched(&req, &src, &mime, &[("Cache-Control", cc.into())], true, patch.as_deref()).await
 }
 
 /// serve_media_bytes_response's order: private, downloads-disabled, then 18+.
