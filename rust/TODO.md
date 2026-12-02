@@ -38,8 +38,12 @@
       stale ones that just spelled out the old placement dropped, "markimoo"/"mark" gone, people's own tags kept.
       Backups: tables `backup_20261202_media_tags_subs`, `backup_20261202_media_item_subcategories` (drop after
       a week if nobody complains).
-- [ ] Extra categories from a playlist (MODDED WARFARE's "PS5 Piracy", "Console Jailbreaks") are still put on
-      every video, and they feed tags (`ps5-piracy` on PS4 posts). Same menu treatment if wanted.
+- [x] Extra categories from a playlist are picked per video too (`PlaylistMenu::categories`): only a game,
+      platform, event or topic, or a name built on one ("PS5 Piracy" -> ps5, "Console Jailbreaks" -> jailbreak),
+      is per video; creators, franchises, genres, formats and themes stay on all. Existing posts: remove-only
+      (a category someone took off by hand isn't put back). MODDED WARFARE now: Jailbreaks / Console
+      Jailbreaks 504, PS5 Piracy 321 (was all 1016 each); 2 SonScotty animations lost "Garry's Mod".
+      Backups: `backup_20261202_media_item_categories`, `backup_20261202b_media_tags`.
 - [ ] 2 posts now have no subcategory (e.g. SnapCube "Sonic Destruction": none of its 4 game subcategories fit).
 - [ ] Grow `autotag_kb.json` as new franchises show up (add aliases + `i` implications + `c` context).
 

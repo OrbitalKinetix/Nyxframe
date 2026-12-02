@@ -462,7 +462,10 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     let menu_subs: Vec<String> = plain_json_list(form.get("candidate_subcategory_names_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).filter(|s| !s.trim().is_empty()).collect();
     let menu_tags: Vec<String> = form.get("candidate_tags").map(|t| t.split([',', '\n']).map(|x| x.trim().trim_start_matches('#').to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
     let mut picked_tags: Vec<String> = vec![];
-    if !menu_subs.is_empty() || !menu_tags.is_empty() {
+    let from_playlist = form.get("playlist_import_id").is_some();
+    let menu_cats: Vec<String> = if from_playlist { plain_json_list(form.get("extra_category_names_json")).iter().filter_map(|v| v.as_str().map(str::to_string)).collect() } else { vec![] };
+    let mut picked_cats: Option<Vec<String>> = None;
+    if !menu_subs.is_empty() || !menu_tags.is_empty() || !menu_cats.is_empty() {
         let titles: Vec<String> = match form.get("playlist_import_id").and_then(|v| v.trim().parse::<i64>().ok()) {
             Some(pid) => app.db.all("SELECT title FROM playlist_import_items WHERE import_id=$1 AND title IS NOT NULL", &[pid.into()]).await.iter().filter_map(|r| r.s("title")).collect(),
             None => vec![],
@@ -470,15 +473,19 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         let context: Vec<String> = [form.get("source_playlist"), form.get("source_channel"), form.get("category_name")].into_iter().flatten().cloned().collect();
         // Every title is matched against every name: CPU work, off the runtime.
         let (title_c, st) = (title.clone(), source_tags.clone());
-        let (s, t) = tokio::task::spawn_blocking(move || {
+        let has_cats = !menu_cats.is_empty();
+        let (s, t, c) = tokio::task::spawn_blocking(move || {
             let menu = crate::autotag::PlaylistMenu { context: &context, titles: &titles };
             let v = crate::autotag::VideoText { title: &title_c, source_tags: &st };
-            (menu.subcategories(&menu_subs, &v), menu.tags(&menu_tags, &v))
+            (menu.subcategories(&menu_subs, &v), menu.tags(&menu_tags, &v), menu.categories(&menu_cats, &v))
         })
         .await
         .unwrap_or_default();
         names_raw.extend(s.into_iter().map(|n| json!(n)));
         picked_tags = t;
+        if has_cats {
+            picked_cats = Some(c);
+        }
     }
     if let Some(e) = placement_names_error(&app, form).await {
         return err(400, &e);
@@ -490,7 +497,10 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     };
     let extra_kind = if kind == "video" { "video" } else { "image" };
     let extra_ids = media::normalize_category_ids(Some(&json!(plain_json_list(form.get("extra_category_ids_json")))));
-    let extra_names = media::normalize_category_names(Some(&json!(plain_json_list(form.get("extra_category_names_json")))));
+    let extra_names = match picked_cats {
+        Some(c) => media::normalize_category_names(Some(&json!(c))),
+        None => media::normalize_category_names(Some(&json!(plain_json_list(form.get("extra_category_names_json"))))),
+    };
     let extra_cats = match media::resolve_extra_categories(&app.db, category_id, extra_ids, extra_names, extra_kind, uid_).await {
         Ok(c) => c,
         Err(e) => return err(400, &e),

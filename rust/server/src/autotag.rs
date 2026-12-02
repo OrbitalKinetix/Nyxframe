@@ -542,6 +542,52 @@ fn unnamed_is_whole(name: &str) -> bool {
     }
 }
 
+/// The specific things a multi-word name is about ("PS5 Piracy" -> ps5,
+/// "Console Jailbreaks" -> jailbreak): games, platforms, events and topics
+/// it names, minus ones another of them implies.
+fn anchors(name: &str) -> Vec<String> {
+    let kb = &*KB;
+    let found: Vec<&Entity> = generate(&Input { title: name, ..Default::default() }, &[], 64)
+        .iter()
+        .filter_map(|t| kb.by_tag.get(t).map(|&i| &kb.entities[i]))
+        .filter(|e| matches!(e.k.as_str(), "game" | "platform" | "event" | "topic"))
+        .collect();
+    found.iter().filter(|e| !found.iter().any(|o| o.i.contains(&e.t))).map(|e| e.t.clone()).collect()
+}
+
+/// Whether a video is about an extra category: named outright, or (for a
+/// name like "PS5 Piracy") the video is about all of its anchors.
+fn category_names_video(name: &str, v: &VideoText) -> bool {
+    if names_video(name, v) {
+        return true;
+    }
+    let a = anchors(name);
+    if a.is_empty() {
+        return false;
+    }
+    let got = generate(&Input { title: v.title, source_tags: v.source_tags, ..Default::default() }, &[], 64);
+    a.iter().all(|t| got.contains(t))
+}
+
+/// Extra categories are broad shelves: only a game, platform, event or topic
+/// (or a name built on one, "PS5 Piracy") is per video; creators, franchises,
+/// genres, formats, themes and the playlist's own names stay on all.
+fn category_is_specific(name: &str, context: &[String]) -> bool {
+    let full = singular_words(name);
+    let kb = &*KB;
+    if kb.generic.iter().any(|g| singular_words(g) == full) {
+        return false;
+    }
+    let parts: Vec<String> = split_parens(name).iter().map(|p| singular_words(p)).filter(|p| !p.is_empty()).collect();
+    if context.iter().map(|c| singular_words(c)).any(|c| parts.iter().any(|p| has_phrase(&c, p))) {
+        return false;
+    }
+    match entity_for(&full) {
+        Some(e) => matches!(e.k.as_str(), "game" | "platform" | "event" | "topic"),
+        None => format_for(&full).is_none() && full.contains(' ') && !anchors(name).is_empty(),
+    }
+}
+
 /// A playlist's settings and the titles of all its videos.
 pub struct PlaylistMenu<'a> {
     /// The playlist's title, its channel and its main category (not the extra
@@ -568,6 +614,26 @@ impl PlaylistMenu<'_> {
                 Some(cast || (n > 0 && n >= self.titles.len()) || names_video(name, v))
             }
         }
+    }
+
+    /// The extra categories (of `names`) this video belongs in. One that no
+    /// title, or every title, is about stays on all of them.
+    pub fn categories(&self, names: &[String], v: &VideoText) -> Vec<String> {
+        self.categories_cached(names, v, &mut HashMap::new())
+    }
+
+    pub fn categories_cached(&self, names: &[String], v: &VideoText, counts: &mut HashMap<String, usize>) -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| {
+                if !category_is_specific(n, self.context) {
+                    return true;
+                }
+                let c = *counts.entry(format!("category:{n}")).or_insert_with(|| self.titles.iter().filter(|t| category_names_video(n, &VideoText { title: t, source_tags: &[] })).count());
+                c == 0 || c >= self.titles.len() || category_names_video(n, v)
+            })
+            .cloned()
+            .collect()
     }
 
     /// The subcategories (of `names`, the playlist's list) this video belongs in.
@@ -663,8 +729,17 @@ fn old_auto(p: &PostNow, learned: &[Learned], max: usize) -> Vec<String> {
 /// stale automatic ones and menu tags that don't fit dropped, fresh
 /// automatic tags after.
 #[allow(clippy::too_many_arguments)]
-pub fn replan(menu: &PlaylistMenu, menu_subs: &[String], menu_tags: &[String], p: &PostNow, learned: &[Learned], max: usize, max_len: i64, counts: &mut HashMap<String, usize>) -> (Vec<String>, Vec<String>) {
+pub fn replan(menu: &PlaylistMenu, menu_subs: &[String], menu_cats: &[String], menu_tags: &[String], p: &PostNow, learned: &[Learned], max: usize, max_len: i64, counts: &mut HashMap<String, usize>) -> (Vec<String>, Vec<String>, Vec<String>) {
     let v = VideoText { title: p.title, source_tags: &[] };
+    // Main category first, then the menu's extras that fit, then any others.
+    let mut cats: Vec<String> = p.categories.iter().take(1).cloned().collect();
+    // Only ever taken away: a category someone removed by hand stays removed.
+    cats.extend(menu.categories_cached(menu_cats, &v, counts).into_iter().filter(|c| p.categories.iter().skip(1).any(|x| same(x, c))));
+    for c in p.categories.iter().skip(1) {
+        if !menu_cats.iter().any(|m| same(m, c)) && !cats.iter().any(|x| same(x, c)) {
+            cats.push(c.clone());
+        }
+    }
     let mut subs: Vec<String> = if menu_subs.len() > 1 { menu.subcategories_cached(menu_subs, &v, counts) } else { menu_subs.to_vec() };
     for s in p.subcategories {
         if !menu_subs.iter().any(|m| same(m, s)) && !subs.iter().any(|x| same(x, s)) {
@@ -679,10 +754,10 @@ pub fn replan(menu: &PlaylistMenu, menu_subs: &[String], menu_tags: &[String], p
     let kept: Vec<String> = p.tags.iter().filter(|t| !menu_tags.iter().any(|m| same(m, t)) && !stale.iter().any(|a| same(a, t))).cloned().collect();
     let mut user = picked;
     user.extend(kept);
-    let auto = generate(&Input { title: p.title, description: p.description, filename: p.filename, user_tags: &user, categories: p.categories, subcategories: &subs, ..Default::default() }, learned, max);
+    let auto = generate(&Input { title: p.title, description: p.description, filename: p.filename, user_tags: &user, categories: &cats, subcategories: &subs, ..Default::default() }, learned, max);
     // The library's tag style: lowercase (tag search is case-sensitive).
     let user: Vec<String> = user.iter().map(|t| t.to_lowercase()).collect();
-    (subs, merge(&user, &auto, &[], max, max_len))
+    (subs, cats, merge(&user, &auto, &[], max, max_len))
 }
 
 // ---- learned vocabulary -----------------------------------------------------------------------------
@@ -816,6 +891,14 @@ mod tests {
         let subs = s(&["PS5", "Jailbreak News", "Console Piracy"]);
         assert_eq!(m.subcategories(&subs, &VideoText { title: "How to burn XGD2 and older Xbox 360 games", source_tags: &[] }), s(&["Console Piracy"]));
         assert_eq!(m.subcategories(&subs, &VideoText { title: "PS5 Jailbreak News: Umtx release", source_tags: &[] }), s(&["PS5", "Jailbreak News", "Console Piracy"]));
+        let cats = s(&["Jailbreaks", "PS5 Piracy", "Console Jailbreaks"]);
+        assert_eq!(m.categories(&cats, &VideoText { title: "How to Jailbreak the PS3 on 4.90", source_tags: &[] }), s(&["Jailbreaks", "Console Jailbreaks"]));
+        assert_eq!(m.categories(&cats, &VideoText { title: "New etaHEN 1.9b Released for PS5", source_tags: &[] }), s(&["PS5 Piracy"]));
+        assert_eq!(m.categories(&cats, &VideoText { title: "PS5 Jailbreak News: Umtx release", source_tags: &[] }), cats);
+        // Broad shelves stay: franchises, genres, formats, people.
+        let m = PlaylistMenu { context: &s(&["Sega in FNAF", "Sega In FNAF"]), titles: &s(&["Five Nights at Silver's", "Sonic.exe Nights"]) };
+        let cats = s(&["FNAF", "Five Night's At Freddy's", "RadicalSoda", "Horror", "Parodies/Voiceovers"]);
+        assert_eq!(m.categories(&cats, &VideoText { title: "Sonic.exe Nights", source_tags: &[] }), cats);
     }
 
     #[test]
@@ -836,7 +919,7 @@ mod tests {
     /// Re-places playlist posts exported from the DB (see rust/TODO.md):
     /// NYX_PLACEMENT_PLAYLISTS=playlists.jsonl ({id, title, cats, subs, tags, titles}),
     /// NYX_PLACEMENT_SAMPLE=posts.jsonl ({import, id, title, tags, cats, subs}),
-    /// NYX_AUTOTAG_NAMES=names.txt, optional NYX_PLACEMENT_OUT=plan.jsonl ({id, subs, tags});
+    /// NYX_AUTOTAG_NAMES=names.txt, optional NYX_PLACEMENT_OUT=plan.jsonl ({id, cats, subs, tags});
     /// cargo test -p nyxframe autotag::tests::placement_dry_run -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -859,9 +942,10 @@ mod tests {
             let (tags, cats, subs) = (strs(&r["tags"]), strs(&r["cats"]), strs(&r["subs"]));
             let title = r["title"].as_str().unwrap_or("");
             let post = PostNow { title, description: "", filename: "", tags: &tags, categories: &cats, subcategories: &subs };
-            let (ns, nt) = replan(&menu, &psubs, &ptags, &post, &learned, 12, 32, counts.entry(pid).or_default());
-            println!("{} | {}\n    subs {:?}\n      -> {:?}\n    tags {:?}\n      -> {:?}", r["id"], title, subs, ns, tags, nt);
-            out.push_str(&serde_json::json!({ "id": r["id"], "subs": ns, "tags": nt }).to_string());
+            let pextra: Vec<String> = pcats.iter().skip(1).cloned().collect();
+            let (ns, nc, nt) = replan(&menu, &psubs, &pextra, &ptags, &post, &learned, 12, 32, counts.entry(pid).or_default());
+            println!("{} | {}\n    cats {:?}\n      -> {:?}\n    subs {:?}\n      -> {:?}\n    tags {:?}\n      -> {:?}", r["id"], title, cats, nc, subs, ns, tags, nt);
+            out.push_str(&serde_json::json!({ "id": r["id"], "cats": nc, "subs": ns, "tags": nt }).to_string());
             out.push('\n');
         }
         if let Ok(path) = std::env::var("NYX_PLACEMENT_OUT") {
