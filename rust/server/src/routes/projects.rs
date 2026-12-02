@@ -30,7 +30,16 @@ pub async fn list(req: Req) -> R<Reply> {
                 })
             })
             .collect();
-        out.push(serde_json::json!({ "id": id, "name": name, "blurb": blurb, "website": website, "icon_url": format!("{origin}/site/img/{id}.png"), "builds": builds }));
+        let mut item = serde_json::json!({ "id": id, "name": name, "blurb": blurb, "website": website, "icon_url": format!("{origin}/site/img/{id}.png"), "builds": builds });
+        if *id == "lumisound" {
+            item["desktop"] = rpc_builds()
+                .await
+                .into_iter()
+                .map(|b| serde_json::json!({ "platform": b.platform, "label": rpc_label(&b.platform), "version": b.version, "size": b.size, "built_at": b.built_at, "filename": b.filename, "download_url": format!("{origin}/api/projects/lumisound/download?platform={}", b.platform) }))
+                .collect::<Vec<_>>()
+                .into();
+        }
+        out.push(item);
     }
     Ok(Reply::ok(serde_json::json!({ "apps": out })).header("Cache-Control", "public, max-age=300"))
 }
@@ -43,6 +52,8 @@ pub struct Build {
     pub build: Option<String>,
     pub size: u64,
     pub built_at: String,
+    /// Download name, e.g. "Lumisound-RPC-Windows-2.4.1.zip".
+    pub filename: String,
 }
 
 fn mirror_dir() -> String {
@@ -53,8 +64,35 @@ async fn manifest() -> Value {
     tokio::fs::read(format!("{}/manifest.json", mirror_dir())).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
 
-/// Mirrored builds of one app (`<app>-<platform>` entries), iOS first.
+/// Mirrored builds of one app (`<app>-<platform>` entries), iOS first. The
+/// desktop RPC files (`lumisound-rpc*`) have their own section: [`rpc_builds`].
 pub async fn builds(app: &str) -> Vec<Build> {
+    all_builds(app).await.into_iter().filter(|b| !b.platform.starts_with("rpc")).collect()
+}
+
+/// Lumisound on Discord, the desktop RPC companion: zips (Windows, macOS,
+/// Linux) first, then the bare executables.
+pub async fn rpc_builds() -> Vec<Build> {
+    let order = ["rpcwindows", "rpcmacos", "rpclinux", "rpcwindowsexe", "rpcmacosbin", "rpclinuxbin"];
+    let mut v: Vec<Build> = all_builds("lumisound").await.into_iter().filter(|b| order.contains(&b.platform.as_str())).collect();
+    v.sort_by_key(|b| order.iter().position(|o| *o == b.platform).unwrap_or(99));
+    v
+}
+
+/// Button label for a desktop RPC file.
+pub fn rpc_label(platform: &str) -> &'static str {
+    match platform {
+        "rpcwindows" => "Windows",
+        "rpcmacos" => "macOS",
+        "rpclinux" => "Linux",
+        "rpcwindowsexe" => "Windows app only",
+        "rpcmacosbin" => "macOS app only",
+        "rpclinuxbin" => "Linux app only",
+        _ => "Download",
+    }
+}
+
+async fn all_builds(app: &str) -> Vec<Build> {
     let m = manifest().await;
     let mut out: Vec<Build> = m["apps"]
         .as_object()
@@ -68,6 +106,7 @@ pub async fn builds(app: &str) -> Vec<Build> {
                 build: (e["source"].as_str() == Some("build")).then(|| e["build"].as_str().map(str::to_string)).flatten(),
                 size: e["size"].as_u64().unwrap_or(0),
                 built_at: e["built_at"].as_str().unwrap_or_default().to_string(),
+                filename: e["filename"].as_str().unwrap_or_default().to_string(),
             })
         })
         .collect();
@@ -92,7 +131,13 @@ pub async fn download(req: Req) -> R<Reply> {
     }
     let path = format!("{}/{file}", mirror_dir());
     let name = e["filename"].as_str().unwrap_or(file).replace('"', "");
-    let ctype = if file.ends_with(".apk") { "application/vnd.android.package-archive" } else { "application/octet-stream" };
+    let ctype = if file.ends_with(".apk") {
+        "application/vnd.android.package-archive"
+    } else if file.ends_with(".zip") {
+        "application/zip"
+    } else {
+        "application/octet-stream"
+    };
     let headers = [("Content-Disposition", format!("attachment; filename=\"{name}\"")), ("Cache-Control", "private, max-age=0, no-cache".to_string())];
     file_reply(&req, &path, ctype, &headers, true).await
 }

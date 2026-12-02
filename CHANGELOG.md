@@ -16,6 +16,7 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
 

@@ -97,6 +97,8 @@ pub async fn other_projects(req: Req) -> R<Reply> {
     for &(id, name, tag, link) in apps {
         cards.push((id, name, tag, link, crate::routes::projects::builds(id).await));
     }
+    // Lumisound on Discord (desktop RPC app): its own card under Lumisound.
+    let rpc = crate::routes::projects::rpc_builds().await;
     let label = |p: &str| match p {
         "ios" => "iPhone",
         "tvos" => "Apple TV",
@@ -128,6 +130,25 @@ pub async fn other_projects(req: Req) -> R<Reply> {
                             }
                             @if builds.is_empty() { span.dim { "No build available yet." } }
                             @if let Some(l) = link { a.btn href=(l) target="_blank" rel="noopener" { "Open" } }
+                        }
+                    }
+                    @if *id == "lumisound" && !rpc.is_empty() {
+                        div.app-card.app-card-sub {
+                            img src="/site/img/lumisound.png" alt="" loading="lazy";
+                            div {
+                                h3 { "Lumisound on Discord" }
+                                p { "Desktop companion for Windows, macOS and Linux: shows what you're playing in Lumisound on your Discord profile. Run it with Discord open, then enter the setup code from Lumisound → Settings → Discord on your computer." }
+                                @if let Some(b) = rpc.first() {
+                                    p.dim { @if let Some(v) = &b.version { "v" (v) " · " } "built " (b.built_at.get(..10).unwrap_or("")) }
+                                }
+                            }
+                            div.app-dl {
+                                @for b in &rpc {
+                                    a.btn.primary[!b.platform.ends_with("exe") && !b.platform.ends_with("bin")] href=(format!("/api/projects/lumisound/download?platform={}", b.platform)) download {
+                                        (icon("download")) (crate::routes::projects::rpc_label(&b.platform)) span.dim { " · " (mb(b.size)) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

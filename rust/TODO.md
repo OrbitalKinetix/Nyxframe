@@ -554,3 +554,8 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] Tests: player 41, core 19 (3 engine tests), Swift call check against generated bindings
 - [x] Deployed 2026-11-23, e2e 22/22, iOS/tvOS v1.58.0 released (AltStore source updated by hand: the release step hit a rebase conflict)
 - [x] `music_migrate`: both tracks moved to files (-13.9 and -15.6 LUFS in, -16 out); [ ] listen for crossfade quality
+
+## 2026-12-02 — Lumisound on Discord downloads
+- [ ] (next build slot) Apps page: "Lumisound on Discord" card under Lumisound (zips + app-only binaries from
+      the hosthub mirror, `routes/projects.rs::rpc_builds`), `lumisound-rpc*` kept off the Lumisound card,
+      `/api/projects` JSON gains `desktop` for Lumisound, zips served as application/zip. Deploy after hosthub.

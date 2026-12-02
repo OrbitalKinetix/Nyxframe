@@ -532,6 +532,8 @@ code.sql { display: block; white-space: pre-wrap; word-break: break-word; font-s
 .app-card h3 { font-size: 19px; }
 .app-card p { margin: 4px 0 0; color: var(--muted); }
 .app-card .btn { align-self: flex-start; }
+.app-card-sub { border-left: 3px solid #5865f2; }
+.app-card-sub img { width: 48px; height: 48px; border-radius: 12px; }
 .app-dl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
 .app-dl .btn .dim { color: inherit; opacity: .8; font-weight: 400; }
 .apps { margin-bottom: 48px; }
