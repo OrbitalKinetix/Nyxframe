@@ -174,11 +174,17 @@ fn start_image_warmer(app: &AppRef) {
                 if total > 0 {
                     println!("[nyxframe] image warmer: pass done, {total} renditions");
                 }
-                app.telemetry.job_result("image_warmer", true, t0.elapsed().as_millis() as i64, Some(json!({ "event": "pass_done", "rendered": total })));
+                // Only laps that rendered something get a telemetry row.
+                app.telemetry.job_result("image_warmer", true, t0.elapsed().as_millis() as i64, (total > 0).then(|| json!({ "event": "pass_done", "rendered": total })));
+                // A lap that rendered nothing: everything is warm (uploads
+                // warm their own renditions, upload.rs), so the next lap can
+                // wait. Each lap is ~17 listing queries; at a minute apart
+                // that was 36,000 queries in 41 h for no work.
+                let rest = if total == 0 { env_num("GALLERY_IMAGE_WARMER_IDLE_SECS", 900.0).max(60.0) as u64 } else { 60 };
                 cursor = None;
                 total = 0;
                 pass_recent = true;
-                tokio::time::sleep(secs(60)).await;
+                tokio::time::sleep(secs(rest)).await;
                 continue;
             }
             cursor = rows.last().and_then(|r| r.i("id"));
@@ -320,10 +326,17 @@ async fn stale_cleanup(app: AppRef) -> Option<Value> {
                 let n = e.file_name().to_string_lossy().to_string();
                 let Some(variant) = n.strip_suffix(".pending") else { continue };
                 let vdir = format!("{up}/_hls_cache/{variant}");
-                if age_secs(&e.path()).is_some_and(|a| a > 3600) && !video::variant_ready(&vdir) {
+                if !age_secs(&e.path()).is_some_and(|a| a > 3600) {
+                    continue;
+                }
+                if !video::variant_ready(&vdir) {
                     freed += dir_size(std::path::Path::new(&vdir));
                     let _ = std::fs::remove_dir_all(&vdir);
                     let _ = std::fs::remove_file(e.path());
+                    removed += 1;
+                } else if std::fs::remove_file(e.path()).is_ok() {
+                    // A finished rendition's marker a restart left behind
+                    // (running encodes re-stamp theirs every few minutes).
                     removed += 1;
                 }
             }
@@ -731,11 +744,34 @@ pub fn hls_usage() -> Value {
 /// * `GALLERY_HLS_CACHE_MAX_GB` (default 0 = no cap) caps the cache across
 ///   all drives (trimmed to 90% of it).
 ///
-/// Renditions watched in the last 24 h, being written (.pid / .pending) or
-/// mid-move stay. Trimmed ones are remembered (video::mark_evicted) so the
-/// warmer doesn't re-encode them; a viewer makes them again on demand.
+/// * a finished transcoded rung that is nearly as big as its whole source
+///   (`GALLERY_HLS_FAT_RATIO`, default 0.9 of the source's bytes, 0 = off)
+///   goes once it hasn't been watched for a day: it has fewer pixels than
+///   the source at the same bitrate or more, so it costs the disk space of
+///   the original and looks worse. These were encoded before rungs were
+///   capped at the source's bitrate (`video::encode_rates`); made again on
+///   demand, they come out at well under the source's size. Measured
+///   2026-12-06: 104 such rungs, 11.8 GB (55 bigger than the source).
+///
+/// Renditions watched in the last 24 h, being written (a running ffmpeg's
+/// .pid, a .pending under an hour old) or mid-move stay. A .pid whose ffmpeg
+/// is gone (a restart killed it) no longer pins a rendition forever (two
+/// stream copies from 2026-11-22 sat there 13 days). Trimmed ones are
+/// remembered (video::mark_evicted) so the warmer doesn't re-encode them;
+/// a viewer makes them again on demand.
 async fn hls_trim(app: AppRef) -> Option<Value> {
-    let _ = &app;
+    let fat_ratio = env_num("GALLERY_HLS_FAT_RATIO", 0.9);
+    // Source sizes for the fat-rung check (only finished rungs use them).
+    let sources: HashMap<i64, u64> = if fat_ratio > 0.0 {
+        app.db
+            .all("SELECT id, file_size FROM media_items WHERE media_kind='video' AND deleted_at IS NULL AND file_size > 0", &[])
+            .await
+            .iter()
+            .filter_map(|r| Some((r.i("id")?, r.i("file_size")? as u64)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
     let res = tokio::task::spawn_blocking(move || {
         let floor = env_num("GALLERY_HLS_MIN_FREE_PCT", 8.0) / 100.0;
         let cap = (env_num("GALLERY_HLS_CACHE_MAX_GB", 0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
@@ -753,6 +789,7 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
         let mut all: Vec<(i64, String, String, String, u64)> = Vec::new();
         let mut per_root: HashMap<String, u64> = HashMap::new();
         let (mut copies, mut copies_freed) = (Vec::<String>::new(), 0u64);
+        let mut fat = 0usize;
         for (root, _, _) in &space {
             let Ok(rd) = std::fs::read_dir(format!("{root}/_hls_cache")) else { continue };
             for e in rd.flatten() {
@@ -763,7 +800,7 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
                 let p = e.path();
                 let size = dir_size(&p);
                 *per_root.entry(root.clone()).or_default() += size;
-                if name.ends_with(".moving") || p.join(".pid").exists() || std::path::Path::new(&format!("{}.pending", p.display())).exists() {
+                if name.ends_with(".moving") || rendition_busy(&p, now) {
                     continue;
                 }
                 let watched = std::fs::read_to_string(p.join(".last_watched"))
@@ -783,6 +820,15 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
                     continue;
                 }
                 if now - watched < keep_recent {
+                    continue;
+                }
+                if fat_rung(&name, size, &sources, fat_ratio) && video::variant_ready(&p.to_string_lossy()) && std::fs::remove_dir_all(&p).is_ok() {
+                    if let Some(v) = per_root.get_mut(root) {
+                        *v = v.saturating_sub(size);
+                    }
+                    copies_freed += size;
+                    copies.push(name);
+                    fat += 1;
                     continue;
                 }
                 all.push((watched, root.clone(), name, p.to_string_lossy().to_string(), size));
@@ -835,7 +881,7 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
         video::mark_evicted(&trimmed);
         crate::storage::invalidate();
         let roots: Vec<Value> = crate::storage::space().into_iter().map(|(r, a, t)| json!({ "root": r, "available": a, "total": t, "hls_bytes": per_root.get(&r).copied().unwrap_or(0) })).collect();
-        let usage = json!({ "measured_at": now, "roots": roots, "hls_total_bytes": per_root.values().sum::<u64>(), "trimmed": trimmed.len(), "freed_bytes": freed, "cap_bytes": cap, "floor_pct": floor * 100.0 });
+        let usage = json!({ "measured_at": now, "roots": roots, "hls_total_bytes": per_root.values().sum::<u64>(), "trimmed": trimmed.len(), "fat_trimmed": fat, "freed_bytes": freed, "cap_bytes": cap, "floor_pct": floor * 100.0 });
         *HLS_USAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(usage);
         (!trimmed.is_empty()).then_some((trimmed.len(), freed))
     })
@@ -844,6 +890,29 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
     .flatten()?;
     println!("[nyxframe] hls cache trim: removed {} rendition(s), {} bytes", res.0, res.1);
     Some(json!({ "trimmed": res.0, "freed_bytes": res.1 }))
+}
+
+/// A rendition something is still writing: its ffmpeg is running, or it was
+/// started (`.pending`) less than an hour ago. Markers left by a run a
+/// restart cut off don't count.
+fn rendition_busy(dir: &std::path::Path, now: i64) -> bool {
+    let pid = std::fs::read_to_string(dir.join(".pid")).ok().and_then(|t| t.trim().parse::<i64>().ok());
+    if pid.is_some_and(video::ffmpeg_running) {
+        return true;
+    }
+    let pending = std::path::PathBuf::from(format!("{}.pending", dir.display()));
+    std::fs::metadata(&pending).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|t| now - (t.as_secs() as i64) < 3600)
+}
+
+/// A transcoded rung (`<id>_<quality>_<seed>`, not the stream copy) whose
+/// bytes are at least `ratio` of its source's.
+fn fat_rung(name: &str, bytes: u64, sources: &HashMap<i64, u64>, ratio: f64) -> bool {
+    let mut parts = name.split('_');
+    let (Some(id), Some(quality)) = (parts.next().and_then(|i| i.parse::<i64>().ok()), parts.next()) else { return false };
+    if ratio <= 0.0 || quality == "original" || parts.next().is_none() {
+        return false;
+    }
+    sources.get(&id).is_some_and(|src| *src > 0 && bytes as f64 >= *src as f64 * ratio)
 }
 
 /// Batch / collection zips a crash or dropped request left behind.
@@ -1149,5 +1218,44 @@ pub fn start(app: &AppRef) {
                 tokio::time::sleep(secs(600)).await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fat_rungs() {
+        let src: HashMap<i64, u64> = [(10, 1000), (11, 0)].into_iter().collect();
+        assert!(fat_rung("10_720p_abc", 950, &src, 0.9));
+        assert!(fat_rung("10_480p-hevc_abc", 1200, &src, 0.9));
+        assert!(!fat_rung("10_720p_abc", 899, &src, 0.9), "under the ratio");
+        assert!(!fat_rung("10_original_abc", 5000, &src, 0.9), "stream copies have their own rule");
+        assert!(!fat_rung("10_720p_abc", 5000, &src, 0.0), "0 turns it off");
+        assert!(!fat_rung("11_720p_abc", 5000, &src, 0.9), "unknown source size");
+        assert!(!fat_rung("12_720p_abc", 5000, &src, 0.9), "no such post");
+        assert!(!fat_rung("10_720p", 5000, &src, 0.9), "not a rendition name");
+        assert!(!fat_rung("x_720p_abc", 5000, &src, 0.9));
+    }
+
+    #[test]
+    fn stale_markers_dont_pin() {
+        let base = std::env::temp_dir().join(format!("nyx-busy-{}", std::process::id()));
+        let dir = base.join("5_720p_k");
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = crate::util::now();
+        assert!(!rendition_busy(&dir, now));
+        // A .pid of a process that isn't ffmpeg (this test) or is gone.
+        std::fs::write(dir.join(".pid"), std::process::id().to_string()).unwrap();
+        assert!(!rendition_busy(&dir, now));
+        std::fs::write(dir.join(".pid"), "999999999").unwrap();
+        assert!(!rendition_busy(&dir, now));
+        // A fresh .pending counts, an old one doesn't.
+        let pending = base.join("5_720p_k.pending");
+        std::fs::write(&pending, now.to_string()).unwrap();
+        assert!(rendition_busy(&dir, now));
+        assert!(!rendition_busy(&dir, now + 2 * 3600));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -253,13 +253,17 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, _) = hls_access(&req, id).await?;
     let app = req.app.clone();
-    finalize_sprite_vtt(&app, id, &item).await;
-    let mut sprite = ensure_sprite(&app, id, &item).await;
-    let captions = ensure_captions(&app, id, &item).await;
+    // The file checks (USB drive) and the description (database) don't
+    // wait on each other. ensure_sprite says "ready" only when both sprite
+    // files are there (it was checked a second time here before).
+    let files = async {
+        finalize_sprite_vtt(&app, id, &item).await;
+        tokio::join!(ensure_sprite(&app, id, &item), ensure_captions(&app, id, &item))
+    };
+    let own_p = [id.into()];
+    let own_q = app.db.opt("SELECT description FROM media_items WHERE id=$1", &own_p);
+    let ((sprite, captions), own_row) = tokio::join!(files, own_q);
     let p = Paths::new(&app, id, &item);
-    if !(exists(&p.f("sprite.jpg")) && exists(&p.f("sprite.vtt"))) {
-        sprite = "pending";
-    }
     let q = qs(&req);
     let mut s = json!({ "status": sprite });
     if sprite == "ready" {
@@ -271,7 +275,7 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
     if captions == "ready" {
         c["vtt_url"] = json!(format!("/api/media/{id}/captions/en.vtt{q}"));
     }
-    let own = app.db.opt("SELECT description FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("description")).unwrap_or_default();
+    let own = own_row.and_then(|r| r.s("description")).unwrap_or_default();
     // Nocturne extras: replay heatmap, crowd moments, scene strip.
     let scenes_dir = (sprite == "ready").then(|| p.dir.clone());
     let scenes_task = async move {

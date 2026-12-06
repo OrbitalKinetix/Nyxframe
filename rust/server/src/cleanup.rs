@@ -14,6 +14,9 @@
 //! | `missing_originals`   | posts whose original / custom thumbnail is on no drive      | report only               |
 //! | `cache_orphans`       | thumb / preview / extras / watermark / comment / avatar     | delete (after 24 h)       |
 //! |                       | caches of posts or users that no longer exist               |                           |
+//! | `original_cache`      | `_original_cache` copies (made for originals that once      | delete when byte-for-byte |
+//! |                       | lived in the database) of originals now on the same drive,  | the same as the original, |
+//! |                       | and copies no reader accepts (size differs from the post's) | or never read             |
 //! | `dead_renditions`     | HLS renditions never finished and idle for 7 days           | delete                    |
 //! | `duplicate_renditions`| the same rendition on two drives                            | keep the finished one     |
 //! | `stale_slots`         | GPU / remux slot claims nobody has renewed for an hour      | delete                    |
@@ -56,6 +59,8 @@ const SAMPLES: usize = 20;
 /// Originals sanity cap: more "orphans" than this share of referenced
 /// files means the database snapshot is suspect, so nothing is moved.
 const ORPHAN_SHARE_CAP: f64 = 0.05;
+/// Original-bytes cache files younger than this may still be being written.
+const ORIGINAL_CACHE_MIN_AGE: u64 = 3600;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST: Mutex<Option<Value>> = Mutex::new(None);
@@ -123,10 +128,12 @@ pub struct Snapshot {
     user_ids: HashSet<i64>,
     /// (post id, relative path) that should be on disk.
     expected: Vec<(i64, String)>,
+    /// Post id -> (relative path of its original, size the row records).
+    originals: HashMap<i64, (String, i64)>,
 }
 
 async fn snapshot(app: &App) -> Result<Snapshot, String> {
-    let rows = app.db.query("SELECT id, storage_path, custom_thumb_path, deleted_at IS NOT NULL AS deleted FROM media_items", &[]).await?;
+    let rows = app.db.query("SELECT id, storage_path, custom_thumb_path, file_size, deleted_at IS NOT NULL AS deleted FROM media_items", &[]).await?;
     let users = app.db.query("SELECT id FROM users", &[]).await?;
     let mut s = Snapshot::default();
     for r in &rows {
@@ -143,6 +150,9 @@ async fn snapshot(app: &App) -> Result<Snapshot, String> {
             }
             if !deleted {
                 s.expected.push((id, p.clone()));
+            }
+            if k == "storage_path" {
+                s.originals.insert(id, (p.clone(), r.i("file_size").unwrap_or(0)));
             }
             s.referenced.insert(p);
         }
@@ -219,6 +229,12 @@ pub struct Opts {
     pub temp_dirs: Vec<String>,
     pub large: (u64, Option<String>),
     pub now: SystemTime,
+    /// Most original-cache bytes compared against their originals in one
+    /// pass (`GALLERY_ORIGINAL_CACHE_COMPARE_GB`, default 4): each byte
+    /// compared is read twice from the drive.
+    pub compare_budget: u64,
+    /// Stop comparing while the disks are stalled (off in tests).
+    pub yield_to_io: bool,
 }
 
 /// Every file check, on a blocking thread. `snap` is None when the
@@ -230,6 +246,7 @@ pub fn scan(snap: Option<&Snapshot>, o: &Opts) -> Report {
         Some(s) if !s.all_ids.is_empty() => {
             originals(&mut r, s, o);
             cache_orphans(&mut r, s, o);
+            original_cache(&mut r, s, o);
         }
         Some(_) => r.check("orphan_originals", "Unreferenced originals").notes.push("Database returned no posts; original and cache checks skipped.".into()),
         None => r.check("orphan_originals", "Unreferenced originals").notes.push("Database unavailable; original and cache checks skipped.".into()),
@@ -523,6 +540,104 @@ fn cache_orphans(r: &mut Report, s: &Snapshot, o: &Opts) {
     }
 }
 
+/// `_original_cache/<shard>/<id>_<key>.bin`: a copy of a post's original
+/// made back when originals lived in the database (`serve::db_blob_to_cache`).
+/// Every post's original is a file now, so where the copy sits on the same
+/// drive as its original it only doubles the space (2026-12-06: 1,362
+/// copies, 8.96 GB on the uploads SSD, all of them). A copy goes when:
+/// * it is byte-for-byte the original (compared, not assumed), or
+/// * the post records a size and the copy has another one: no reader takes
+///   it (`serve::cached_original_ok`), so it is dead weight.
+///
+/// Readers fall back to the original (`serve::source_path`). Left alone: a
+/// copy on another drive than its original (it may be the faster copy), an
+/// original that doesn't match its own row (the copy may be the good one),
+/// copies younger than an hour (maybe being written).
+fn original_cache(r: &mut Report, s: &Snapshot, o: &Opts) {
+    use std::os::unix::fs::MetadataExt;
+    let c = r.check("original_cache", "Original copies already on disk");
+    let mut budget = o.compare_budget;
+    'roots: for root in &o.roots {
+        for (p, name) in shallow_files(&Path::new(root).join("_original_cache")) {
+            if is_leftover(&name) || name.contains(".part") || !name.ends_with(".bin") {
+                continue;
+            }
+            let Some((rel, row_size)) = leading_id(&name).and_then(|id| s.originals.get(&id)) else { continue };
+            let Ok(cm) = std::fs::symlink_metadata(&p) else { continue };
+            if !cm.is_file() || age(&cm, o.now) < ORIGINAL_CACHE_MIN_AGE {
+                continue;
+            }
+            let Some((orig, om)) = o.roots.iter().map(|other| Path::new(other).join(rel)).find_map(|q| std::fs::metadata(&q).ok().filter(|m| m.is_file()).map(|m| (q, m))) else { continue };
+            // Another drive, the same file (a hard link frees nothing), or
+            // an original that isn't what its row says.
+            if om.dev() != cm.dev() || om.ino() == cm.ino() || om.len() == 0 || (*row_size > 0 && om.len() != *row_size as u64) {
+                continue;
+            }
+            let never_read = *row_size > 0 && cm.len() != *row_size as u64;
+            if !never_read {
+                if o.yield_to_io && crate::jobs::io_stalled() {
+                    c.notes.push("Disks busy: the rest is compared on the next pass.".into());
+                    break 'roots;
+                }
+                if cm.len() > budget {
+                    c.notes.push("Compare budget for this pass used up: the rest is compared on the next pass.".into());
+                    break 'roots;
+                }
+                budget -= cm.len();
+                if !same_bytes(&p, &orig) {
+                    c.notes.push(format!("{} differs from its original; left alone", p.display()));
+                    continue;
+                }
+            }
+            c.hit(p.display().to_string(), cm.len());
+            if !o.dry && std::fs::remove_file(&p).is_ok() {
+                crate::ramcache::forget(&p.to_string_lossy());
+                c.done(cm.len());
+            }
+        }
+    }
+}
+
+/// Byte-for-byte equal files (1 MB reads; the pages are dropped afterwards
+/// so a pass over gigabytes doesn't push hot thumbnails out of the page
+/// cache).
+pub fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    fn fill(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut n = 0;
+        while n < buf.len() {
+            match f.read(&mut buf[n..])? {
+                0 => break,
+                k => n += k,
+            }
+        }
+        Ok(n)
+    }
+    fn drop_pages(f: &std::fs::File) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: f's descriptor is open for the call's duration.
+        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+    let (Ok(mut x), Ok(mut y)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    if x.metadata().map(|m| m.len()).ok() != y.metadata().map(|m| m.len()).ok() {
+        return false;
+    }
+    let (mut bx, mut by) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let same = loop {
+        match (fill(&mut x, &mut bx), fill(&mut y, &mut by)) {
+            (Ok(n), Ok(m)) if n == m && bx[..n] == by[..m] => {
+                if n == 0 {
+                    break true;
+                }
+            }
+            _ => break false,
+        }
+    };
+    drop_pages(&x);
+    drop_pages(&y);
+    same
+}
+
 /// HLS renditions: dead partials and copies on two drives.
 fn renditions(r: &mut Report, o: &Opts) {
     let busy = |dir: &Path| -> bool {
@@ -711,7 +826,16 @@ pub async fn run(app: &App, dry: bool) -> Option<Value> {
     let t0 = std::time::Instant::now();
     let snap = snapshot(app).await;
     let db_error = snap.as_ref().err().cloned();
-    let opts = Opts { dry, roots: crate::storage::roots(), temp_dirs: vec![std::env::temp_dir().to_string_lossy().into_owned()], large: crate::storage::large(), now: SystemTime::now() };
+    let compare_gb = std::env::var("GALLERY_ORIGINAL_CACHE_COMPARE_GB").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(4.0).max(0.0);
+    let opts = Opts {
+        dry,
+        roots: crate::storage::roots(),
+        temp_dirs: vec![std::env::temp_dir().to_string_lossy().into_owned()],
+        large: crate::storage::large(),
+        now: SystemTime::now(),
+        compare_budget: (compare_gb * 1024.0 * 1024.0 * 1024.0) as u64,
+        yield_to_io: true,
+    };
     let report = tokio::task::spawn_blocking(move || {
         crate::storage::idle_io(true);
         let r = scan(snap.as_ref().ok(), &opts);
@@ -792,6 +916,25 @@ mod tests {
     }
 
     #[test]
+    fn same_bytes_compares_everything() {
+        let base = std::env::temp_dir().join(format!("nyx-samebytes-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let big: Vec<u8> = (0..(3 << 20) + 17).map(|i| (i % 251) as u8).collect();
+        let mut other = big.clone();
+        *other.last_mut().unwrap() ^= 1;
+        let (x, y, z, short) = (base.join("x"), base.join("y"), base.join("z"), base.join("s"));
+        std::fs::write(&x, &big).unwrap();
+        std::fs::write(&y, &big).unwrap();
+        std::fs::write(&z, &other).unwrap();
+        std::fs::write(&short, &big[..big.len() - 1]).unwrap();
+        assert!(same_bytes(&x, &y));
+        assert!(!same_bytes(&x, &z), "last byte differs");
+        assert!(!same_bytes(&x, &short), "length differs");
+        assert!(!same_bytes(&x, &base.join("missing")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn full_pass() {
         let now = SystemTime::now();
         let base = std::env::temp_dir().join(format!("nyx-doctor-test-{}", std::process::id()));
@@ -823,6 +966,13 @@ mod tests {
         write(&a.join("_transcode_slots/slot_1"), "100", 0, now);
         write(&a.join("_quarantine/media/ff/expired.mp4"), "q", 40, now);
         write(&a.join("_quarantine/media/aa/back.mp4"), "q", 40, now);
+        // Original-bytes cache: a copy of post 1's original (same bytes), a
+        // copy of post 4's whose size isn't the post's (never read), a copy
+        // that differs from post 2's original, a fresh one.
+        write(&a.join("_original_cache/01/1_abc.bin"), "k", 2, now);
+        write(&a.join("_original_cache/04/4_old.bin"), "bigfil", 2, now);
+        write(&a.join("_original_cache/02/2_x.bin"), "X", 2, now);
+        write(&a.join("_original_cache/01/1_new.bin"), "k", 0, now);
         std::fs::create_dir_all(a.join("media/99")).unwrap();
         // Directory mtimes: make the dead rendition and the empty shard old.
         for d in [a.join("_hls_cache/3_480p_k"), a.join("media/99"), a.join("_extras_cache/3_key")] {
@@ -837,8 +987,11 @@ mod tests {
             s.referenced.insert(p.into());
         }
         s.expected = vec![(1, "media/aa/keep.mp4".into()), (4, "media/bb/big.mp4".into()), (5, "media/zz/lost.mp4".into())];
+        s.originals.insert(1, ("media/aa/keep.mp4".into(), 1));
+        s.originals.insert(2, ("media/cc/deleted.mp4".into(), 1));
+        s.originals.insert(4, ("media/bb/big.mp4".into(), 7));
         let roots = vec![a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()];
-        let opts = |dry| Opts { dry, roots: roots.clone(), temp_dirs: vec![], large: (3, Some(roots[1].clone())), now };
+        let opts = |dry| Opts { dry, roots: roots.clone(), temp_dirs: vec![], large: (3, Some(roots[1].clone())), now, compare_budget: 1 << 30, yield_to_io: false };
 
         // Dry run: finds, changes nothing.
         let r = scan(Some(&s), &opts(true));
@@ -852,6 +1005,8 @@ mod tests {
         assert_eq!(n(&r, "dead_renditions"), 1);
         assert_eq!(n(&r, "duplicate_renditions"), 1);
         assert_eq!(n(&r, "stale_slots"), 1);
+        assert_eq!(n(&r, "original_cache"), 2, "{:?}", r.get("original_cache").unwrap().samples);
+        assert!(a.join("_original_cache/01/1_abc.bin").exists() && a.join("_original_cache/04/4_old.bin").exists());
         assert!(a.join("media/dd/orphan.mp4").exists() && a.join("media/ee/x.mp4.tmp.42").exists());
 
         // Real run.
@@ -878,6 +1033,17 @@ mod tests {
         assert!(a.join("_hls_cache/1_720p_k").exists() && !b.join("_hls_cache/1_720p_k").exists());
         assert!(!a.join("_transcode_slots/slot_1").exists());
         assert!(!a.join("media/99").exists());
+        // Original copies: duplicate + never-read ones gone, the differing
+        // and the fresh one kept, originals untouched.
+        assert!(!a.join("_original_cache/01/1_abc.bin").exists() && !a.join("_original_cache/04/4_old.bin").exists());
+        assert!(a.join("_original_cache/02/2_x.bin").exists() && a.join("_original_cache/01/1_new.bin").exists());
+        assert!(a.join("media/aa/keep.mp4").exists() && b.join("media/bb/big.mp4").exists() && a.join("media/cc/deleted.mp4").exists());
+        assert_eq!(std::fs::read(a.join("media/aa/keep.mp4")).unwrap(), b"k");
+        // A budget too small for the next copy: nothing compared, nothing removed.
+        write(&a.join("_original_cache/01/1_abc.bin"), "k", 2, now);
+        let r = scan(Some(&s), &Opts { compare_budget: 0, ..opts(false) });
+        assert_eq!(r.get("original_cache").unwrap().fixed, 0);
+        assert!(a.join("_original_cache/01/1_abc.bin").exists());
 
         // A database that "lost" its posts: originals untouched.
         let r = scan(Some(&Snapshot::default()), &opts(false));

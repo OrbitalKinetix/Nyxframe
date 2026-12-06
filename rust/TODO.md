@@ -1,5 +1,56 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-06 — storage tricks + ms on every call (owner: "new storage optimization tricks, optimize ms")
+Measured first (host, read-only): FASTSSD 22 GB free of 234 (media 77.7 GB, `_hls_cache` 67.9 GB,
+`_original_cache` 8.9 GB, quarantine 1.4 GB, thumbs 1.2 GB, previews 0.9 GB); pgstore 52.6 GB free of 688
+(media 603 GB, `_hls_cache` 45.7 GB). HLS cache 1,128 renditions / 119 GB (480p 44.8, 720p 33.6, stream copies
+27.2, 720p-hevc 8.2, 144p 3.8). DB 150 MB (telemetry 7.5 MB: retention already fine). Duplicate originals:
+none (uploads are content-addressed; 4 same-sha pairs already share one file).
+- [x] **Original-bytes cache dedupe** (storage doctor check `original_cache`, `cleanup.rs`): all 1,362 files in
+      `_original_cache` (1,331 images 5.47 GB + 31 videos 3.87 GB) are copies of originals that sit on the same
+      drive (sampled: sha256 = the post's content_sha256). Made when originals lived in the DB; `source_path`
+      preferred them. A copy goes only after a byte-for-byte compare with the original (or when its size isn't
+      the post's, so no reader accepts it: 2 videos, 0.38 GB). Copies on another drive than their original, or
+      next to an original that doesn't match its row, are left alone. Up to `GALLERY_ORIGINAL_CACHE_COMPARE_GB`
+      (default 4) compared per pass, pauses while the disks stall, page cache dropped after each compare.
+      Expected: ~9 GB back on FASTSSD over the first 2-3 doctor passes (every 6 h; or Admin > Storage > Clean up now).
+- [x] **Fat renditions** (`jobs::hls_trim`, `GALLERY_HLS_FAT_RATIO`, default 0.9, 0 = off): a finished transcoded
+      rung whose bytes are >= 90% of its whole source (fewer pixels at the same bitrate = bigger and worse than
+      the original) goes once nobody watched it for 24 h, and is marked evicted (warmer won't redo it; a viewer
+      gets a new one at the capped bitrate, ~50% of the source). 104 rungs / 11.8 GB match today, 93 / 11.4 GB
+      idle; 108 of the >=0.8 ones were encoded before `encode_rates` capped rungs (2026-12-01).
+- [x] **Stale markers pinned renditions forever**: `hls_trim` skipped any dir with a `.pid` file even when its
+      ffmpeg was long gone (625 + 6027 stream copies, 0.85 GB, 13 days). Now busy = ffmpeg running or a
+      `.pending` re-stamped within the hour (`jobs::rendition_busy`); `stale_cleanup` also drops the stale
+      `.pending` of a finished rendition.
+- [x] **RAM cache revalidates instead of expiring** (`ramcache.rs`): entries keep the file's (size, mtime); after
+      30 min one stat decides (unchanged = kept) instead of dropping hot thumbnails and re-reading them from the
+      USB disk. Admin > Speed showed bursts of 9 cached grid thumbs at 380-680 ms each while video streamed.
+- [x] **playback-extras**: file checks (sprite / captions, USB disk) and the description query run together;
+      the duplicate sprite stat pair is gone (was 266-521 ms in slow requests, 5 queries).
+- [x] **Image warmer idle laps**: a lap that rendered nothing waits `GALLERY_IMAGE_WARMER_IDLE_SECS` (900) instead
+      of 60 s and writes no telemetry row (36,006 listing queries in 41 h, all no-ops; its "pass_done" rows were
+      15,886 of the 30,441 rows in telemetry_events; uploads warm their own renditions).
+- [x] **Feed pages in two steps** (`media::paged_sql`, used by `fetch_feed`, `query_media` = GET /api/media,
+      for-you): the page's ids first from a narrow scan, then the full rows (likes / comments / bookmark checks /
+      description) for those ids only. Before, every row the sort touched and every row an OFFSET skipped
+      carried the whole select list: the list SELECT was the top statement in Admin > Speed (24,536 calls in
+      41 h, mean 41.8 ms, 1,025 s of DB time). EXPLAIN ANALYZE (anon, 5,632 posts): newest 15 -> 8 ms, page 41
+      31 -> 10 ms, trending 30 -> 19 ms; same rows in the same order (checked by md5 of the ids, popular sort).
+- [x] **Trending / for-you math in float8**: `EXTRACT(EPOCH ...)` is numeric, and numeric `POWER(x, 1.5)` for every
+      post was most of the trending query (90 -> 32 ms one-step, same order).
+- [ ] Apply `scripts/pg_add_feed_indexes.sql` (partial index on pinned_at DESC NULLS LAST, created_at DESC; CONCURRENTLY,
+      no lock): lets the id step stop after the first page instead of scanning the 16 MB table (expected first
+      page ~1-2 ms). Check with the EXPLAIN in the script.
+- [ ] After deploy: Admin > Storage > storage doctor "Original copies already on disk" (found / freed); `df` on
+      FASTSSD should gain ~9 GB within a day. `hls_cache_trim` summary shows `fat_trimmed`.
+- [ ] Watch Admin > Speed thumb.webp p95 and `playback-extras` after a day of traffic.
+- [ ] Not done (why): lossless PNG re-encode of originals (7.7 GB of PNG wallpapers; the site serves byte-exact
+      originals and content addresses / dedupe use their sha256, see plan item 6 below); zstd for
+      `_external_comments` (139 MB, ~0.1 GB to win, parsed per page view); dropping 720p-hevc twins (8.2 GB, they
+      are the Apple players' rung); WASM bundle (already Brotli-11 precompressed: 240 KB public / 326 KB full,
+      modulepreload + preload, wasm-opt was tried and lost on gzip size).
+
 ## 2026-12-02 — "This video couldn't load" on seek + automatic tags
 - [x] Seek errors: telemetry showed every web failure was direct MP4 play, MEDIA_ERR_DECODE (code 3) after
       playback started, all 3 recoveries failed (posts 6563, 6336, 5959, 5953). Cause: YouTube imports mark

@@ -148,7 +148,7 @@ const STORE: &[(&str, &str, &str, &str, &str, Option<&str>)] = &[
     ("lumisound-ios", "Lumisound", "Your music, lit up: its own sound engine and cloud library.",
      "Lumisound is a music player built around its own audio engine, written in Rust. Bring your own files, download from YouTube or SoundCloud, or stream from your personal cloud library, and it all stays synced to your account.\n\n\
 SOUND\n\
-• Gapless playback, crossfade and DJ-style Smart Crossfade with beat-matching\n\
+• Gapless playback, crossfades in seven styles and DJ-style Smart Crossfade with beat-matching\n\
 • Speed and pitch control, volume boost that stays clean, ReplayGain\n\
 • LumiEQ: 10-band EQ with presets and Auto EQ that tunes itself to each song\n\
 • Spatial Audio rooms with head tracking, reverb and Night Mode\n\

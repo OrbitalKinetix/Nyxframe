@@ -114,7 +114,9 @@ fn order_for(sort: &str) -> &'static str {
         "downloads" => "m.pinned_at DESC NULLS LAST, m.downloads DESC, m.created_at DESC",
         "views" => "m.pinned_at DESC NULLS LAST, m.views DESC, m.created_at DESC",
         "old" => "m.created_at ASC",
-        "trending" => "m.pinned_at DESC NULLS LAST, (m.views + (SELECT COUNT(DISTINCT lk.user_id) FROM media_likes lk WHERE lk.media_id = m.id) * 3) / POWER(EXTRACT(EPOCH FROM (now() - m.created_at)) / 3600 + 2, 1.5) DESC, m.created_at DESC",
+        // float8: EXTRACT gives numeric, and numeric POWER(x, 1.5) on every
+        // post was 2/3 of the query (90 -> 32 ms, same order, 2026-12-06).
+        "trending" => "m.pinned_at DESC NULLS LAST, (m.views + (SELECT COUNT(DISTINCT lk.user_id) FROM media_likes lk WHERE lk.media_id = m.id) * 3)::float8 / POWER(EXTRACT(EPOCH FROM (now() - m.created_at))::float8 / 3600 + 2, 1.5) DESC, m.created_at DESC",
         _ => "m.pinned_at DESC NULLS LAST, m.created_at DESC",
     }
 }
@@ -250,7 +252,7 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
         sort = "relevance".into();
     }
     let (l, o) = (q.bind(limit), q.bind(offset));
-    let sql = format!("{} {FROM_JOINS} WHERE {} ORDER BY {order} LIMIT {l} OFFSET {o}", select_cols(&vt), c.join(" AND "));
+    let sql = media::paged_sql(&select_cols(&vt), &c.join(" AND "), &order, &l, &o);
     let mut rows = req.app.db.query(&sql, &q.params).await?;
     finish_rows(req, &mut rows, adult_ok).await;
     Ok((rows, sort))
@@ -381,10 +383,10 @@ async fn feed_with_order(req: &Req, viewer: Option<i64>, tags: &[String], follow
     let order = format!(
         "((CASE WHEN m.user_id IN ({followed_csv}) THEN 50 ELSE 0 END) + (CASE WHEN m.tags IS NOT NULL AND m.tags::jsonb ?| {arr} THEN 20 ELSE 0 END) \
          + (m.views * 0.05 + (SELECT COUNT(DISTINCT lk.user_id) FROM media_likes lk WHERE lk.media_id = m.id) * 3 + (SELECT COUNT(*) FROM media_comments cmc WHERE cmc.media_id = m.id) * 2)) \
-         / (1 + EXTRACT(EPOCH FROM (now() - m.created_at)) / 86400.0) DESC, m.created_at DESC"
+         / (1 + EXTRACT(EPOCH FROM (now() - m.created_at))::float8 / 86400.0) DESC, m.created_at DESC"
     );
     let (l, o) = (q.bind(limit), q.bind(offset));
-    let sql = format!("{} {FROM_JOINS} WHERE {} ORDER BY {order} LIMIT {l} OFFSET {o}", select_cols(&vt), c.join(" AND "));
+    let sql = media::paged_sql(&select_cols(&vt), &c.join(" AND "), &order, &l, &o);
     let mut rows = req.app.db.query(&sql, &q.params).await?;
     finish_rows(req, &mut rows, adult_ok).await;
     Ok(rows)

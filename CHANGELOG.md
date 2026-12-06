@@ -19,5 +19,11 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Home, Browse, categories and the feeds load faster, especially deep into infinite scroll and the Trending sort (the server now picks a page's posts before gathering their details).
+- Thumbnails people look at often stay in the server's memory instead of being read from disk again every half hour, so grids load faster while videos are streaming.
+- The video player's extras (preview strip, captions, chapters) load a little sooner: their lookups now run at the same time.
+- Frees about 9 GB on the media drive: leftover copies of originals that were byte-for-byte the same as the original are removed (checked byte by byte first; originals are never touched).
+- Frees about 11 GB of video cache: old lower-quality versions that took as much space as the original video are made again, smaller, only when someone watches them.
 
 ### Fixed
+- Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
