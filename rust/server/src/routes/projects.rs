@@ -6,6 +6,9 @@ use crate::http::{R, Reply, Req};
 use crate::serve::file_reply;
 use serde_json::Value;
 
+/// Owner/author name every store source shows (AltStore, SideStore, Signulous).
+pub const DEVELOPER: &str = "Voxellic";
+
 /// The apps on the Apps page: (id, name, blurb, website).
 pub const APPS: &[(&str, &str, &str, Option<&str>)] = &[
     ("nyxframe", "Nyxframe", "This site as a native app, with the swipe feed and the big-screen player.", None),
@@ -309,7 +312,7 @@ pub async fn altstore(req: Req) -> R<Reply> {
             v["minOSVersion"] = Value::String(os.to_string());
         }
         out.push(serde_json::json!({
-            "name": name, "bundleIdentifier": bundle, "developerName": "HollowHeavenXR", "subtitle": subtitle,
+            "name": name, "bundleIdentifier": bundle, "developerName": DEVELOPER, "subtitle": subtitle,
             "localizedDescription": description, "iconURL": format!("{origin}/site/img/{app}.png"), "tintColor": tint,
             "category": if app == "lumisound" { "entertainment" } else if app == "pixelboost" { "photo-video" } else { "utilities" },
             "screenshotURLs": [],
@@ -320,7 +323,7 @@ pub async fn altstore(req: Req) -> R<Reply> {
     }
     let src = serde_json::json!({
         "name": "Xenus Apps", "identifier": "studio.xenusanimations.apps", "subtitle": "Lumisound, Nyxframe, PixelBoost and SwarmPanel",
-        "description": "Apps by HollowHeavenXR for iPhone and Apple TV: Lumisound (music player), Nyxframe (video and art gallery), PixelBoost (AI upscaler and photo editor) and SwarmPanel (Discord music bot control). Each build lands here within a minute of passing CI.",
+        "description": "Apps by Voxellic for iPhone and Apple TV: Lumisound (music player), Nyxframe (video and art gallery), PixelBoost (AI upscaler and photo editor) and SwarmPanel (Discord music bot control). Each build lands here within a minute of passing CI.",
         "sourceURL": format!("{origin}/altstore.json"), "website": format!("{origin}/other-projects"),
         "iconURL": format!("{origin}/site/img/nyxframe.png"), "tintColor": "7C5CFF", "apps": out, "news": [],
     });

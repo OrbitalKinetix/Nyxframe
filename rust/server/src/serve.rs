@@ -729,6 +729,35 @@ pub async fn hls_access(req: &Req, id: i64) -> R<(Value, bool)> {
 
 const M3U8: &str = "application/vnd.apple.mpegurl";
 
+/// Carries the access query (`?access=` / `?key=`) onto a media playlist's
+/// segment and init-segment URLs.
+fn with_qs(text: String, qs: &str) -> String {
+    if qs.is_empty() {
+        return text;
+    }
+    text.lines()
+        .map(|l| {
+            if l.starts_with("seg_") && (l.ends_with(".ts") || l.ends_with(".m4s")) {
+                format!("{l}{qs}")
+            } else if l == "#EXT-X-MAP:URI=\"init.mp4\"" {
+                format!("#EXT-X-MAP:URI=\"init.mp4{qs}\"")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+/// Media playlist URL in a master. `pv` (playlist version) changed on
+/// 2026-12-06 so browsers stop using the short playlists they were told to
+/// keep for a year (`immutable`), see video::ready_playlist.
+pub(crate) fn variant_url(id: i64, q: &str, qs: &str) -> String {
+    let sep = if qs.is_empty() { "?" } else { "&" };
+    format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}{sep}pv=2")
+}
+
 pub async fn hls_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let (item, public) = hls_access(&req, id).await?;
@@ -747,7 +776,32 @@ pub async fn hls_master(req: Req) -> R<Reply> {
         if let Some(fr) = video::rung_frame_rate("original", &i) {
             orig.push_str(&format!(",FRAME-RATE={fr}"));
         }
+        // The source's own codecs (probed with the source info); left out
+        // when they can't be named (not H.264, odd audio).
+        if let Some(c) = video::original_codecs(&i) {
+            orig.push_str(&format!(",CODECS=\"{c}\""));
+        }
     }
+    // Rungs are AAC-LC when the source has sound (unknown: assume it has).
+    let audio = info.is_none_or(|i| i.avc == 0 || i.aac != 0);
+    // HEVC rungs for Apple players, once they are made (the warmer makes
+    // them for the most watched videos; they are never encoded on a
+    // viewer's request: an fMP4 rendition restarted mid-video isn't safe
+    // yet). Where one is made it *replaces* its H.264 twin in an Apple
+    // player's master: same picture at ~60% of the bits (measured
+    // 2026-12-06 on this GPU: SSIM 0.9767 vs 0.9770 at 1.62 vs 2.7 Mbit/s),
+    // so HEVC is what Apple devices play by default and H.264 the fallback
+    // everything else plays.
+    let apple = apple_player(&req) && hevc_enabled();
+    let seed = video::digest_seed(id, &item);
+    let hevc_ready: Vec<&str> = if apple {
+        video::HEVC_RUNGS
+            .into_iter()
+            .filter(|base| !info.is_some_and(|i| video::upscale_or_same(base, &i)) && video::variant_ready(&video::variant_dir(&req.app, id, &format!("{base}-hevc"), &seed)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // subs=1 (the apps' Auto): the captions as a subtitle rendition, the
     // only way AVPlayer shows WebVTT captions. The website adds its own
     // <track>, so its master stays the same.
@@ -758,7 +812,7 @@ pub async fn hls_master(req: Req) -> R<Reply> {
         orig.push_str(",SUBTITLES=\"subs\"");
     }
     lines.push(orig);
-    lines.push(format!("/api/media/{id}/hls/original/playlist.m3u8{qs}"));
+    lines.push(variant_url(id, "original", &qs));
     let mut prev_bw = src_bps.unwrap_or(8_000_000).max(64_000);
     for q in video::QUALITIES {
         if info.is_some_and(|i| video::upscale_or_same(q, &i)) {
@@ -771,29 +825,25 @@ pub async fn hls_master(req: Req) -> R<Reply> {
         prev_bw = bw;
         let res = info.and_then(|i| video::profile(q).map(|p| video::out_dims(i.width, i.height, &p))).map(|(w, h)| format!(",RESOLUTION={w}x{h}")).unwrap_or_default();
         let fr = info.and_then(|i| video::rung_frame_rate(q, &i)).map(|f| format!(",FRAME-RATE={f}")).unwrap_or_default();
-        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{res}{fr}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
-        lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
+        if hevc_ready.contains(&q) {
+            continue;
+        }
+        let codecs = video::profile(q).map(|p| format!(",CODECS=\"{}\"", video::rung_codecs(&p, audio))).unwrap_or_default();
+        lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{q}\"{res}{fr}{codecs}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
+        lines.push(variant_url(id, &q, &qs));
     }
-    // HEVC rungs for Apple players, once they are made (the warmer makes
-    // them for the most watched videos; they are never encoded on a
-    // viewer's request). CODECS lets a player that can't decode HEVC skip
-    // them; at the same size they ask ~40% less bandwidth, so Auto picks them.
     let mut hevc_lines = false;
-    if apple_player(&req) && hevc_enabled() {
-        let seed = video::digest_seed(id, &item);
-        for base in video::HEVC_RUNGS {
+    {
+        for base in hevc_ready.iter().copied() {
             let q = format!("{base}-hevc");
-            if info.is_some_and(|i| video::upscale_or_same(base, &i)) || !video::variant_ready(&video::variant_dir(&req.app, id, &q, &seed)) {
-                continue;
-            }
             let Some(p) = video::profile(&q) else { continue };
             let ratio = info.map(|i| video::px_ratio(i.width, i.height, &p)).unwrap_or(1.0);
             let bw = ((p.peak_bps as f64 * ratio.min(1.0)) as i64 + 192_000).max(64_000);
             let res = info.map(|i| video::out_dims(i.width, i.height, &p)).map(|(w, h)| format!(",RESOLUTION={w}x{h}")).unwrap_or_default();
-            let codecs = video::hevc_codecs(&q).map(|c| format!(",CODECS=\"{c}\"")).unwrap_or_default();
+            let codecs = format!(",CODECS=\"{}\"", video::rung_codecs(&p, audio));
             let fr = info.and_then(|i| video::rung_frame_rate(&q, &i)).map(|f| format!(",FRAME-RATE={f}")).unwrap_or_default();
             lines.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={bw},NAME=\"{base}\"{res}{fr}{codecs}{}", if subs { ",SUBTITLES=\"subs\"" } else { "" }));
-            lines.push(format!("/api/media/{id}/hls/{q}/playlist.m3u8{qs}"));
+            lines.push(variant_url(id, &q, &qs));
             hevc_lines = true;
         }
     }
@@ -894,6 +944,18 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
         }
     }
     video::touch_heartbeat(&dir);
+    // Finished: the playlist covering the whole video (ffmpeg's own from a
+    // straight run, else the plan), never a run's partial one: a rendition
+    // pieced together after restarts used to play from wherever its last
+    // run started or stopped (video::ready_playlist). A day of caching, not
+    // a year: a rendition can be trimmed and made again.
+    // (variant_ready checks a rendition once and marks it `.complete`, with
+    // playlist.m3u8 rewritten to the whole video; after that it's one stat.)
+    let finished = video::variant_ready(&dir);
+    if let Some(text) = if finished { tokio::fs::read_to_string(format!("{dir}/playlist.m3u8")).await.ok() } else { None } {
+        let cc = if public { "public, max-age=86400" } else { "private, max-age=86400" };
+        return Ok(Reply::text(200, with_qs(text, &qs), M3U8).header("Cache-Control", cc));
+    }
     let path = format!("{dir}/playlist.m3u8");
     let prev_path = format!("{dir}/{}", video::PREV_PLAYLIST);
     // Still encoding: serve the whole planned VOD playlist, never ffmpeg's
@@ -910,16 +972,7 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
             break;
         }
         if let Some(text) = video::plan_playlist(&dir, fmp4) {
-            let text = if qs.is_empty() {
-                text
-            } else {
-                text.lines()
-                    .map(|l| if l.starts_with("seg_") { format!("{l}{qs}") } else if l == "#EXT-X-MAP:URI=\"init.mp4\"" { format!("#EXT-X-MAP:URI=\"init.mp4{qs}\"") } else { l.to_string() })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    + "\n"
-            };
-            return Ok(Reply::text(200, text, M3U8).header("Cache-Control", "no-cache"));
+            return Ok(Reply::text(200, with_qs(text, &qs), M3U8).header("Cache-Control", "no-cache"));
         }
         // The stream copy's plan needs one pass over the source; usually a
         // second or two. Until then, its growing playlist below.
@@ -956,25 +1009,8 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
                         hls_problem(&app, id, &quality, "growing_playlist", None);
                     }
                 }
-                let text = if qs.is_empty() {
-                    text
-                } else {
-                    text.lines()
-                        .map(|l| {
-                            if l.starts_with("seg_") && (l.ends_with(".ts") || l.ends_with(".m4s")) {
-                                format!("{l}{qs}")
-                            } else if l == "#EXT-X-MAP:URI=\"init.mp4\"" {
-                                format!("#EXT-X-MAP:URI=\"init.mp4{qs}\"")
-                            } else {
-                                l.to_string()
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                        + "\n"
-                };
-                let cc = if public && video::variant_ready(&dir) { "public, max-age=31536000, immutable" } else { "no-cache" };
-                return Ok(Reply::text(200, text, M3U8).header("Cache-Control", cc));
+                let cc = if public && video::variant_ready(&dir) { "public, max-age=86400" } else { "no-cache" };
+                return Ok(Reply::text(200, with_qs(text, &qs), M3U8).header("Cache-Control", cc));
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;

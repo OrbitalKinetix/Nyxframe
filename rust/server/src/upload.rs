@@ -557,6 +557,18 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
         }
     }
     stage(Stage::Stage("saving"));
+    // Checked again here (chunked uploads checked at the start, but the
+    // drives or the quota may have filled since): a file already stored
+    // (same bytes) takes no room.
+    let stored_already = crate::storage::find(&format!("media/{}/{sha}{ext}", &sha[..2.min(sha.len())])).is_some();
+    if !stored_already && !crate::storage::upload_room(size) {
+        return err(507, crate::storage::LOW_DISK_MSG);
+    }
+    if let Some(quota) = user_quota(&app, user).await {
+        if let Some(msg) = quota_message(used_bytes(&app, uid_).await, size, quota) {
+            return err(507, &msg);
+        }
+    }
     let stored = match mf::save_to_disk(&app.settings.uploads_dir, &sha, &ext, Some(&path), None).await {
         Ok(s) => s,
         Err(e) => return err(500, &format!("Could not store uploaded file: {e}")),
@@ -1055,6 +1067,10 @@ pub async fn upload_media(request: Request) -> R<Reply> {
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(e);
     }
+    if let Err(e) = room_check(&app, &user, size).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(e);
+    }
     let filename = crate::sniff::clean_filename(&fname, "upload");
     if form_bool(form.get("defer"), false) {
         let mut f = form.clone();
@@ -1066,6 +1082,73 @@ pub async fn upload_media(request: Request) -> R<Reply> {
     let _ = tokio::fs::remove_file(&temp).await;
     app.telemetry.record("upload", Some("direct"), Some(if status == 200 { "success" } else { "error" }), Some(t0.elapsed().as_millis() as i64), Some(json!({ "bytes": size, "media_id": body["media"]["id"], "status": status })));
     Ok(Reply::json(status, body))
+}
+
+// ---- room: drives and per-account quota -------------------------------------------------------------
+/// Per-account storage limit: `GALLERY_USER_QUOTA_GB` (default 0 = none),
+/// counted as the account's live posts' original sizes. The site owners
+/// have none. An account's own `storage_quota_bytes`
+/// (scripts/pg_add_user_storage_quota.sql: NULL = the default, 0 = no
+/// limit) overrides it; read through to_jsonb so this works before that
+/// column exists.
+pub async fn user_quota(app: &App, user: &Value) -> Option<u64> {
+    if crate::app::is_site_owner(user) {
+        return None;
+    }
+    let gb: f64 = std::env::var("GALLERY_USER_QUOTA_GB").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let default = (gb.max(0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
+    let own = app.db.opt("SELECT to_jsonb(u) -> 'storage_quota_bytes' AS q FROM users u WHERE u.id = $1", &[uid(user).into()]).await.and_then(|r| r["q"].as_i64());
+    quota_from(own, default)
+}
+
+/// An account's own value over the default; 0 (or less) = no limit.
+pub fn quota_from(own: Option<i64>, default: u64) -> Option<u64> {
+    match own {
+        Some(q) if q <= 0 => None,
+        Some(q) => Some(q as u64),
+        None => (default > 0).then_some(default),
+    }
+}
+
+pub async fn used_bytes(app: &App, user_id: i64) -> u64 {
+    app.db
+        .opt("SELECT COALESCE(SUM(file_size), 0)::bigint AS b FROM media_items WHERE user_id = $1 AND deleted_at IS NULL", &[user_id.into()])
+        .await
+        .and_then(|r| r.i("b"))
+        .unwrap_or(0)
+        .max(0) as u64
+}
+
+fn gb_label(b: u64) -> String {
+    let g = b as f64 / (1024.0 * 1024.0 * 1024.0);
+    if g >= 10.0 { format!("{g:.0} GB") } else if g >= 1.0 { format!("{g:.1} GB") } else { format!("{:.0} MB", (b as f64 / (1024.0 * 1024.0)).max(1.0)) }
+}
+
+/// The uploader's message when `size` more bytes won't fit their quota.
+pub fn quota_message(used: u64, size: u64, quota: u64) -> Option<String> {
+    (used.saturating_add(size) > quota).then(|| {
+        format!(
+            "This upload ({}) would take your account past its {} storage limit (you're using {}). Delete posts you no longer need, or ask an admin for more room.",
+            gb_label(size),
+            gb_label(quota),
+            gb_label(used)
+        )
+    })
+}
+
+/// Room for `size` more bytes from `user`: on the drives (HTTP 507,
+/// storage::upload_room) and in their quota (HTTP 507 too: "insufficient
+/// storage" is what it is).
+async fn room_check(app: &App, user: &Value, size: u64) -> Result<(), Reply> {
+    if !crate::storage::upload_room(size) {
+        return Err(Reply::err(507, crate::storage::LOW_DISK_MSG));
+    }
+    if let Some(quota) = user_quota(app, user).await {
+        if let Some(msg) = quota_message(used_bytes(app, uid(user)).await, size, quota) {
+            return Err(Reply::err(507, msg));
+        }
+    }
+    Ok(())
 }
 
 fn free_bytes(path: &str) -> Option<u64> {
@@ -1086,6 +1169,8 @@ pub async fn chunk_init(req: Req) -> R<Reply> {
     if total > app.settings.max_upload_bytes {
         return Err(Reply::err(413, format!("Uploads must be {} or smaller.", limit_label(&app))));
     }
+    // Before a byte is sent: no room on the drives or in the quota.
+    room_check(&app, &user, total as u64).await?;
     let dir = staging_dir(&app);
     let _ = tokio::fs::create_dir_all(&dir).await;
     if free_bytes(&dir).is_some_and(|f| f < total as u64 * 2 + 2 * 1024 * 1024 * 1024) {
@@ -1377,4 +1462,22 @@ async fn read_prefix(path: &str, n: usize) -> Vec<u8> {
         let _ = f.take(n as u64).read_to_end(&mut buf).await;
     }
     buf
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn quotas() {
+        const G: u64 = 1 << 30;
+        assert_eq!(quota_from(None, 0), None);
+        assert_eq!(quota_from(None, 20 * G), Some(20 * G));
+        assert_eq!(quota_from(Some(0), 20 * G), None, "0 = no limit for this account");
+        assert_eq!(quota_from(Some(5 * G as i64), 20 * G), Some(5 * G));
+        assert!(quota_message(19 * G, G, 20 * G).is_none());
+        let m = quota_message(19 * G, 2 * G, 20 * G).unwrap();
+        assert!(m.contains("20 GB") && m.contains("19 GB") && m.contains("2.0 GB"), "{m}");
+        assert!(quota_message(0, 300 * 1024 * 1024, 20 * G).is_none());
+    }
 }

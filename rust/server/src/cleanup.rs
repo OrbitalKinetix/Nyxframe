@@ -18,6 +18,8 @@
 //! |                       | lived in the database) of originals now on the same drive,  | the same as the original, |
 //! |                       | and copies no reader accepts (size differs from the post's) | or never read             |
 //! | `dead_renditions`     | HLS renditions never finished and idle for 7 days           | delete                    |
+//! | `truncated_renditions`| renditions marked finished that play shorter than the video | rewrite the playlist, or  |
+//! |                       | (partial playlist served, missing tail, cut-off segments)   | reopen / remove (remade)  |
 //! | `duplicate_renditions`| the same rendition on two drives                            | keep the finished one     |
 //! | `stale_slots`         | GPU / remux slot claims nobody has renewed for an hour      | delete                    |
 //! | `empty_dirs`          | empty shard folders                                         | delete (after 24 h)       |
@@ -638,6 +640,16 @@ pub fn same_bytes(a: &Path, b: &Path) -> bool {
     same
 }
 
+/// Finished? A dry run only looks (variant_ready marks what it checks).
+fn rendition_ready(p: &Path, dry: bool) -> bool {
+    let ps = p.to_string_lossy();
+    if dry {
+        p.join(crate::video::COMPLETE).exists() || crate::video::ready_playlist(&ps).is_some()
+    } else {
+        crate::video::variant_ready(&ps)
+    }
+}
+
 /// HLS renditions: dead partials and copies on two drives.
 fn renditions(r: &mut Report, o: &Opts) {
     let busy = |dir: &Path| -> bool {
@@ -646,6 +658,8 @@ fn renditions(r: &mut Report, o: &Opts) {
         Path::new(&pending).exists() || pid.is_some_and(crate::video::ffmpeg_running)
     };
     let mut by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    // (folder, what the truncation check did, bytes freed)
+    let mut truncated: Vec<(String, crate::video::Repair, u64)> = Vec::new();
     {
         let c = r.check("dead_renditions", "Unfinished renditions");
         for root in &o.roots {
@@ -657,7 +671,22 @@ fn renditions(r: &mut Report, o: &Opts) {
                     continue;
                 }
                 let p = e.path();
-                let ready = crate::video::variant_ready(&p.to_string_lossy());
+                // Renditions that counted as finished but play shorter than
+                // their video (video::repair): fixed before anything else
+                // looks at them.
+                let ps = p.to_string_lossy().to_string();
+                let fix = if busy(&p) { crate::video::Repair::Unfinished } else { crate::video::repair(&ps, o.dry) };
+                match fix {
+                    crate::video::Repair::Fine | crate::video::Repair::Unfinished => {}
+                    crate::video::Repair::Remove { bytes } => {
+                        truncated.push((ps.clone(), crate::video::Repair::Remove { bytes }, bytes));
+                        if !o.dry {
+                            continue;
+                        }
+                    }
+                    other => truncated.push((ps.clone(), other, 0)),
+                }
+                let ready = rendition_ready(&p, o.dry);
                 if !ready && !busy(&p) && age(&m, o.now) > DEAD_RENDITION_AGE {
                     let bytes = crate::jobs::dir_size(&p);
                     c.hit(p.display().to_string(), bytes);
@@ -670,12 +699,44 @@ fn renditions(r: &mut Report, o: &Opts) {
             }
         }
     }
+    {
+        let c = r.check("truncated_renditions", "Renditions shorter than their video");
+        let (mut fixed_lists, mut reopened, mut removed, mut stubbed) = (0u64, 0u64, 0u64, 0u64);
+        for (dir, fix, bytes) in truncated {
+            let what = match &fix {
+                crate::video::Repair::PlaylistFixed => {
+                    fixed_lists += 1;
+                    "playlist now covers the whole video".to_string()
+                }
+                crate::video::Repair::Reopened { missing, stubs } => {
+                    reopened += 1;
+                    format!("{missing} missing + {stubs} cut-off segment(s); made on the next play")
+                }
+                crate::video::Repair::StubsDropped { stubs } => {
+                    stubbed += 1;
+                    format!("unfinished; {stubs} cut-off segment(s) removed so players never get them")
+                }
+                crate::video::Repair::Remove { .. } => {
+                    removed += 1;
+                    "can't be pieced together; removed (made again on the next play)".to_string()
+                }
+                _ => continue,
+            };
+            c.hit(format!("{dir}: {what}"), bytes);
+            if !o.dry {
+                c.done(bytes);
+            }
+        }
+        if c.found > 0 {
+            c.notes.push(format!("{fixed_lists} playlist(s) rewritten, {reopened} reopened, {removed} removed, {stubbed} unfinished one(s) cleaned. Originals are never touched."));
+        }
+    }
     let c = r.check("duplicate_renditions", "Renditions stored twice");
     for (_, copies) in by_name.into_iter().filter(|(_, v)| v.len() > 1) {
         if copies.iter().any(|p| busy(p)) {
             continue;
         }
-        let ready: Vec<&PathBuf> = copies.iter().filter(|p| crate::video::variant_ready(&p.to_string_lossy())).collect();
+        let ready: Vec<&PathBuf> = copies.iter().filter(|p| rendition_ready(p, o.dry)).collect();
         // Keep the finished copy (the first by root order if both are).
         let keep = ready.first().copied().unwrap_or(&copies[0]).clone();
         for p in copies.iter().filter(|p| **p != keep) {
@@ -964,6 +1025,18 @@ mod tests {
         write(&a.join("_hls_cache/1_720p_k/playlist.m3u8"), "#EXTM3U\n#EXT-X-ENDLIST\n", 2, now);
         write(&b.join("_hls_cache/1_720p_k/seg_00000.ts"), "s", 2, now); // unfinished twin
         write(&a.join("_transcode_slots/slot_1"), "100", 0, now);
+        // Marked finished but served from segment 1 (a run restarted there),
+        // and a stream copy marked finished with its tail missing.
+        for k in 0..3 {
+            write(&a.join(format!("_hls_cache/1_480p_k/seg_{k:05}.ts")), "s", 2, now);
+        }
+        write(&a.join("_hls_cache/1_480p_k/.plan"), "6\n6\n3\n", 2, now);
+        write(&a.join("_hls_cache/1_480p_k/playlist.m3u8"), "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:6.0,\nseg_00001.ts\n#EXTINF:3.0,\nseg_00002.ts\n#EXT-X-ENDLIST\n", 2, now);
+        write(&a.join("_hls_cache/1_480p_k/.verified"), "1", 2, now);
+        write(&a.join("_hls_cache/4_original_k/seg_00000.ts"), "s", 2, now);
+        write(&a.join("_hls_cache/4_original_k/.plan"), "6\n6\n", 2, now);
+        write(&a.join("_hls_cache/4_original_k/playlist.m3u8"), "#EXTM3U\n#EXTINF:6.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n", 2, now);
+        write(&a.join("_hls_cache/4_original_k/.verified"), "1", 2, now);
         write(&a.join("_quarantine/media/ff/expired.mp4"), "q", 40, now);
         write(&a.join("_quarantine/media/aa/back.mp4"), "q", 40, now);
         // Original-bytes cache: a copy of post 1's original (same bytes), a
@@ -1004,6 +1077,8 @@ mod tests {
         assert_eq!(n(&r, "cache_orphans"), 6, "{:?}", r.get("cache_orphans").unwrap().samples);
         assert_eq!(n(&r, "dead_renditions"), 1);
         assert_eq!(n(&r, "duplicate_renditions"), 1);
+        assert_eq!(n(&r, "truncated_renditions"), 2, "{:?}", r.get("truncated_renditions").unwrap().samples);
+        assert!(!a.join("_hls_cache/1_480p_k/.complete").exists() && a.join("_hls_cache/4_original_k").exists());
         assert_eq!(n(&r, "stale_slots"), 1);
         assert_eq!(n(&r, "original_cache"), 2, "{:?}", r.get("original_cache").unwrap().samples);
         assert!(a.join("_original_cache/01/1_abc.bin").exists() && a.join("_original_cache/04/4_old.bin").exists());
@@ -1032,6 +1107,11 @@ mod tests {
         assert!(!a.join("_hls_cache/3_480p_k").exists());
         assert!(a.join("_hls_cache/1_720p_k").exists() && !b.join("_hls_cache/1_720p_k").exists());
         assert!(!a.join("_transcode_slots/slot_1").exists());
+        // Truncated: the whole-video playlist written back, the copy gone.
+        let pl = std::fs::read_to_string(a.join("_hls_cache/1_480p_k/playlist.m3u8")).unwrap();
+        assert!(pl.contains("seg_00000.ts") && pl.contains("#EXT-X-ENDLIST"), "{pl}");
+        assert!(a.join("_hls_cache/1_480p_k/.complete").exists() && !a.join("_hls_cache/1_480p_k/.verified").exists());
+        assert!(!a.join("_hls_cache/4_original_k").exists());
         assert!(!a.join("media/99").exists());
         // Original copies: duplicate + never-read ones gone, the differing
         // and the fresh one kept, originals untouched.

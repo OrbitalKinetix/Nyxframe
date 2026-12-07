@@ -292,8 +292,10 @@ impl P {
 
     fn master_url(&self) -> String {
         // v=3: the ladder changed (browsers held the old master for a year).
+        // v=4 (2026-12-06): its playlist URLs carry pv=2, past the short
+        // playlists browsers kept for a year (server video::ready_playlist).
         let qs = self.qs();
-        format!("/api/media/{}/hls/master.m3u8{qs}{}v=3", self.id(), if qs.is_empty() { "?" } else { "&" })
+        format!("/api/media/{}/hls/master.m3u8{qs}{}v=4", self.id(), if qs.is_empty() { "?" } else { "&" })
     }
 
     fn native_url(&self, quality: &str) -> String {
@@ -303,7 +305,8 @@ impl P {
             Some(i) => {
                 // The first name is the full-quality stream copy.
                 let key = if i == 0 { "original".to_string() } else { names[i].to_lowercase() };
-                format!("/api/media/{}/hls/{key}/playlist.m3u8{}", self.id(), self.qs())
+                let qs = self.qs();
+                format!("/api/media/{}/hls/{key}/playlist.m3u8{qs}{}pv=2", self.id(), if qs.is_empty() { "?" } else { "&" })
             }
         }
     }

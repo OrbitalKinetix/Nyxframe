@@ -200,6 +200,7 @@ fn start_media_warmer(app: &AppRef) {
         let max_load = env_num("GALLERY_WARMER_MAX_LOAD", 4.0);
         let watch_idle = env_num("GALLERY_WARMER_WATCH_IDLE_SECONDS", 120.0) as i64;
         let revalidate = env_num("GALLERY_WARMER_REVALIDATE_SECONDS", 1800.0) as u64;
+        let recent = env_num("GALLERY_WARM_RECENT_DAYS", 30.0).max(1.0) as i64;
         let mut ready: HashSet<String> = HashSet::new();
         let mut ready_since = Instant::now();
         let mut cursor = 0i64;
@@ -216,8 +217,16 @@ fn start_media_warmer(app: &AppRef) {
                 let rows = app
                     .db
                     .all(
-                        "SELECT id, user_id, storage_path, mime_type, original_filename, file_size, media_kind, updated_at, created_at, content_sha256, video_codecs \
-                         FROM media_items WHERE media_kind='video' AND deleted_at IS NULL AND id > $1 ORDER BY id ASC LIMIT 25",
+                        // Only videos uploaded or watched lately
+                        // (`GALLERY_WARM_RECENT_DAYS`, default 30): warming all
+                        // 2,279 videos' five rungs would take the cache to the
+                        // trim floor on every drive (2026-12-06: 107 GB and growing).
+                        &format!(
+                            "SELECT id, user_id, storage_path, mime_type, original_filename, file_size, media_kind, updated_at, created_at, content_sha256, video_codecs \
+                             FROM media_items WHERE media_kind='video' AND deleted_at IS NULL AND id > $1 \
+                             AND (created_at > now() - interval '{recent} days' OR EXISTS (SELECT 1 FROM media_views v WHERE v.media_id = media_items.id AND v.created_at > now() - interval '{recent} days')) \
+                             ORDER BY id ASC LIMIT 25"
+                        ),
                         &[cursor.into()],
                     )
                     .await;
@@ -259,7 +268,7 @@ fn start_media_warmer(app: &AppRef) {
                             ready.insert(dir);
                             continue;
                         }
-                        if pool_low() {
+                        if !warm_room() {
                             break 'pass "busy";
                         }
                         if !video::slot_available(&app) || video::someone_is_watching(&app, watch_idle.max(60)) {
@@ -353,6 +362,17 @@ async fn stale_cleanup(app: AppRef) -> Option<Value> {
 }
 
 async fn reap_idle(app: AppRef) -> Option<Value> {
+    // Every 5 minutes: viewing times to disk (video::flush_watch_marks).
+    static LAST_FLUSH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let t = crate::util::now();
+    if t - LAST_FLUSH.load(std::sync::atomic::Ordering::Relaxed) >= 300 {
+        LAST_FLUSH.store(t, std::sync::atomic::Ordering::Relaxed);
+        crate::util::blocking(video::flush_watch_marks);
+    }
+    // An upload was refused for room: trim now, not at the next half hour.
+    if crate::storage::TRIM_WANTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        tokio::spawn(hls_trim(app.clone()));
+    }
     let hls_roots = crate::storage::dirs("_hls_cache");
     let now = crate::util::now();
     let mut reaped = 0;
@@ -396,7 +416,10 @@ async fn reap_idle(app: AppRef) -> Option<Value> {
         } else {
             false
         };
-        if kill && video::ffmpeg_running(pid) && std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status().is_ok_and(|s| s.success()) {
+        if kill && video::ffmpeg_running(pid) {
+            // SIGKILL, not SIGTERM: a terminated ffmpeg closes the segment it
+            // was writing as a stub (video::kill_encoder).
+            crate::util::blocking(|| video::kill_encoder(pid));
             reaped += 1;
         }
     }
@@ -681,7 +704,7 @@ fn start_hevc_warmer(app: &AppRef) {
                 if !serve::hevc_enabled() || video::hevc_broken() || !video::vaapi_available(&app) {
                     break 'pass false;
                 }
-                if load1().is_some_and(|l| l > max_load) || video::active_slots(&app) > 0 || io_stalled() || pool_low() || video::someone_is_watching(&app, 120) {
+                if load1().is_some_and(|l| l > max_load) || video::active_slots(&app) > 0 || io_stalled() || !warm_room() || video::someone_is_watching(&app, 120) {
                     break 'pass false;
                 }
                 let rows = app
@@ -722,12 +745,44 @@ fn start_hevc_warmer(app: &AppRef) {
 }
 
 // ---- HLS cache trim --------------------------------------------------------------------------------
-/// Every drive in the pool is under the floor (rebalancing has nowhere to
-/// move renditions): the warmer stops adding more.
-fn pool_low() -> bool {
-    let floor = env_num("GALLERY_HLS_MIN_FREE_PCT", 8.0) / 100.0;
-    let sp = crate::storage::space();
-    !sp.is_empty() && sp.iter().all(|(_, a, t)| *t == 0 || (*a as f64) < (*t as f64) * floor)
+/// Room to encode ahead of viewers: the drive a new rendition lands on
+/// (storage::pick_root, the most free bytes) keeps
+/// `GALLERY_WARM_MIN_FREE_PCT` (default 14 = the trim floor + 6 points)
+/// free. Before 2026-12-06 the warmer only stopped once *every* drive was
+/// under the floor, while new renditions kept landing on the terabyte
+/// store at 7% free: warmed renditions there only waited to be trimmed.
+fn warm_room() -> bool {
+    let min = env_num("GALLERY_WARM_MIN_FREE_PCT", 14.0) / 100.0;
+    let root = crate::storage::pick_root();
+    warm_room_in(&crate::storage::space(), &root, min)
+}
+
+fn warm_room_in(space: &[(String, u64, u64)], root: &str, min: f64) -> bool {
+    space.iter().find(|(r, _, _)| r == root).is_some_and(|(_, a, t)| *t > 0 && (*a as f64) >= (*t as f64) * min)
+}
+
+/// Rebalancing (see [`rebalance`]) only moves onto a drive that stays over this.
+const REBALANCE_HIGH: f64 = 0.20;
+
+/// Bytes each drive must shed. A drive under `floor` free sheds down to
+/// floor + 4 points when rebalancing can't relieve it (no other drive
+/// could take that much and stay over `high`). Before 2026-12-06 this only
+/// happened when *every* drive was low: the terabyte store sat at 7% free
+/// (floor 8%) with nothing freeing it, because the other drive had room
+/// in percent but not enough to take anything.
+pub fn trim_needs(space: &[(String, u64, u64)], floor: f64, high: f64) -> HashMap<String, u64> {
+    let mut need = HashMap::new();
+    for (root, avail, total) in space {
+        if *total == 0 || (*avail as f64) >= (*total as f64) * floor {
+            continue;
+        }
+        let want = (((*total as f64) * (floor + 0.04)) as u64).saturating_sub(*avail);
+        let movable = space.iter().filter(|(r, _, _)| r != root).any(|(_, a2, t2)| *t2 > 0 && (*a2 as f64) - (want as f64) >= (*t2 as f64) * high);
+        if !movable {
+            need.insert(root.clone(), want);
+        }
+    }
+    need
 }
 
 /// Last trim pass: per-root HLS cache size and what was trimmed (Admin > Storage).
@@ -843,17 +898,8 @@ async fn hls_trim(app: AppRef) -> Option<Value> {
         } else {
             space
         };
-        let every_low = !space.is_empty() && space.iter().all(|(_, a, t)| *t == 0 || (*a as f64) < (*t as f64) * floor);
         // Bytes each root must free.
-        let mut need: HashMap<String, u64> = HashMap::new();
-        if every_low || space.len() == 1 {
-            for (root, avail, t) in &space {
-                let target = ((*t as f64) * (floor + 0.04)) as u64;
-                if (*avail as f64) < (*t as f64) * floor {
-                    need.insert(root.clone(), target.saturating_sub(*avail));
-                }
-            }
-        }
+        let mut need = trim_needs(&space, floor, REBALANCE_HIGH);
         let mut over_cap = if cap > 0 && total > cap { total - cap * 9 / 10 } else { 0 };
         // The copies already went: they count towards what each root needed.
         let (mut trimmed, mut freed) = (copies, copies_freed);
@@ -989,14 +1035,15 @@ async fn source_info_backfill(app: AppRef) -> Option<Value> {
     for r in rows {
         let id = r.i("id").unwrap_or(0);
         let known = video::source_info_known(&app, id, &r).await;
-        if known && video::source_info(&app, id, &r).await.is_some_and(|i| i.fps != 0.0) {
+        if known && video::source_info(&app, id, &r).await.is_some_and(|i| i.fps != 0.0 && i.avc != 0) {
             continue;
         }
         if probed >= PER_PASS || io_stalled() || video::watched_within(120) {
             break;
         }
         if known {
-            // Older files: only the frame rate is missing.
+            // Older files: the frame rate and/or the codecs (the master's
+            // CODECS for the stream copy, 2026-12-06) are missing.
             if !video::ensure_source_fps(&app, id, &r).await {
                 continue;
             }
@@ -1224,6 +1271,33 @@ pub fn start(app: &AppRef) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_drives_shed_when_nothing_can_take_it() {
+        const G: u64 = 1 << 30;
+        // 2026-12-06: the terabyte store under the 8% floor, the SSD at 17%:
+        // the SSD can't take 32 GB and stay over 20%, so the store sheds.
+        let sp = vec![("/fast".to_string(), 39 * G, 234 * G), ("/tera".to_string(), 50 * G, 688 * G)];
+        let n = trim_needs(&sp, 0.08, 0.20);
+        assert_eq!(n.len(), 1);
+        let want = n["/tera"];
+        assert!(want > 32 * G && want < 33 * G, "{want}");
+        // A roomy other drive: rebalancing moves things there instead.
+        let sp = vec![("/fast".to_string(), 150 * G, 234 * G), ("/tera".to_string(), 50 * G, 688 * G)];
+        assert!(trim_needs(&sp, 0.08, 0.20).is_empty());
+        // One drive alone sheds; drives over the floor never do.
+        assert!(trim_needs(&[("/a".into(), 5 * G, 100 * G)], 0.08, 0.20)["/a"].abs_diff(7 * G) < 1024);
+        assert!(trim_needs(&[("/a".into(), 9 * G, 100 * G)], 0.08, 0.20).is_empty());
+    }
+
+    #[test]
+    fn warming_needs_room_where_renditions_land() {
+        const G: u64 = 1 << 30;
+        let sp = vec![("/fast".to_string(), 39 * G, 234 * G), ("/tera".to_string(), 50 * G, 688 * G)];
+        assert!(!warm_room_in(&sp, "/tera", 0.14));
+        assert!(warm_room_in(&sp, "/fast", 0.14));
+        assert!(!warm_room_in(&sp, "/gone", 0.14));
+    }
 
     #[test]
     fn fat_rungs() {

@@ -225,13 +225,30 @@ pub async fn storage(req: Req) -> R<Reply> {
     req.require_site_owner().await?;
     let db = &req.app.db;
     let totals = db.opt("SELECT COALESCE(SUM(file_size), 0)::bigint AS total_bytes, COUNT(*) AS total_items FROM media_items WHERE deleted_at IS NULL", &[]).await.unwrap_or_else(|| json!({}));
-    let by_user = db
+    let quota_gb: f64 = std::env::var("GALLERY_USER_QUOTA_GB").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let default_quota = (quota_gb.max(0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
+    let by_user: Vec<Value> = db
         .all(
-            "SELECT m.user_id, u.username, COALESCE(u.display_name, u.username) AS display_name, COUNT(*) AS item_count, COALESCE(SUM(m.file_size), 0)::bigint AS total_bytes \
-             FROM media_items m JOIN users u ON u.id = m.user_id WHERE m.deleted_at IS NULL GROUP BY m.user_id, u.id ORDER BY total_bytes DESC LIMIT 25",
+            "SELECT t.*, to_jsonb(u2) -> 'storage_quota_bytes' AS own_quota, u2.email, u2.email_verified_at FROM ( \
+             SELECT m.user_id, u.username, COALESCE(u.display_name, u.username) AS display_name, COUNT(*) AS item_count, COALESCE(SUM(m.file_size), 0)::bigint AS total_bytes \
+             FROM media_items m JOIN users u ON u.id = m.user_id WHERE m.deleted_at IS NULL GROUP BY m.user_id, u.id ORDER BY total_bytes DESC LIMIT 25 \
+             ) t JOIN users u2 ON u2.id = t.user_id ORDER BY t.total_bytes DESC",
             &[],
         )
-        .await;
+        .await
+        .into_iter()
+        .map(|mut r| {
+            // Quota per account (upload.rs user_quota); null = no limit.
+            let quota = if is_site_owner(&r) { None } else { crate::upload::quota_from(r["own_quota"].as_i64(), default_quota) };
+            r["quota_bytes"] = json!(quota);
+            if let Some(o) = r.as_object_mut() {
+                for k in ["email", "email_verified_at", "own_quota"] {
+                    o.remove(k);
+                }
+            }
+            r
+        })
+        .collect();
     let o = walk_caches(&req).await?;
     let (large_bytes, large_root) = crate::storage::large();
     let drives: Vec<Value> = crate::storage::space()
@@ -245,6 +262,8 @@ pub async fn storage(req: Req) -> R<Reply> {
         "total_bytes": totals.i("total_bytes").unwrap_or(0), "total_items": totals.i("total_items").unwrap_or(0), "by_user": by_user,
         "cache_total_bytes": o.total_bytes, "cache_total_files": o.total_files, "orphan_bytes": o.orphan_bytes, "orphan_count": o.files.len(),
         "drives": drives, "large_file_bytes": large_bytes, "hls": crate::jobs::hls_usage(),
+        "user_quota_bytes": default_quota, "upload_reserve_bytes": crate::storage::upload_reserve(),
+        "uploads_paused": !crate::storage::room_in(&crate::storage::space(), 1, crate::storage::upload_reserve()),
         "quarantine": quarantine.into_iter().take(300).collect::<Vec<_>>(), "quarantine_bytes": q_bytes,
     })))
 }

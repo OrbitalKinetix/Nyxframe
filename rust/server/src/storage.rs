@@ -162,6 +162,39 @@ pub fn invalidate() {
     LOC.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+/// What an upload must leave free on the drive it lands on
+/// (`GALLERY_UPLOAD_RESERVE_GB`, default 10): room for renditions, thumbs
+/// and the database to keep working. Measured 2026-12-06: the terabyte
+/// store (where every original over 2 GB goes) was down to 50 GB free.
+pub fn upload_reserve() -> u64 {
+    let gb: f64 = std::env::var("GALLERY_UPLOAD_RESERVE_GB").ok().and_then(|v| v.parse().ok()).unwrap_or(10.0);
+    (gb.max(0.0) * 1024.0 * 1024.0 * 1024.0) as u64
+}
+
+/// What the uploader sees when there is no room (HTTP 507).
+pub const LOW_DISK_MSG: &str = "Uploads are paused for now: the server is running low on storage space. Nothing was saved. Please try again later.";
+
+/// Some drive can take `size` more bytes and still keep `reserve` free.
+pub fn room_in(space: &[(String, u64, u64)], size: u64, reserve: u64) -> bool {
+    space.iter().any(|(_, a, t)| *t > 0 && *a >= size.saturating_add(reserve))
+}
+
+/// Room for an upload of `size` bytes ([`upload_reserve`] left free).
+/// Saving picks the drive with the most room (or the big-file drive when
+/// that fits), so room on any drive is room enough. False also nudges the
+/// HLS cache trim (renditions are what gives way).
+pub fn upload_room(size: u64) -> bool {
+    let ok = room_in(&space(), size, upload_reserve());
+    if !ok {
+        TRIM_WANTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("[nyxframe] storage: refused an upload of {size} bytes, no drive keeps {} bytes free after it", upload_reserve());
+    }
+    ok
+}
+
+/// Set when an upload was refused for room: the HLS trim runs early.
+pub static TRIM_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Root for a new file: most free space, skipping nearly full drives.
 pub fn pick_root() -> String {
     let s = space();
@@ -303,6 +336,18 @@ pub fn move_file(src: &str, dst: &str) -> std::io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uploads_leave_a_reserve() {
+        const G: u64 = 1 << 30;
+        // The drives as measured 2026-12-06.
+        let sp = vec![("/fast".to_string(), 39 * G, 234 * G), ("/tera".to_string(), 50 * G, 688 * G)];
+        assert!(room_in(&sp, 4 * G, 10 * G));
+        assert!(room_in(&sp, 40 * G, 10 * G));
+        assert!(!room_in(&sp, 41 * G, 10 * G));
+        assert!(!room_in(&[("/x".into(), 9 * G, 0)], 1, 0), "a drive that can't be measured takes nothing");
+        assert!(!room_in(&[], 1, 0));
+    }
 
     #[test]
     fn place_find_and_move() {

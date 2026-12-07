@@ -345,15 +345,34 @@ fn wire_doctor(doc_el: Element) {
 async fn load_storage() -> Result<(), ApiErr> {
     let d = get("/api/admin/storage").await?;
     let Some(bx) = q("#admin-storage") else { return Ok(()) };
-    let users: Vec<String> = arr(&d["by_user"]).iter().map(|u| format!(r#"<div class="tr"><a href="/users/{}">{}</a><span class="num">{}</span><span class="num">{}</span></div>"#, esc(s(u, "username")), esc(s(u, "display_name")), id(u, "item_count"), bytes(n(u, "total_bytes")))).collect();
+    // Quota per account (server upload.rs): used share, "none" = no limit.
+    let users: Vec<String> = arr(&d["by_user"])
+        .iter()
+        .map(|u| {
+            let quota = if u["quota_bytes"].is_null() {
+                r#"<span class="dim">none</span>"#.to_string()
+            } else {
+                let pct = if n(u, "quota_bytes") > 0.0 { n(u, "total_bytes") / n(u, "quota_bytes") * 100.0 } else { 0.0 };
+                format!(r#"<span class="{}">{:.0}% of {}</span>"#, if pct >= 90.0 { "bad" } else { "dim" }, pct, bytes(n(u, "quota_bytes")))
+            };
+            format!(r#"<div class="tr"><a href="/users/{}">{}</a><span class="num">{}</span><span class="num">{}</span><span class="num">{quota}</span></div>"#, esc(s(u, "username")), esc(s(u, "display_name")), id(u, "item_count"), bytes(n(u, "total_bytes")))
+        })
+        .collect();
+    let limits = format!(
+        r#"<p class="{}">{}Uploads keep {} free on the drive they land on. Account quota: {}.</p>"#,
+        if truthy(&d["uploads_paused"]) { "bad" } else { "dim" },
+        if truthy(&d["uploads_paused"]) { "Uploads are paused: no drive has room. " } else { "" },
+        bytes(n(&d, "upload_reserve_bytes")),
+        if n(&d, "user_quota_bytes") > 0.0 { bytes(n(&d, "user_quota_bytes")) } else { "none (GALLERY_USER_QUOTA_GB)".to_string() }
+    );
     bx.set_inner_html(&format!(
-        r#"<div class="kpis"><div class="kpi"><span>Originals</span><b>{}</b></div><div class="kpi"><span>Posts</span><b>{}</b></div><div class="kpi"><span>Caches</span><b>{}</b></div><div class="kpi"><span>Orphaned</span><b>{}</b></div></div>{}<h3>Largest accounts</h3>{}"#,
+        r#"<div class="kpis"><div class="kpi"><span>Originals</span><b>{}</b></div><div class="kpi"><span>Posts</span><b>{}</b></div><div class="kpi"><span>Caches</span><b>{}</b></div><div class="kpi"><span>Orphaned</span><b>{}</b></div></div>{}<h3>Largest accounts</h3>{limits}{}"#,
         bytes(n(&d, "total_bytes")),
         compact(n(&d, "total_items")),
         bytes(n(&d, "cache_total_bytes")),
         bytes(n(&d, "orphan_bytes")),
         if id(&d, "orphan_count") > 0 { format!(r#"<button class="btn" id="purge-orphans">Delete {} orphaned files</button>"#, id(&d, "orphan_count")) } else { String::new() },
-        table(&["Account", "Posts", "Size"], users)
+        table(&["Account", "Posts", "Size", "Quota"], users)
     ));
     if let Some(p) = q("#purge-orphans") {
         on(&p, "click", |_| {

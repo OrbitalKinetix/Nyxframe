@@ -1,5 +1,51 @@
 # Nyxframe Rust workspace — to do
 
+## Done 2026-12-06 (round 2) — storage, many viewers, slow SQL, short renditions, codecs
+Measured first (2026-12-06 ~21:05, read-only): FASTSSD 39 GB free of 234 (media 77.7, `_hls_cache` 54.0,
+`_original_cache` 5.3); pgstore 50 GB free of 688 (7.3%, under the 8% trim floor; media 602.9, `_hls_cache` 48.4).
+HLS 107 GB: 480p 584 dirs / 40.9 GB, 720p 266 / 28.1, stream copies 29 / 23.2 (all < 7 h old), 720p-hevc 21 / 8.9,
+144p 134 / 4.0, 360p 56 / 1.9. `.last_watched` was never written (trim LRU = encode time).
+- [x] **Short renditions** (`video.rs` readiness section): 18 of 910 finished renditions played short (4.7 GB):
+      15 pieced together after restarts served the *last run's* playlist (e.g. 5747 480p 961 s of 1033 s,
+      6673 720p 223 s of 1101 s), 3 marked done by the old "ENDLIST + 97%" rule with the tail missing
+      (6704 720p-hevc 45 segments / 271 s). Plus SIGTERM stubs: a terminated ffmpeg closes the segment it was
+      writing (5747 seg 11 = 0.17 s); a size + PTS scan found 102 cut-off segments in 89 transcoded renditions
+      (8 of them marked finished). Fix: a rendition is ready only when the playlist covers the whole video with
+      every segment on disk (`playlist_covers`, `audit`, `stub_segments`, `small_segments` +
+      `ts_video_seconds`), finished ones get the whole-video playlist written back + `.complete`; encoders are
+      stopped with SIGKILL (`kill_encoder`, also the idle reaper); stubs dropped before a re-run; a re-run starts
+      at the first gap and stops when the gaps are filled (`-t`); stream copies always cut at the planned
+      keyframes (segment muxer, verified from 0 on a mixed-IDR source: every segment starts with an IDR);
+      tiny tails (< 0.1 s) folded into the last segment (7 renditions never finished because of one).
+      Doctor check `truncated_renditions` (`video::repair`): rewrite playlist / reopen / remove copy / drop stubs.
+      Players: master `pv=2` on playlist URLs, web master `v=4`, ready playlists cached 1 day not 1 year.
+- [x] **Many viewers** (`video.rs`): "busy" 503s on the stream copy (269 in 7 days; one viewer retried 30 s
+      and gave up) came from copies of videos nobody watched holding all 3 slots: a waiting viewer now stops
+      the most idle copy (`preempt_idle_copy`, 20 s idle / 180 s paused) and waits up to 6 s for a slot.
+      Copies read at 8x playback (`-readrate`, `GALLERY_COPY_READRATE`) instead of ~50x, so the USB drives
+      keep serving segments.
+- [x] **Codecs**: hardware (Radeon 610M) encodes H.264 + HEVC only (AV1/VP9 VAAPI: EINVAL). Measured on two
+      real 1080p clips at 720p: HEVC at 60% of the H.264 bitrate = same SSIM (0.9767 vs 0.9770; 0.9697 vs
+      0.9712), 26-38% smaller, same encode speed. Apple players: a made HEVC rung replaces its H.264 twin in the
+      master; CODECS on every line (rungs from the encoder's real profile bytes, stream copy from a probe of the
+      source, `SourceInfo.avc/aac`, backfilled). `-level` now passed as level_idc (360p said 3, HEVC said 4).
+- [x] **Storage**: `trim_needs` (a low drive sheds when rebalancing can't help), warmer only for videos
+      uploaded/watched in 30 days and only when the landing drive keeps 14% free (`warm_room`),
+      `flush_watch_marks` writes `.last_watched`, upload guard (`storage::upload_room`, 10 GB reserve, 507 +
+      clear message, nudges the trim), per-account quota (`GALLERY_USER_QUOTA_GB`, owners exempt, optional
+      `users.storage_quota_bytes`), admin Storage shows quota use.
+- [x] **SQL**: pg_stat_statements since 2026-11-25: the colour-search browse query was 93% of DB time
+      (114,772 calls, 58.8 ms mean) in its pre-0452c20 shape; now 8 ms with the feed index (not called since).
+      Left: `scripts/pg_add_kind_id_index.sql` (warmer listing, 229k calls, 2.7 ms -> index scan).
+### Open
+- [ ] Apply `scripts/pg_add_kind_id_index.sql`; optionally `pg_add_user_storage_quota.sql`.
+- [ ] Choose a default `GALLERY_USER_QUOTA_GB` (off by default).
+- [ ] First trim after deploy sheds ~19 GB (214 renditions older than a day) on the terabyte store
+      (needs 40 GB to reach 12%); lower `GALLERY_HLS_MIN_FREE_PCT` to soften.
+- [ ] HEVC on a viewer's request (fMP4 restarts mid-video untested), web HEVC via MSE fMP4 passthrough.
+- [ ] AV1: no hardware encoder; CPU SVT-AV1 preset 10 (2 threads) did 720p at 3x realtime, SSIM 0.9736 at
+      1.2 Mbit/s: an idle-time option later, but only Apple A17/M3+ and recent browsers decode it.
+
 ## 2026-12-06 — storage tricks + ms on every call (owner: "new storage optimization tricks, optimize ms")
 Measured first (host, read-only): FASTSSD 22 GB free of 234 (media 77.7 GB, `_hls_cache` 67.9 GB,
 `_original_cache` 8.9 GB, quarantine 1.4 GB, thumbs 1.2 GB, previews 0.9 GB); pgstore 52.6 GB free of 688

@@ -3,6 +3,12 @@
 The website's whole browser side in Rust: WebAssembly + web-sys, built with `sh web/build.sh` from `rust/`
 in the builder image (output: `server/static/web/`, embedded by the server). Updated 2026-11-22.
 
+## Done 2026-12-06 (round 2)
+- [x] `ui.rs`: master URL `v=4`, quality playlist URLs `pv=2` (browsers had cached short playlists as immutable for a year).
+- [x] `admin.rs` Storage tab: quota column for the largest accounts, upload reserve / "uploads paused" line.
+- [ ] Web HEVC: play the fMP4 HEVC rungs through MSE directly where `isTypeSupported('video/mp4; codecs="hvc1..."')`
+      (today the player only transmuxes H.264 TS, so the website keeps the H.264 ladder).
+
 ## Done — port of the legacy JS (2026-11-16)
 All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) plus the `player-web` and
 `site-web` crates are now this crate (behaviour reference: those files at commit 9f7a77d).

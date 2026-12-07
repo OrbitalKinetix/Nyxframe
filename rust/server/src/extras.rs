@@ -401,7 +401,7 @@ pub async fn quality_master(req: Req) -> R<Reply> {
         attrs.push_str(",SUBTITLES=\"subs\"");
     }
     lines.push(format!("#EXT-X-STREAM-INF:{attrs}"));
-    lines.push(format!("/api/media/{id}/hls/{variant}/playlist.m3u8{q}"));
+    lines.push(crate::serve::variant_url(id, &variant, &q));
     // Scrub previews: keyframes of the H.264 rendition, once it has segments.
     if let Some((rung, _)) = crate::serve::iframe_rung(&req.app, id, &item, &plays, info).await {
         let mut iattrs = format!("BANDWIDTH={}", (bandwidth / 8).max(32_000));
