@@ -38,8 +38,11 @@ HLS 107 GB: 480p 584 dirs / 40.9 GB, 720p 266 / 28.1, stream copies 29 / 23.2 (a
       (114,772 calls, 58.8 ms mean) in its pre-0452c20 shape; now 8 ms with the feed index (not called since).
       Left: `scripts/pg_add_kind_id_index.sql` (warmer listing, 229k calls, 2.7 ms -> index scan).
 ### Open
-- [ ] Apply `scripts/pg_add_kind_id_index.sql`; optionally `pg_add_user_storage_quota.sql`.
-- [ ] Choose a default `GALLERY_USER_QUOTA_GB` (off by default).
+- [x] Apply `scripts/pg_add_kind_id_index.sql` and `pg_add_user_storage_quota.sql` (both applied; quota column 2026-12-07).
+- [x] Default `GALLERY_USER_QUOTA_GB=10` in `.env` (2026-12-07). Per-account override from the admin user drawer
+      (`POST /api/admin/users/{id}/quota {gb: null|0|N}`, audited as `storage_quota`); upload page shows the
+      uploader's use (`upload::usage_line`).
+- [ ] Optional: count an account's renditions/HLS cache in its quota (today: originals only).
 - [ ] First trim after deploy sheds ~19 GB (214 renditions older than a day) on the terabyte store
       (needs 40 GB to reach 12%); lower `GALLERY_HLS_MIN_FREE_PCT` to soften.
 - [ ] HEVC on a viewer's request (fMP4 restarts mid-video untested), web HEVC via MSE fMP4 passthrough.

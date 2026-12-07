@@ -222,6 +222,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/users/{user_id}/delete", post(adm::delete_user))
         .route("/api/admin/users/{user_id}/ban", post(adm::ban_user))
         .route("/api/admin/users/{user_id}/unban", post(adm::unban_user))
+        .route("/api/admin/users/{user_id}/quota", post(adm::set_user_quota))
         .route("/api/admin/audit-log", get(adm::audit_log))
         .route("/api/admin/flagged-media", get(adm::flagged_media))
         .route("/api/admin/flagged-media/{media_id}/resolve", post(adm::resolve_flagged))

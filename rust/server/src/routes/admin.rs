@@ -505,7 +505,50 @@ pub async fn user_summary(req: Req) -> R<Reply> {
         user[k] = counts[c].clone();
     }
     user["can_delete"] = json!(!tobool(user.get("site_owner")) && id != uid(&owner));
-    Ok(Reply::ok(json!({ "user": user, "counts": counts })))
+    let storage = storage_of(&req.app, id).await;
+    Ok(Reply::ok(json!({ "user": user, "counts": counts, "storage": storage })))
+}
+
+/// An account's room: what it uses, its own limit (null = follows the
+/// default, 0 = none), the default, and the limit in force (null = none).
+async fn storage_of(app: &crate::app::App, id: i64) -> Value {
+    let full = app.get_user(id).await.unwrap_or_else(|| json!({ "id": id }));
+    let own = crate::upload::own_quota(app, id).await;
+    json!({
+        "used_bytes": crate::upload::used_bytes(app, id).await,
+        "own_quota_bytes": own,
+        "default_quota_bytes": crate::upload::default_quota(),
+        "quota_bytes": crate::upload::user_quota(app, &full).await,
+        "site_owner": is_site_owner(&full),
+    })
+}
+
+/// Sets one account's storage limit: `{"gb": null}` = follow the default
+/// (GALLERY_USER_QUOTA_GB), `{"gb": 0}` = no limit, `{"gb": N}` = N GB.
+pub async fn set_user_quota(req: Req) -> R<Reply> {
+    let owner = req.require_site_owner().await?;
+    let id = req.pi("user_id").ok_or_else(|| Reply::err(404, "User not found."))?;
+    if req.app.get_user(id).await.is_none() {
+        return Err(Reply::err(404, "User not found."));
+    }
+    let gb = match req.json.get("gb") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|g| g.is_finite() && *g >= 0.0 && *g <= 100_000.0).ok_or_else(|| Reply::err(400, "Enter a size in GB (0 = no limit)."))?),
+    };
+    let bytes = gb.map(|g| (g * 1024.0 * 1024.0 * 1024.0).round() as i64);
+    req.app
+        .db
+        .exec("UPDATE users SET storage_quota_bytes = $1::bigint WHERE id = $2", &[bytes.into(), id.into()])
+        .await
+        .map_err(|_| Reply::err(500, "Couldn't save the limit: is scripts/pg_add_user_storage_quota.sql applied?"))?;
+    let label = match gb {
+        None => "default".to_string(),
+        Some(g) if g == 0.0 => "no limit".to_string(),
+        Some(g) => format!("{g} GB"),
+    };
+    audit(&req.app, Some(uid(&owner)), "storage_quota", "user", Some(id), Some(label)).await;
+    req.app.invalidate_user(id);
+    Ok(Reply::ok(json!({ "storage": storage_of(&req.app, id).await })))
 }
 
 async fn purge_user_files(app: crate::app::AppRef, rows: Vec<Value>, user_id: i64) {

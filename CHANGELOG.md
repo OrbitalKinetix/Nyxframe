@@ -17,7 +17,8 @@ back to the commit titles, so write them here.
 
 ### Added
 - Uploads pause with a clear message when the server is running low on storage, instead of failing part-way; nothing half-saved is left behind.
-- Admins can set a storage limit per account; an upload that would go past it is refused with how much room the account uses. The admin Storage tab shows each large account's share of its limit.
+- Each account now has 10 GB of upload storage; an upload that would go past it is refused with how much room the account uses. Admins can give one account more, less or no limit from its page in the admin panel, and the Storage tab shows each large account's share of its limit.
+- The upload page shows how much of your storage you're using and how much is left.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed

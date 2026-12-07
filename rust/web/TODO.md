@@ -6,6 +6,7 @@ in the builder image (output: `server/static/web/`, embedded by the server). Upd
 ## Done 2026-12-06 (round 2)
 - [x] `ui.rs`: master URL `v=4`, quality playlist URLs `pv=2` (browsers had cached short playlists as immutable for a year).
 - [x] `admin.rs` Storage tab: quota column for the largest accounts, upload reserve / "uploads paused" line.
+- [x] `admin.rs` user drawer: Storage block (used, limit in force, set/clear the account's own limit) (2026-12-07).
 - [ ] Web HEVC: play the fMP4 HEVC rungs through MSE directly where `isTypeSupported('video/mp4; codecs="hvc1..."')`
       (today the player only transmuxes H.264 TS, so the website keeps the H.264 ladder).
 

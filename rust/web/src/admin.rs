@@ -599,6 +599,7 @@ fn user_drawer(a: Rc<A>, uid: String) {
     guard(async move {
         let d = get(&format!("/api/admin/users/{uid}")).await?;
         let (u, c) = (d["user"].clone(), d["counts"].clone());
+        let room = storage_block(&d["storage"]);
         let banned = truthy(&u["banned"]) || !u["banned_at"].is_null();
         let kpis: String = c
             .as_object()
@@ -606,7 +607,7 @@ fn user_drawer(a: Rc<A>, uid: String) {
             .unwrap_or_default();
         let dlg = make("dialog", "drawer");
         dlg.set_inner_html(&format!(
-            r#"<form method="dialog"><div class="drawer-head"><h2>{}</h2><button class="iconbtn" value="close">✕</button></div><p class="dim">@{} · {} · joined {}</p><div class="kpis">{kpis}</div>{}<hr><div class="field"><label>Type the username to delete this account and everything it posted</label><input name="confirm"></div><button class="btn danger" type="button" data-act="delete">Delete account</button></form>"#,
+            r#"<form method="dialog"><div class="drawer-head"><h2>{}</h2><button class="iconbtn" value="close">✕</button></div><p class="dim">@{} · {} · joined {}</p><div class="kpis">{kpis}</div>{room}{}<hr><div class="field"><label>Type the username to delete this account and everything it posted</label><input name="confirm"></div><button class="btn danger" type="button" data-act="delete">Delete account</button></form>"#,
             esc(u["display_name"].as_str().filter(|x| !x.is_empty()).or(u["username"].as_str()).unwrap_or("")),
             esc(s(&u, "username")),
             esc(u["email"].as_str().filter(|x| !x.is_empty()).unwrap_or("no email")),
@@ -643,6 +644,16 @@ fn user_drawer(a: Rc<A>, uid: String) {
                     "delete" => {
                         post(&format!("/api/admin/users/{uid}/delete"), json!({ "confirm_username": fval(&f, "confirm") })).await?;
                     }
+                    "quota" | "quota-default" => {
+                        let raw = fval(&f, "quota_gb");
+                        let gb = if act == "quota-default" || raw.trim().is_empty() { Value::Null } else { json!(raw.trim()) };
+                        let r = post(&format!("/api/admin/users/{uid}/quota"), json!({ "gb": gb })).await?;
+                        if let Some(bx) = qin(&d3, "#user-room") {
+                            bx.set_outer_html(&storage_block(&r["storage"]));
+                        }
+                        toast_kind("Storage limit saved.", "good");
+                        return Ok(());
+                    }
                     _ => return Ok(()),
                 }
                 toast_kind("Done.", "good");
@@ -653,6 +664,35 @@ fn user_drawer(a: Rc<A>, uid: String) {
         dialog_open(&dlg);
         Ok(())
     });
+}
+
+/// The account's storage in the user drawer: used, limit in force and the
+/// field to set its own limit (blank = the site default, 0 = none).
+fn storage_block(st: &Value) -> String {
+    if st.is_null() {
+        return String::new();
+    }
+    let used = bytes(n(st, "used_bytes"));
+    if truthy(&st["site_owner"]) {
+        return format!(r#"<div id="user-room"><h3>Storage</h3><p class="dim">Using {used}. Site owners have no limit.</p></div>"#);
+    }
+    let default = n(st, "default_quota_bytes");
+    let default_label = if default > 0.0 { bytes(default) } else { "no limit".to_string() };
+    let in_force = if st["quota_bytes"].is_null() {
+        "no limit".to_string()
+    } else {
+        let q = n(st, "quota_bytes");
+        format!("{:.0}% of {}", if q > 0.0 { n(st, "used_bytes") / q * 100.0 } else { 0.0 }, bytes(q))
+    };
+    let own = &st["own_quota_bytes"];
+    let follows = own.is_null();
+    let value = if follows { String::new() } else { format!("{}", (own.as_f64().unwrap_or(0.0) / 1_073_741_824.0 * 100.0).round() / 100.0) };
+    format!(
+        r#"<div id="user-room"><h3>Storage</h3><p class="dim">Using {used} · {in_force}{}</p><div class="field"><label>Limit in GB (blank = site default, {default_label}; 0 = no limit)</label><input name="quota_gb" inputmode="decimal" value="{}"></div><button class="btn" type="button" data-act="quota">Save limit</button>{}</div>"#,
+        if follows { " (site default)".to_string() } else { " (set for this account)".to_string() },
+        esc(&value),
+        if follows { String::new() } else { r#" <button class="btn ghost" type="button" data-act="quota-default">Use site default</button>"#.to_string() }
+    )
 }
 
 pub fn start() {

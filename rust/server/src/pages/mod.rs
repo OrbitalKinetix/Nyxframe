@@ -1369,12 +1369,13 @@ pub async fn upload(req: Req) -> R<Reply> {
     let Some(user) = signed_in(&req).await else { return Ok(Reply::redirect("/login?next=/upload")) };
     let cats = api(&req, crate::routes::browse::list_categories, &[], &[]).await;
     let limit = crate::upload::limit_label(&req.app);
+    let room = crate::upload::usage_line(&req.app, &user).await;
     let toggle = |name: &str, label: &str, hint: &str, on: bool| html! {
         label.toggle { input type="checkbox" name=(name) checked[on]; span.sw {} span { b { (label) } small { (hint) } } }
     };
     let body = html! {
         main.page data-page="upload" {
-            div.page-head { div.grow { h1 { "Upload" } p { "Videos and images up to " (limit) " each. Leave details blank and AI fills them in." } } }
+            div.page-head { div.grow { h1 { "Upload" } p { "Videos and images up to " (limit) " each. Leave details blank and AI fills them in." } @if let Some(r) = &room { p.dim.small #up-room { (r) } } } }
             (upload_tabs("files"))
             div.up-steps #up-steps hidden {}
             form.upload #upload novalidate {

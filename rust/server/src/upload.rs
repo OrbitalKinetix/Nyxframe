@@ -1095,10 +1095,31 @@ pub async fn user_quota(app: &App, user: &Value) -> Option<u64> {
     if crate::app::is_site_owner(user) {
         return None;
     }
+    quota_from(own_quota(app, uid(user)).await, default_quota())
+}
+
+/// `GALLERY_USER_QUOTA_GB` in bytes (0 = no default limit).
+pub fn default_quota() -> u64 {
     let gb: f64 = std::env::var("GALLERY_USER_QUOTA_GB").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let default = (gb.max(0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
-    let own = app.db.opt("SELECT to_jsonb(u) -> 'storage_quota_bytes' AS q FROM users u WHERE u.id = $1", &[uid(user).into()]).await.and_then(|r| r["q"].as_i64());
-    quota_from(own, default)
+    (gb.max(0.0) * 1024.0 * 1024.0 * 1024.0) as u64
+}
+
+/// The account's own `storage_quota_bytes` (None = follows the default).
+pub async fn own_quota(app: &App, user_id: i64) -> Option<i64> {
+    app.db.opt("SELECT to_jsonb(u) -> 'storage_quota_bytes' AS q FROM users u WHERE u.id = $1", &[user_id.into()]).await.and_then(|r| r["q"].as_i64())
+}
+
+/// The upload page's line about the uploader's own room ("You're using
+/// 1.2 GB of your 10 GB."), or None when the account has no limit.
+pub async fn usage_line(app: &App, user: &Value) -> Option<String> {
+    let quota = user_quota(app, user).await?;
+    let used = used_bytes(app, uid(user)).await;
+    let left = quota.saturating_sub(used);
+    Some(if left == 0 {
+        format!("Your account has used all of its {} of storage: delete posts you no longer need, or ask an admin for more room.", gb_label(quota))
+    } else {
+        format!("You're using {} of your {} ({} left).", gb_label(used.max(1)), gb_label(quota), gb_label(left))
+    })
 }
 
 /// An account's own value over the default; 0 (or less) = no limit.
