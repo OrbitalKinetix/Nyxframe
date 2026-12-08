@@ -1,5 +1,9 @@
 # Nyxframe Rust workspace — to do
 
+## Done 2026-12-07 — AltStore source icon
+- Lumisound's icon in the source/Apps page was the old "S" logo; `static/public/lumisound.png` is now the iOS AppIcon-1024 at 256 px. Deployed, commit 1aeab24.
+- Icon URLs (`pages::info::img_url`) carry `?v=<FNV hash of the bytes>`, so SideStore/AltStore/browsers refetch a changed icon. When an app's icon changes, replace its PNG here (and SwarmPanel `static/images/` keeps its own copy, still the old Lumisound logo).
+
 ## Done 2026-12-06 (round 2) — storage, many viewers, slow SQL, short renditions, codecs
 Measured first (2026-12-06 ~21:05, read-only): FASTSSD 39 GB free of 234 (media 77.7, `_hls_cache` 54.0,
 `_original_cache` 5.3); pgstore 50 GB free of 688 (7.3%, under the 8% trim floor; media 602.9, `_hls_cache` 48.4).
