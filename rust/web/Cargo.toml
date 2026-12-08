@@ -148,4 +148,5 @@ features = [
   "GainNode",
   "AudioParam",
   "AudioContextState",
+  "DynamicsCompressorNode",
 ]

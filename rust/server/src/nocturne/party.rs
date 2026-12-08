@@ -155,6 +155,7 @@ pub fn restore(path: &str) -> usize {
                 continue;
             }
             let (tx, _) = broadcast::channel(256);
+            let server = s.host_key.starts_with("server:");
             let created = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
             all.insert(
                 s.code,
@@ -164,7 +165,8 @@ pub fn restore(path: &str) -> usize {
                     host_key: s.host_key,
                     created,
                     empty_since: Some(Instant::now()),
-                    state: State { playing: false, position: s.position, rate: s.rate.clamp(0.25, 3.0), at_ms: super::now_ms() },
+                    // A premiere (server-hosted) room has no host to press play: it carries on.
+                    state: State { playing: server, position: s.position, rate: s.rate.clamp(0.25, 3.0), at_ms: super::now_ms() },
                     anyone_controls: s.anyone_controls,
                     members: BTreeMap::new(),
                     next_member: s.next_member.max(1),
@@ -264,6 +266,50 @@ pub async fn create(req: Req) -> R<Reply> {
     );
     DIRTY.store(true, Ordering::Relaxed);
     Ok(Reply::ok(json!({ "code": code, "host_key": host_key, "url": format!("{}/party/{code}", req.origin()), "watch_url": format!("/media/{id}?party={code}") })))
+}
+
+/// A room the server hosts (premieres): playing from the top at
+/// `start_ms` (server clock), nobody can pause it for everyone, chat and
+/// reactions as usual. Returns its code (an existing open room for the
+/// same video is reused).
+pub fn server_room(media_id: i64, title: &str, start_ms: f64) -> Option<String> {
+    start_sweeper();
+    let mut all = rooms();
+    if let Some((code, _)) = all.iter().find(|(_, r)| r.media_id == media_id && r.host_key.starts_with("server:")) {
+        return Some(code.clone());
+    }
+    if all.len() >= MAX_ROOMS {
+        return None;
+    }
+    let mut code = party::code_from(rand::random());
+    while all.contains_key(&code) {
+        code = party::code_from(rand::random());
+    }
+    let (tx, _) = broadcast::channel(256);
+    all.insert(
+        code.clone(),
+        Room {
+            media_id,
+            title: title.to_string(),
+            host_key: format!("server:{}", crate::auth::random_hex(16)),
+            created: Instant::now(),
+            empty_since: Some(Instant::now()),
+            state: State { playing: true, position: 0.0, rate: 1.0, at_ms: start_ms },
+            anyone_controls: false,
+            members: BTreeMap::new(),
+            next_member: 1,
+            next_chat: 1,
+            chat: VecDeque::new(),
+            tx,
+        },
+    );
+    DIRTY.store(true, Ordering::Relaxed);
+    Some(code)
+}
+
+/// The open server-hosted room of a video, if any.
+pub fn server_room_of(media_id: i64) -> Option<String> {
+    rooms().iter().find(|(_, r)| r.media_id == media_id && r.host_key.starts_with("server:")).map(|(c, _)| c.clone())
 }
 
 /// GET /api/parties/:code -> the room (also the clock-sync ping: `server_now`).

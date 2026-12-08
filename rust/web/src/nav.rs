@@ -108,8 +108,20 @@ fn hard(url: &str) {
     let _ = win().location().assign(url);
 }
 
+thread_local! {
+    /// Where each page was scrolled to when it was left: Back lands there again.
+    static SCROLLS: RefCell<std::collections::HashMap<String, f64>> = RefCell::new(std::collections::HashMap::new());
+}
+
 /// Loads `url` into the page. `push`: add a history entry (link clicks).
 pub async fn go_to(url: String, push: bool) {
+    SCROLLS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 60 {
+            m.clear();
+        }
+        m.insert(SHOWN.with(|s| s.borrow().clone()), win().scroll_y().unwrap_or(0.0));
+    });
     let n = BUSY.with(|b| {
         b.set(b.get() + 1);
         b.get()
@@ -251,13 +263,20 @@ fn swap(next: &web_sys::Document, new_body: &web_sys::HtmlElement, url: &str, pu
         }
     }
     SHOWN.with(|s| *s.borrow_mut() = here());
-    // Scroll: to the #hash target, else the top.
+    // Scroll: Back / Forward to where that page was left, else to the
+    // #hash target, else the top.
     let hash = win().location().hash().unwrap_or_default();
-    match hash.strip_prefix('#').filter(|h| !h.is_empty()).and_then(|h| d.get_element_by_id(h)) {
-        Some(t) => t.scroll_into_view(),
-        None => win().scroll_to_with_x_and_y(0.0, 0.0),
+    let back_to = if push { None } else { SCROLLS.with(|m| m.borrow().get(&here()).copied()) };
+    match (back_to, hash.strip_prefix('#').filter(|h| !h.is_empty()).and_then(|h| d.get_element_by_id(h))) {
+        (Some(y), _) => win().scroll_to_with_x_and_y(0.0, y),
+        (None, Some(t)) => t.scroll_into_view(),
+        (None, None) => win().scroll_to_with_x_and_y(0.0, 0.0),
     }
     crate::rewire();
+    if let Some(y) = back_to {
+        // Images above may still be sizing: once more after they settle.
+        after(120, move || win().scroll_to_with_x_and_y(0.0, y));
+    }
 }
 
 fn copy_attrs(old: &Element, new: &Element) {

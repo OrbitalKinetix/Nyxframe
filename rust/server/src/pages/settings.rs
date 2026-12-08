@@ -364,6 +364,8 @@ pub async fn settings(req: Req) -> R<Reply> {
                                 div.li {
                                     b { (s(sv, "name")) }
                                     span.grow {}
+                                    @let pinned = tobool(sv.get("pin_home"));
+                                    button.btn.sm data-saved-pin=(sid) data-pinned=(pinned) { @if pinned { "Unpin from Home" } @else { "Pin to Home" } }
                                     button.btn.sm data-saved-mute=(sid) data-muted=(muted) { @if muted { "Unmute" } @else { "Mute" } }
                                     button.iconbtn data-saved-delete=(sid) aria-label="Delete" { (icon("trash")) }
                                 }

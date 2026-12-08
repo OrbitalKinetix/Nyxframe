@@ -140,17 +140,39 @@ pub fn reorder(items: &[(i64, i64)]) -> Vec<(i64, i64)> {
 
 // ---- the pass ----------------------------------------------------------------------------------------
 
+/// One series: a stable key (`import:<id>` or `title:<user>:<stem>`), a
+/// display title and its post ids in reading order.
+pub(crate) struct Group {
+    pub key: String,
+    pub title: String,
+    pub user_id: i64,
+    pub ids: Vec<i64>,
+}
+
+/// "Road Trip - Part 2" -> "Road Trip": the title before its part marker.
+pub fn series_title(title: &str) -> String {
+    let range = SEASON.find(title).or_else(|| MARKED.find(title)).or_else(|| OF.find(title)).or_else(|| HASH.find(title)).map(|m| m.range());
+    let trim = |t: &str| t.trim_matches(|c: char| c.is_whitespace() || "-–—:|·,([".contains(c)).to_string();
+    match range {
+        Some(r) => {
+            let before = trim(&title[..r.start]);
+            if before.is_empty() { trim(&title[r.end..]) } else { before }
+        }
+        None => trim(title),
+    }
+}
+
 /// The series on the site, each as post ids in reading order.
-async fn series(app: &AppRef) -> (Vec<Vec<i64>>, HashMap<i64, i64>) {
+pub(crate) async fn series(app: &AppRef) -> (Vec<Group>, HashMap<i64, i64>) {
     let mut times: HashMap<i64, i64> = HashMap::new();
-    let mut out: Vec<Vec<i64>> = Vec::new();
+    let mut out: Vec<Group> = Vec::new();
 
     // Playlist and channel imports.
     let rows = app
         .db
         .all(
             &format!(
-                "SELECT i.import_id, p.source_kind, i.position, m.id, m.title, {} AS ts FROM playlist_import_items i \
+                "SELECT i.import_id, p.source_kind, p.user_id, p.title AS playlist_title, i.position, m.id, m.title, {} AS ts FROM playlist_import_items i \
                  JOIN playlist_imports p ON p.id = i.import_id JOIN media_items m ON m.id = i.media_id AND m.deleted_at IS NULL \
                  WHERE i.status = 'done' AND i.position IS NOT NULL ORDER BY i.import_id, i.position, m.created_at",
                 ts("m.created_at")
@@ -160,19 +182,21 @@ async fn series(app: &AppRef) -> (Vec<Vec<i64>>, HashMap<i64, i64>) {
         .await;
     let mut in_playlist = std::collections::HashSet::new();
     let mut by_import: Vec<(i64, bool, Vec<(i64, Option<u32>)>)> = Vec::new();
+    let mut import_meta: HashMap<i64, (i64, String)> = HashMap::new();
     for r in &rows {
         let (imp, id) = (r.i("import_id").unwrap_or(0), r.i("id").unwrap_or(0));
         if !in_playlist.insert(id) {
             continue;
         }
         times.insert(id, r.i("ts").unwrap_or(0));
+        import_meta.entry(imp).or_insert_with(|| (r.i("user_id").unwrap_or(0), r.s("playlist_title").or(r.s("title").map(|t| series_title(&t))).unwrap_or_default()));
         let n = r.s("title").and_then(|t| series_part(&t)).map(|(_, n)| n);
         match by_import.last_mut() {
             Some((i, _, v)) if *i == imp => v.push((id, n)),
             _ => by_import.push((imp, r.s("source_kind").as_deref() == Some("channel"), vec![(id, n)])),
         }
     }
-    for (_, channel, mut items) in by_import {
+    for (imp, channel, mut items) in by_import {
         let numbers: Vec<u32> = items.iter().filter_map(|i| i.1).collect();
         // A channel lists newest first; a playlist oldest first, unless
         // its episode numbers say otherwise.
@@ -180,7 +204,8 @@ async fn series(app: &AppRef) -> (Vec<Vec<i64>>, HashMap<i64, i64>) {
             items.reverse();
         }
         if items.len() >= 2 {
-            out.push(items.into_iter().map(|i| i.0).collect());
+            let (user_id, title) = import_meta.remove(&imp).unwrap_or_default();
+            out.push(Group { key: format!("import:{imp}"), title, user_id, ids: items.into_iter().map(|i| i.0).collect() });
         }
     }
 
@@ -197,15 +222,17 @@ async fn series(app: &AppRef) -> (Vec<Vec<i64>>, HashMap<i64, i64>) {
         )
         .await;
     let mut groups: HashMap<(i64, String), Vec<(u32, i64, i64)>> = HashMap::new();
+    let mut names: HashMap<i64, String> = HashMap::new();
     for r in rows {
         let id = r.i("id").unwrap_or(0);
         if in_playlist.contains(&id) {
             continue;
         }
         let Some((stem, n)) = r.s("title").and_then(|t| series_part(&t)) else { continue };
+        names.insert(id, series_title(&r.s("title").unwrap_or_default()));
         groups.entry((r.i("user_id").unwrap_or(0), stem)).or_default().push((n, id, r.i("ts").unwrap_or(0)));
     }
-    for (_, mut g) in groups {
+    for ((user_id, stem), mut g) in groups {
         if g.len() < 2 {
             continue;
         }
@@ -218,7 +245,8 @@ async fn series(app: &AppRef) -> (Vec<Vec<i64>>, HashMap<i64, i64>) {
         for (_, id, t) in &g {
             times.insert(*id, *t);
         }
-        out.push(g.into_iter().map(|x| x.1).collect());
+        let title = g.first().and_then(|x| names.get(&x.1)).cloned().unwrap_or_else(|| stem.clone());
+        out.push(Group { key: format!("title:{user_id}:{stem}"), title, user_id, ids: g.into_iter().map(|x| x.1).collect() });
     }
     (out, times)
 }
@@ -229,7 +257,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     let mut posts = 0usize;
     let mut fixed_series = 0usize;
     let mut stmts: Vec<(String, Vec<P>)> = Vec::new();
-    for s in &all {
+    for s in all.iter().map(|g| &g.ids) {
         let items: Vec<(i64, i64)> = s.iter().map(|id| (*id, times.get(id).copied().unwrap_or(0))).collect();
         let changes = reorder(&items);
         if !changes.is_empty() {
@@ -242,7 +270,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     }
 
     // Collections: series parts inside one collection read in order too.
-    let ids: Vec<i64> = all.iter().flatten().copied().collect();
+    let ids: Vec<i64> = all.iter().flat_map(|g| g.ids.iter()).copied().collect();
     let mut in_coll = 0usize;
     if !ids.is_empty() {
         let rows = app.db.all(&format!("SELECT collection_id, media_id, {} AS ts FROM media_collection_items WHERE media_id = ANY($1)", ts("added_at")), &[P::IntArray(ids)]).await;
@@ -251,7 +279,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             by_coll.entry(r.i("collection_id").unwrap_or(0)).or_default().insert(r.i("media_id").unwrap_or(0), r.i("ts").unwrap_or(0));
         }
         for (cid, members) in by_coll {
-            for s in &all {
+            for s in all.iter().map(|g| &g.ids) {
                 let items: Vec<(i64, i64)> = s.iter().filter_map(|id| members.get(id).map(|t| (*id, *t))).collect();
                 if items.len() < 2 {
                     continue;
@@ -263,6 +291,8 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             }
         }
     }
+    // Series pages and "Next episode" follow what was found.
+    crate::watch::series::sync(&app, &all).await;
     if stmts.is_empty() {
         return None;
     }

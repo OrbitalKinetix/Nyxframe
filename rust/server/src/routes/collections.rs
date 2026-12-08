@@ -140,22 +140,8 @@ pub async fn detail_json(req: &Req) -> R<Value> {
     let c = decode(fetch(&req, cid, viewer).await.ok_or_else(|| Reply::err(404, "Collection not found."))?);
     let media = if tobool(c.get("is_smart")) {
         let f = &c["filter"];
-        let mf = MediaFilter {
-            media_kind: vstr(f.get("media_kind")),
-            category_id: crate::util::vint(f.get("category_id")),
-            subcategory_id: crate::util::vint(f.get("subcategory_id")),
-            q: cut(vstr(f.get("q")).unwrap_or_default().trim(), 80),
-            uploader: cut(vstr(f.get("uploader")).unwrap_or_default().trim(), 80),
-            min_size: crate::util::vint(f.get("min_size")),
-            max_size: crate::util::vint(f.get("max_size")),
-            date_from: vstr(f.get("date_from")),
-            date_to: vstr(f.get("date_to")),
-            adult: vstr(f.get("adult")),
-            tags: None,
-            color: None,
-            color_tolerance: 40,
-            sort: vstr(f.get("sort")).filter(|s| ["new", "old", "popular", "views", "downloads", "trending"].contains(&s.as_str())).unwrap_or_else(|| "new".into()),
-        };
+        let mut mf = MediaFilter::from_json(f);
+        mf.tags = None;
         let limit = 120.min(req.app.settings.media_page_limit);
         query_media(req, viewer, adult, &mf, limit, 0).await.map(|(r, _)| r).unwrap_or_default()
     } else {

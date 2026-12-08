@@ -171,7 +171,9 @@ pub async fn studio(req: Req) -> R<Reply> {
                         label.check { input type="checkbox" name="downloads_enabled"; " Downloads" }
                         label.check { input type="checkbox" name="pinned"; " Pin to channel" }
                         label.check { input type="checkbox" name="is_adult"; " 18+" }
+                        label.check.video-only title="At the publish time everyone watches it together, with live chat; until then its page counts down" { input type="checkbox" name="premiere"; " Premiere at the publish time" }
                     }
+                    div.field.video-only { label { "Chapters (one per line, like 0:00 Intro; empty = automatic)" } textarea name="chapters" rows="4" placeholder="0:00 Intro\n1:30 The build" {} }
                     details.history { summary { "Edit history" } div #edit-history { p.dim { "Loading…" } } }
                     div.err {}
                     div.dialog-actions {

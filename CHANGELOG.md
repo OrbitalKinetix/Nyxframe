@@ -16,12 +16,38 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Profiles: up to five people can share one account, each with their own Continue watching, queue, notes and recommendations. Kids profiles only show all-ages posts, and any profile can be locked with a PIN.
+- Play queue: "Play next" and "Add to queue" on any video card; your queue plays before the usual recommendations.
+- Skip intro, recap and credits: episodes of a series learn where their shared intro and credits are, and a Skip button appears there. With "Play next episode when credits start" on, the next one begins right away.
+- Sponsor segments in imported YouTube videos are skipped automatically (with Undo); other SponsorBlock parts get a Skip button.
+- Interactive transcript with "find in video": every line is clickable, and searching marks each moment a word is said on the progress bar.
+- Videos without chapters get them automatically from what is said, marked "made automatically"; uploaders can edit them in Studio.
+- Even volume: loud and quiet videos play at the same level. On the website, night mode also softens sudden loud parts.
+- Smart speed skips through silences at 2.5x and tells you how much time it saved.
+- Notes at a moment: press N (or "Add a note here" in the player) to leave yourself a private note; they show on the progress bar and in Library > Notes.
+- Captions in other languages can be translated to English on request.
+- Premieres: uploaders can schedule a video to premiere at a set time; viewers see a countdown, can ask to be reminded, and watch together when it starts.
+- Nyx Channels: always-on themed channels (one per category plus Everything) that everyone sees at the same point, like TV.
+- Audio only: listen to a video without downloading the picture.
+- Hide & mute: "Not interested" on any card, and mute tags or creators you don't want to see; manage them in Settings > Hidden.
+- Series pages list every episode in order.
+- Video cards show how much you've watched (dimmed once finished on the website), and "Mark as watched" is one tap from a card's menu.
+- Browse can filter by video length and hide videos you've watched.
+- Saved searches can be pinned to Home as their own rows.
+- Search suggests titles, tags and people as you type, finds what you meant despite typos, and offers related tags.
+- Data saver: on cellular or a metered connection, videos start at 360p.
+- [tvOS] Channels tab: tune in to a channel where it is right now.
 - Uploads pause with a clear message when the server is running low on storage, instead of failing part-way; nothing half-saved is left behind.
 - Each account now has 10 GB of upload storage; an upload that would go past it is refused with how much room the account uses. Admins can give one account more, less or no limit from its page in the admin panel, and the Storage tab shows each large account's share of its limit.
 - The upload page shows how much of your storage you're using and how much is left.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Your speed, quality and caption choice are remembered per creator.
+- The next video starts faster: it is fetched ahead while the current one is three quarters done.
+- Going back keeps your place in long lists.
+- On the website, hovering a video card scrubs through its preview frames, and J/K/Q/H move through, queue and hide cards from the keyboard.
+- On a phone's browser, swipe up and down on the right of the video to change the volume.
 - The developer name in AltStore and SideStore is now Voxellic, for Nyxframe and the other apps in the Xenus Apps source.
 - On iPhone, iPad, Apple TV and Safari, videos that have the more efficient HEVC version now play it by default: the same picture with about 40% less data.
 - Videos keep playing smoothly when many people watch at once: a video nobody is watching any more gives way to one someone just opened, and full-quality streams no longer hog the drives.

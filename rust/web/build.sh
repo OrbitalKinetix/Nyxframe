@@ -14,7 +14,7 @@ build() {
 }
 bindgen() {
   wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-    --out-dir server/static/web --out-name "$1" target/wasm32-unknown-unknown/release/nyxframe_web.wasm
+    --out-dir server/static/web --out-name "$1" ${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/nyxframe_web.wasm
 }
 mkdir -p server/static/web
 build --no-default-features

@@ -91,6 +91,16 @@ private struct PlayerStage: View {
     /// A-B repeat: loop start and end.
     @State private var loopA: Double?
     @State private var loopB: Double?
+    /// Watching (rust/core watching.rs): skips, smart speed, even volume, notes.
+    @State private var watch: WatchSession?
+    @State private var skipLabel: String?
+    @State private var undoTo: Double?
+    @State private var smartOn = WatchingPreferences.smartSpeed
+    @State private var evenOn = WatchingPreferences.evenVolume
+    @State private var audioOnly = false
+    @State private var showTranscript = false
+    @State private var notes: [WatchNote] = []
+    @Environment(\.openURL) private var openURL
 
     /// The chapters that fit this video's length.
     private var fittedChapters: [VideoChapter] {
@@ -134,6 +144,20 @@ private struct PlayerStage: View {
             }
             if clock.isBuffering && !clock.isPaused {
                 ProgressView().controlSize(.large).tint(.white)
+            }
+            if let skipLabel, holdingFrom == nil {
+                Button { pressSkip() } label: { Text(skipLabel).font(.subheadline.weight(.bold)) }
+                    .buttonStyle(CinemaPillStyle(prominent: true))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 16).padding(.bottom, fullscreen ? 96 : 64)
+                    .transition(.opacity)
+            }
+            if let undo = undoTo {
+                Button { seek(to: undo, label: "Back"); undoTo = nil } label: { Label("Undo skip", systemImage: "arrow.uturn.backward") }
+                    .buttonStyle(CinemaPillStyle(prominent: false))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 16).padding(.bottom, fullscreen ? 96 : 64)
+                    .transition(.opacity)
             }
             if let flash {
                 Text(flash)
@@ -179,8 +203,12 @@ private struct PlayerStage: View {
             heat?.stop()
         }
         .onReceive(player.publisher(for: \.currentItem)) { _ in applyCaptionSize() }
+        .sheet(isPresented: $showTranscript) {
+            TranscriptSheet(mediaId: mediaId, accessQuery: accessQuery, time: clock.time) { t in seek(to: t, label: playerFormatTime(seconds: t)) }
+        }
         .onChange(of: clock.time) { t in
             heat?.tick(position: t, duration: clock.duration, playing: !clock.isPaused)
+            if !clock.isPaused, scrubbing == nil { watchTick(t) }
             // A-B repeat: back to the start once the playhead passes B.
             if let a = loopA, let b = loopB, scrubbing == nil, let jump = playerAbJump(position: t, a: a, b: b) {
                 player.seek(to: CMTime(seconds: jump, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.1, preferredTimescale: 600))
@@ -197,6 +225,14 @@ private struct PlayerStage: View {
             chapters = plan.chapters
             endCards = plan.endCards
             controller.applyServerResume(plan.startAt)
+            // Data saver: 360p at most on cellular / Low Data Mode.
+            if WatchingPreferences.dataSaver {
+                player.currentItem?.preferredMaximumResolutionForExpensiveNetworks = CGSize(width: 640, height: 360)
+            }
+            let w = await NyxCoreBridge.shared.watchSession(mediaId: Int64(mediaId), accessQuery: accessQuery, sponsorAuto: WatchingPreferences.skipSponsors, smartSpeed: smartOn, binge: WatchingPreferences.binge)
+            watch = w
+            notes = w.notes()
+            player.volume = w.volume(even: evenOn)
         }
     }
 
@@ -362,6 +398,17 @@ private struct PlayerStage: View {
                     if let onParty { Button { onParty(clock.time) } label: { Label("Watch party", systemImage: "person.3.fill") } }
                 }
             }
+            Section("Watching") {
+                Toggle(isOn: Binding(get: { smartOn }, set: { setSmart($0) })) { Label("Smart speed", systemImage: "hare") }
+                Toggle(isOn: Binding(get: { evenOn }, set: { setEven($0) })) { Label("Even volume", systemImage: "speaker.wave.2") }
+                if watch?.audioOnlyUrl() != nil {
+                    Toggle(isOn: Binding(get: { audioOnly }, set: { setAudioOnly($0) })) { Label("Audio only", systemImage: "headphones") }
+                }
+                if watch?.hasTranscript() == true {
+                    Button { showTranscript = true } label: { Label("Transcript & find", systemImage: "text.magnifyingglass") }
+                }
+                Button { addNote() } label: { Label("Add a note here", systemImage: "note.text.badge.plus") }
+            }
             Section {
                 Button { loopStep() } label: {
                     if loopA == nil {
@@ -410,6 +457,20 @@ private struct PlayerStage: View {
                         Rectangle().fill(Color.black.opacity(0.85))
                             .frame(width: 2, height: barHeight)
                             .offset(x: width * chapter.start / clock.duration - 1)
+                    }
+                }
+                // Skippable parts and the viewer's notes.
+                if clock.duration > 0, let segs = watch?.segments() {
+                    ForEach(Array(segs.enumerated()), id: \.offset) { _, g in
+                        Rectangle().fill(g.autoSkip ? Color.green.opacity(0.8) : Color.white.opacity(0.45))
+                            .frame(width: max(2, width * (g.end - g.start) / clock.duration), height: 3)
+                            .offset(x: width * g.start / clock.duration)
+                    }
+                }
+                if clock.duration > 0 {
+                    ForEach(notes, id: \.id) { n in
+                        Capsule().fill(Color.yellow).frame(width: 4, height: 12)
+                            .offset(x: width * n.at / clock.duration - 2, y: -8)
                     }
                 }
                 // Times people mention in the comments.
@@ -498,6 +559,73 @@ private struct PlayerStage: View {
     }
 
     // MARK: Actions
+
+    // MARK: watching (decisions in the Rust core)
+
+    private func watchTick(_ t: Double) {
+        guard let w = watch else { return }
+        let a = w.tick(t: t, nextIsEpisode: w.series()?.nextId != nil)
+        if let to = a.seekTo {
+            player.seek(to: CMTime(seconds: to, preferredTimescale: 600))
+            undoTo = a.undoTo
+            if let toast = a.toast { show(flash: toast) }
+            Task { try? await Task.sleep(nanoseconds: 6_000_000_000); undoTo = nil }
+        }
+        if a.playNext, let next = w.series()?.nextId, let url = URL(string: "nyxframe://media/\(next)") {
+            show(flash: "Next episode…")
+            openURL(url)
+        }
+        if skipLabel != a.skipLabel { skipLabel = a.skipLabel }
+        if holdingFrom == nil {
+            let want = speed * Float(a.rateFactor)
+            if abs(player.rate - want) > 0.01 { player.rate = want }
+        }
+    }
+
+    private func pressSkip() {
+        guard let w = watch else { return }
+        let r = w.skipNow(t: clock.time, hasNext: w.series()?.nextId != nil)
+        if r.playNext, let next = w.series()?.nextId, let url = URL(string: "nyxframe://media/\(next)") {
+            openURL(url)
+        } else if let to = r.seekTo {
+            player.seek(to: CMTime(seconds: to, preferredTimescale: 600))
+        }
+        skipLabel = nil
+    }
+
+    private func setSmart(_ on: Bool) {
+        smartOn = on
+        WatchingPreferences.smartSpeed = on
+        Task { watch = await NyxCoreBridge.shared.watchSession(mediaId: Int64(mediaId), accessQuery: accessQuery, sponsorAuto: WatchingPreferences.skipSponsors, smartSpeed: on, binge: WatchingPreferences.binge) }
+        if !on, holdingFrom == nil, !clock.isPaused { player.rate = speed }
+        if on, let saved = watch?.savedSeconds(), saved >= 1 { show(flash: "Smart speed saved \(Int(saved))s") }
+    }
+
+    private func setEven(_ on: Bool) {
+        evenOn = on
+        WatchingPreferences.evenVolume = on
+        player.volume = watch?.volume(even: on) ?? 1
+    }
+
+    private func setAudioOnly(_ on: Bool) {
+        audioOnly = on
+        if on, let s = watch?.audioOnlyUrl(), let url = URL(string: s) {
+            controller.setURL(url, quality: "audio")
+            show(flash: "Audio only")
+        } else {
+            onQualityChange(quality)
+        }
+    }
+
+    private func addNote() {
+        let at = clock.time
+        Task {
+            if let n = try? await NyxCoreBridge.shared.addNote(mediaId: Int64(mediaId), at: at, label: "") {
+                notes.append(n)
+                show(flash: "Note at \(playerFormatTime(seconds: at))")
+            }
+        }
+    }
 
     private func togglePlay() {
         if clock.isPaused {

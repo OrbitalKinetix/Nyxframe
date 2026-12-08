@@ -4,7 +4,13 @@ import Foundation
 /// network call the iOS and Apple TV apps do and holds the session token
 /// (kept in the Keychain through `KeychainTokenStore`).
 enum NyxCoreBridge {
-    private static let core = NyxCore(baseUrl: LiveConfigService.shared.currentOrigin, store: KeychainTokenStore())
+    private static let core: NyxCore = {
+        let c = NyxCore(baseUrl: LiveConfigService.shared.currentOrigin, store: KeychainTokenStore())
+        // The viewer profile this device is on (sent as X-Nyx-Profile).
+        let p = WatchingPreferences.profileId
+        if p > 0 { c.setProfile(profileId: p) }
+        return c
+    }()
 
     /// The core, pointed at the current backend origin (it can rotate).
     static var shared: NyxCore {

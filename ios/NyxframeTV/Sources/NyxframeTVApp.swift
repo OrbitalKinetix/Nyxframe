@@ -31,7 +31,7 @@ struct NyxframeTVApp: App {
 }
 
 enum TVTab: Hashable {
-    case home, watch, discover, trending, search, nightGallery, library, inbox, account
+    case home, watch, channels, discover, trending, search, nightGallery, library, inbox, account
 }
 
 @MainActor
@@ -151,6 +151,7 @@ struct TVRootView: View {
             TabSection("Explore") {
                 Tab("Browse", systemImage: "square.grid.2x2", value: TVTab.discover) { TVTabStack { DiscoverScreen() } }
                 Tab("Trending", systemImage: "chart.line.uptrend.xyaxis", value: TVTab.trending) { TVTabStack { TrendingScreen() } }
+                Tab("Channels", systemImage: "tv", value: TVTab.channels) { TVTabStack { ChannelsScreen() } }
                 Tab("Night Gallery", systemImage: "moon.stars.fill", value: TVTab.nightGallery) { TVTabStack { NightGalleryScreen(query: "") } }
             }
             TabSection("You") {
@@ -177,6 +178,9 @@ struct TVRootView: View {
             TVTabStack { TrendingScreen() }
                 .tabItem { Label("Trending", systemImage: "chart.line.uptrend.xyaxis") }
                 .tag(TVTab.trending)
+            TVTabStack { ChannelsScreen() }
+                .tabItem { Label("Channels", systemImage: "tv") }
+                .tag(TVTab.channels)
             TVTabStack { SearchScreen() }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(TVTab.search)

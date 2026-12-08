@@ -15,6 +15,7 @@ mod links;
 mod widget;
 mod tv;
 mod music;
+mod watching;
 mod player;
 mod playlists;
 mod transport;
@@ -23,6 +24,7 @@ pub use nocturne::*;
 pub use offline::*;
 pub use links::*;
 pub use music::*;
+pub use watching::*;
 pub use tv::*;
 pub use signin::*;
 
@@ -184,6 +186,8 @@ pub(crate) struct Inner {
     pub(crate) base: RwLock<String>,
     pub(crate) token: RwLock<Option<String>>,
     pub(crate) cache: transport::Cache,
+    /// Viewer profile id sent as `X-Nyx-Profile` (watching.rs).
+    pub(crate) profile: RwLock<Option<String>>,
 }
 
 #[derive(uniffi::Object)]
@@ -229,7 +233,7 @@ impl NyxCore {
     pub fn new(base_url: String, store: Arc<dyn PlatformStore>) -> Arc<Self> {
         let token = store.load_token();
         let http = reqwest::Client::builder().pool_idle_timeout(Duration::from_secs(90)).build().expect("http client");
-        Arc::new(Self { inner: Arc::new(Inner { store, http, base: RwLock::new(base_url), token: RwLock::new(token), cache: transport::Cache::new() }) })
+        Arc::new(Self { inner: Arc::new(Inner { store, http, base: RwLock::new(base_url), token: RwLock::new(token), cache: transport::Cache::new(), profile: RwLock::new(None) }) })
     }
 
     /// The backend origin (it can rotate; the app passes the current one).

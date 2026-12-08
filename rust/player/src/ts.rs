@@ -420,6 +420,109 @@ pub fn adts_frames(data: &[u8]) -> (Option<AdtsConfig>, Vec<&[u8]>) {
     (cfg, out)
 }
 
+// ---- audio only -------------------------------------------------------------------------------------
+
+/// MPEG-2 CRC-32 (PSI sections).
+pub fn crc32_mpeg2(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc ^= (b as u32) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
+        }
+    }
+    crc
+}
+
+/// A PMT payload with only its audio streams (PCR moved to the first one),
+/// CRC recomputed; None if the section doesn't fit one packet or has no audio.
+fn audio_pmt(payload: &[u8]) -> Option<(Vec<u8>, Vec<u16>)> {
+    let ptr = *payload.first()? as usize;
+    let t = payload.get(1 + ptr..)?;
+    if t.len() < 12 || t[0] != 0x02 {
+        return None;
+    }
+    let section_len = (((t[1] & 0x0f) as usize) << 8) | t[2] as usize;
+    if 3 + section_len > t.len() {
+        return None;
+    }
+    let end = 3 + section_len - 4;
+    let info_len = (((t[10] & 0x0f) as usize) << 8) | t[11] as usize;
+    let mut j = 12 + info_len;
+    let mut kept: Vec<u8> = Vec::new();
+    let mut pids = Vec::new();
+    while j + 5 <= end {
+        let es_info = (((t[j + 3] & 0x0f) as usize) << 8) | t[j + 4] as usize;
+        let entry = t.get(j..j + 5 + es_info)?;
+        if Codec::from_stream_type(t[j]).is_audio() {
+            pids.push((((t[j + 1] & 0x1f) as u16) << 8) | t[j + 2] as u16);
+            kept.extend_from_slice(entry);
+        }
+        j += 5 + es_info;
+    }
+    let pcr = *pids.first()?;
+    let mut sec = t[..12 + info_len].to_vec();
+    sec[8] = 0xe0 | (pcr >> 8) as u8;
+    sec[9] = pcr as u8;
+    sec.extend_from_slice(&kept);
+    let new_len = sec.len() - 3 + 4;
+    sec[1] = (sec[1] & 0xf0) | ((new_len >> 8) as u8 & 0x0f);
+    sec[2] = new_len as u8;
+    let crc = crc32_mpeg2(&sec);
+    sec.extend_from_slice(&crc.to_be_bytes());
+    let mut out = vec![0u8];
+    out.extend_from_slice(&sec);
+    Some((out, pids))
+}
+
+/// A segment with its video taken out: the PAT, a PMT listing only the
+/// audio, and the audio packets. What "Audio only" streams (a few % of the
+/// video rung's bytes); None when the segment can't be split (the caller
+/// serves it whole).
+pub fn audio_only(data: &[u8]) -> Option<Vec<u8>> {
+    let start = (0..PACKET.min(data.len())).find(|&i| data[i] == 0x47 && data.get(i + PACKET).is_none_or(|b| *b == 0x47))?;
+    let mut out = Vec::with_capacity(data.len() / 8);
+    let mut pmt_pid: Option<u16> = None;
+    let mut audio: Vec<u16> = Vec::new();
+    let mut i = start;
+    while i + PACKET <= data.len() {
+        let p = &data[i..i + PACKET];
+        i += PACKET;
+        if p[0] != 0x47 {
+            continue;
+        }
+        let pid = (((p[1] & 0x1f) as u16) << 8) | p[2] as u16;
+        let afc = (p[3] >> 4) & 0x3;
+        let off = match afc {
+            1 => 4,
+            3 => 5 + p[4] as usize,
+            _ => PACKET,
+        };
+        if pid == 0 {
+            if let Some(pmt) = p.get(off..).filter(|_| p[1] & 0x40 != 0).and_then(pat_pmt_pid) {
+                pmt_pid = Some(pmt);
+            }
+            out.extend_from_slice(p);
+        } else if Some(pid) == pmt_pid {
+            if p[1] & 0x40 == 0 || off >= PACKET {
+                continue;
+            }
+            let (payload, pids) = audio_pmt(&p[off..])?;
+            audio = pids;
+            let mut np = vec![p[0], p[1], p[2], 0x10 | (p[3] & 0x0f)];
+            np.extend_from_slice(&payload);
+            if np.len() > PACKET {
+                return None;
+            }
+            np.resize(PACKET, 0xff);
+            out.extend_from_slice(&np);
+        } else if audio.contains(&pid) {
+            out.extend_from_slice(p);
+        }
+    }
+    (!audio.is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +562,28 @@ mod tests {
         let d = demux(&data);
         assert_eq!(d.video_codec, Some(Codec::H264));
         assert_eq!(d.audio_codec, Some(Codec::Aac));
+    }
+
+    #[test]
+    fn audio_only_keeps_tables_and_audio() {
+        assert_eq!(crc32_mpeg2(b"123456789"), 0x0376_e6e7);
+        let mut data = pat();
+        data.extend(pmt());
+        data.extend(packet(0x100, true, &[0, 0, 1, 0xe0]));
+        data.extend(packet(0x101, true, &[0, 0, 1, 0xc0, 9]));
+        data.extend(packet(0x100, false, &[1, 2, 3]));
+        let out = audio_only(&data).expect("split");
+        assert_eq!(out.len(), 3 * PACKET);
+        let d = demux(&out);
+        assert_eq!(d.video_codec, None);
+        assert_eq!(d.audio_codec, Some(Codec::Aac));
+        // The new PMT's CRC checks out (CRC over section incl. CRC = 0).
+        let pmt = &out[PACKET + 5..];
+        let len = 3 + ((((pmt[1] & 0x0f) as usize) << 8) | pmt[2] as usize);
+        assert_eq!(crc32_mpeg2(&pmt[..len]), 0);
+        // PCR now on the audio PID.
+        assert_eq!((((pmt[8] & 0x1f) as u16) << 8) | pmt[9] as u16, 0x101);
+        assert!(audio_only(&[0u8; 400]).is_none());
     }
 
     #[test]

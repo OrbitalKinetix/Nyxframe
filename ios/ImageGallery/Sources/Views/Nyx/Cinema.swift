@@ -34,6 +34,7 @@ struct CinemaPoster: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(NyxPressStyle(scale: 0.97))
+        .contextMenu { if item.isVideo { CardWatchMenu(mediaId: item.id, creatorId: item.userId) } }
     }
 }
 
@@ -64,6 +65,7 @@ struct CinemaGridCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(NyxPressStyle(scale: 0.97))
+        .contextMenu { if item.isVideo { CardWatchMenu(mediaId: item.id, creatorId: item.userId) } }
     }
 }
 

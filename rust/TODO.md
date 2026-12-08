@@ -1,5 +1,37 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-07 — 15 watching features + watching/browsing improvements (owner: "I like all of them! … stability and server responsiveness, not much memory or cpu")
+
+Code: `server/src/watch/` (one module per feature, `mod.rs` documents them), web `web/src/watchx.rs`
+(player add-on) + `web/src/browsex.rs` (cards, search, pages), core `core/src/watching.rs` (apps), Swift
+`ios/ImageGallery/Sources/Views/Watching/`, `Services/WatchingPreferences.swift`, TV `Screens/ChannelsScreen.swift`.
+Schema: `scripts/pg_add_watch_features.sql`.
+
+### Done
+- [x] Profiles (cookie `nyx_profile` / header `X-Nyx-Profile`, kids = no adult, PINs), progress/queue/notes/prefs per profile
+- [x] Play queue + "Play next" (cards, watch page Up Next consumes it), "Your queue" row in Library
+- [x] Skip intro/recap/credits (Haitsma–Kalker fingerprints from `audio_scan`, matched across a series), binge
+- [x] SponsorBlock for imported YouTube (auto-skip sponsor with Undo)
+- [x] Transcript panel + find-in-video marks; translated captions (Whisper translate, queue capped at 50)
+- [x] Auto chapters (TextTiling-lite on the transcript, scene-cut fallback), editable in Studio
+- [x] Even volume (BS.1770 loudness) + night mode (web compressor), smart speed through silences
+- [x] Notes at a moment (N key), Library > Notes page
+- [x] Premieres (Studio checkbox, countdown page, reminders, server-hosted party room when it starts)
+- [x] Nyx Channels (deterministic per-day schedules, `/channels`, TV tab)
+- [x] Audio only (server strips video PIDs from finished TS rungs; never starts an encode)
+- [x] Hide & mute (posts, tags, creators; never hides your own posts; Settings > Hidden)
+- [x] Series pages, card progress bars + watched dim, length filter + hide watched, pinned saved searches,
+      instant typo-tolerant suggestions + related tags, back keeps place, keyboard J/K/Q/H, scrub previews
+- [x] Per-creator speed/quality/captions, prefetch next at 75%, data saver
+- [x] Server tests (watch:: 24 new), core tests (watching 6), player ts audio_only test
+
+### Open
+- [ ] Apply `scripts/pg_add_watch_features.sql` on deploy (dry-run in a transaction passed 2026-12-07)
+- [ ] Watch the first runs of `audio_scan`, `auto_chapters`, `premieres` jobs (Admin > Jobs) for CPU/disk
+- [ ] Apps: profile management (create/rename/PIN) is website-only; apps can switch only
+- [ ] Apps: transcript on Apple TV, notes list, premieres row and channels on iPhone
+- [ ] e2e harness pass over /channels, /profiles, /library/notes, /settings/hidden, card menu
+
 ## Done 2026-12-07 — AltStore source icon
 - Lumisound's icon in the source/Apps page was the old "S" logo; `static/public/lumisound.png` is now the iOS AppIcon-1024 at 256 px. Deployed, commit 1aeab24.
 - Icon URLs (`pages::info::img_url`) carry `?v=<FNV hash of the bytes>`, so SideStore/AltStore/browsers refetch a changed icon. When an app's icon changes, replace its PNG here (and SwarmPanel `static/images/` keeps its own copy, still the old Lumisound logo).

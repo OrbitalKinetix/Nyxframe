@@ -15,7 +15,8 @@
 //! The six signed-in page modules are behind the `members` feature: the
 //! server loads the full module on those pages and the smaller public one
 //! (built without the feature) everywhere else.
-//! | `ui` (+ `engine`, `stream`, `addons`) | the video player |
+//! | `ui` (+ `engine`, `stream`, `addons`, `watchx`) | the video player |
+//! | `browsex` | cards (progress, scrub, menu), instant search, profiles, channels, premieres, keyboard browsing |
 //! | `music` | background music |
 //! | `page`, `party`, `gallery` | share menu, constellation, watch parties, Night Gallery |
 //!
@@ -54,6 +55,8 @@ mod ui;
 #[cfg(feature = "members")]
 mod upload;
 mod util;
+mod watchx;
+mod browsex;
 
 use wasm_bindgen::prelude::*;
 
@@ -94,6 +97,7 @@ fn wire() {
     page::start();
     party::start();
     passkey::start();
+    browsex::start();
 }
 
 /// After a soft navigation swapped in a new page (nav.rs).
@@ -110,4 +114,5 @@ pub(crate) fn reset_page_state() {
     jump::reset();
     select::reset();
     addons::reset();
+    watchx::reset();
 }

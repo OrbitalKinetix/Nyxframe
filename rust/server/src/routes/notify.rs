@@ -7,7 +7,7 @@ use crate::http::{R, Reply, Req};
 use crate::util::{cut, tobool, vstr};
 use serde_json::{Map, Value, json};
 
-const KINDS: &[&str] = &["follow", "friend_request", "friend_accept", "comment", "message", "mention", "reply", "reaction", "saved_search", "comment_reaction", "new_upload", "playlist_import"];
+const KINDS: &[&str] = &["follow", "friend_request", "friend_accept", "comment", "message", "mention", "reply", "reaction", "saved_search", "comment_reaction", "new_upload", "playlist_import", "premiere"];
 
 fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Option<&str>) -> (String, String) {
     let a = actor.unwrap_or("Someone");
@@ -22,6 +22,7 @@ fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Opti
         "reaction" => ("New reaction", format!("{a} reacted to your post.")),
         "comment_reaction" => ("New reaction", format!("{a} reacted to your comment.")),
         "new_upload" => ("New upload", format!("{a} uploaded{}.", title.map(|t| format!(" \"{t}\"")).unwrap_or_else(|| " something new".into()))),
+        "premiere" => ("Premiere starting", format!("{} is premiering now. Watch it together.", title.map(|t| format!("\"{t}\"")).unwrap_or_else(|| "A video".into()))),
         "playlist_import" => ("Playlist import", preview.unwrap_or("Your playlist import has news.").to_string()),
         "saved_search" => ("Saved search match", preview.unwrap_or("A new post matches one of your saved searches.").to_string()),
         _ => ("Nyxframe", preview.map(str::to_string).unwrap_or_else(|| format!("{a} did something."))),
@@ -179,7 +180,7 @@ pub async fn unsubscribe(req: Req) -> R<Reply> {
 }
 
 // ---- saved searches ------------------------------------------------------------------------------------
-const SMART_KEYS: &[&str] = &["media_kind", "category_id", "subcategory_id", "q", "uploader", "min_size", "max_size", "date_from", "date_to", "adult", "sort"];
+const SMART_KEYS: &[&str] = &["media_kind", "category_id", "subcategory_id", "q", "uploader", "min_size", "max_size", "date_from", "date_to", "adult", "sort", "tags", "length"];
 
 fn is_date(s: &str) -> bool {
     s.len() == 10 && s.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
@@ -218,8 +219,11 @@ pub fn sanitize_smart_filter(v: Option<&Value>) -> Value {
             "sort" if ["new", "old", "popular", "views", "downloads", "trending"].contains(&s.as_str()) => {
                 out.insert(k.clone(), json!(s));
             }
-            "q" | "uploader" => {
+            "q" | "uploader" | "tags" => {
                 out.insert(k.clone(), json!(cut(&s, 80)));
+            }
+            "length" if crate::watch::progress::length_range(&s).is_some() => {
+                out.insert(k.clone(), json!(s));
             }
             _ => {}
         }
@@ -265,6 +269,44 @@ pub async fn delete_saved(req: Req) -> R<Reply> {
     }
     let _ = req.app.db.exec("DELETE FROM saved_searches WHERE id=$1 AND user_id=$2", &[sid.into(), id.into()]).await;
     Ok(Reply::ok(json!({ "deleted": true })))
+}
+
+/// PATCH /api/saved-searches/{search_id}/pin `{ pinned }`: shown as a row on Home (at most 6).
+pub async fn pin_saved(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let id = uid(&user);
+    let Some(sid) = req.pi("search_id") else { return Err(Reply::err(404, "Saved search not found.")) };
+    let pinned = tobool(req.json.get("pinned"));
+    if pinned {
+        let n = req.app.db.opt("SELECT COUNT(*) AS n FROM saved_searches WHERE user_id=$1 AND pin_home AND id<>$2", &[id.into(), sid.into()]).await.and_then(|r| r.i("n")).unwrap_or(0);
+        if n >= 6 {
+            return Err(Reply::err(400, "Up to 6 searches can be pinned to Home."));
+        }
+    }
+    let r = req.app.db.opt("UPDATE saved_searches SET pin_home=$1 WHERE id=$2 AND user_id=$3 RETURNING id", &[pinned.into(), sid.into(), id.into()]).await;
+    if r.is_none() {
+        return Err(Reply::err(404, "Saved search not found."));
+    }
+    Ok(Reply::ok(json!({ "id": sid, "pin_home": pinned })))
+}
+
+/// The viewer's searches pinned to Home: (name, link, filter).
+pub async fn pinned_searches(app: &App, user: i64) -> Vec<(String, String, Value)> {
+    app.db
+        .all("SELECT id, name, filter_json FROM saved_searches WHERE user_id=$1 AND pin_home ORDER BY created_at LIMIT 6", &[user.into()])
+        .await
+        .into_iter()
+        .map(decode_saved)
+        .map(|r| {
+            let f = r["filter_json"].clone();
+            let q: Vec<String> = f.as_object().into_iter().flatten().filter_map(|(k, v)| {
+                let v = vstr(Some(v))?;
+                let key = if k == "media_kind" { "kind" } else { k.as_str() };
+                Some(format!("{key}={}", urlencoding::encode(&v)))
+            }).collect();
+            (r.s("name").unwrap_or_default(), format!("/search?{}", q.join("&")), f)
+        })
+        .collect()
 }
 
 pub async fn mute_saved(req: Req) -> R<Reply> {

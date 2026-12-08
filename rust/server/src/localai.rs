@@ -176,6 +176,27 @@ static WANTED: Mutex<VecDeque<i64>> = Mutex::new(VecDeque::new());
 /// When the next backlog video may start (see captions_sweep).
 static NEXT_BACKLOG: Mutex<Option<Instant>> = Mutex::new(None);
 
+/// Videos someone asked to have translated to English (on request only:
+/// Whisper's translate task costs as much as the captions did).
+static TRANSLATE: Mutex<VecDeque<i64>> = Mutex::new(VecDeque::new());
+
+/// Queues an English translation of a video's speech; false when the queue is full.
+pub fn want_translation(id: i64) -> bool {
+    let mut q = TRANSLATE.lock().unwrap_or_else(|e| e.into_inner());
+    if q.contains(&id) {
+        return true;
+    }
+    if q.len() >= 50 {
+        return false;
+    }
+    q.push_back(id);
+    true
+}
+
+pub fn translation_queued(id: i64) -> bool {
+    TRANSLATE.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+}
+
 /// Puts a video at the front of the captioning queue (playback extras).
 pub fn want_captions(id: i64) {
     let mut q = WANTED.lock().unwrap_or_else(|e| e.into_inner());
@@ -193,6 +214,17 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
         return None;
     }
     let next = WANTED.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+    // Translations someone is waiting for come right after opened videos.
+    if next.is_none() {
+        let queued = TRANSLATE.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+        if let Some(id) = queued {
+            let t0 = Instant::now();
+            let r = translate_video(&app, id).await;
+            let status = if r.is_ok() { "done" } else { "failed" };
+            let _ = app.db.exec("UPDATE media_transcripts SET translation_status=$2, translated_at=now() WHERE media_id=$1", &[id.into(), status.into()]).await;
+            return Some(json!({ "media_id": id, "translate": true, "seconds": t0.elapsed().as_secs(), "result": r.unwrap_or_else(|e| json!({ "error": e })) }));
+        }
+    }
     let backlog = next.is_none();
     if backlog && NEXT_BACKLOG.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| Instant::now() < t) {
         return None;
@@ -348,6 +380,57 @@ async fn caption_video(app: &App, id: i64) -> Result<Value, String> {
     save_transcript(app, id, "done", lang.as_deref(), &segments, secs).await;
     println!("[nyxframe] auto captions: post {id}: {} cues, {} ({:.0} s of video in {secs:.0} s)", segments.len(), lang.as_deref().unwrap_or("?"), duration);
     Ok(json!({ "segments": segments.len(), "language": lang, "speed": (duration / secs.max(0.1) * 10.0).round() / 10.0 }))
+}
+
+/// English captions of a video's speech (Whisper translate), written next
+/// to its captions as `captions.en-x.vtt`.
+async fn translate_video(app: &App, id: i64) -> Result<Value, String> {
+    let item = app.db.opt(&format!("SELECT {MEDIA_COLS} FROM media_items WHERE id=$1 AND deleted_at IS NULL"), &[id.into()]).await.ok_or("post is gone")?;
+    let lang = app.db.opt("SELECT language FROM media_transcripts WHERE media_id=$1 AND status='done'", &[id.into()]).await.and_then(|r| r.s("language")).ok_or("no transcript yet")?;
+    if lang == "en" {
+        return Err("already English".into());
+    }
+    let src = crate::serve::source_or_blob(app, &item).await.ok_or("the video file is missing")?;
+    let (duration, _) = crate::video::probe_duration_bitrate(&src).await;
+    let duration = duration.filter(|d| *d > 0.0).ok_or("could not read the video's length")?;
+    if duration > env_num("GALLERY_CAPTION_MAX_MINUTES", 90.0) * 60.0 {
+        return Err("too long".into());
+    }
+    let dir = ensure_model(WHISPER_NAME, ml::WHISPER_FILES).await?;
+    let _g = ML_LOCK.lock().await;
+    let mut segments = Vec::new();
+    let mut start = 0.0;
+    while start < duration {
+        let len = BLOCK_SECS.min(duration - start);
+        let pcm = decode_pcm(&src, start, len).await.ok_or("ffmpeg could not decode the audio")?;
+        if !pcm.is_empty() {
+            let (dir2, lang2) = (dir.clone(), lang.clone());
+            let segs = tokio::task::spawn_blocking(move || -> Result<Vec<ml::whisper::Segment>, String> {
+                let mut g = WHISPER.lock().unwrap_or_else(|e| e.into_inner());
+                if g.is_none() {
+                    let w = ml::whisper::Whisper::load(&dir2).map_err(|e| format!("loading whisper: {e:#}"))?;
+                    *g = Some((Instant::now(), w));
+                }
+                let (used, w) = g.as_mut().unwrap();
+                *used = Instant::now();
+                w.translate(&pcm, start, Some(&lang2)).map_err(|e| format!("translate: {e:#}"))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            segments.extend(segs);
+        }
+        start += len;
+    }
+    if segments.is_empty() {
+        return Err("no speech".into());
+    }
+    let path = crate::extras::translated_vtt_path(app, id, &item);
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, ml::whisper::to_vtt(&segments)).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    crate::ramcache::forget(&path);
+    println!("[nyxframe] translated captions: post {id}: {} cues from {lang}", segments.len());
+    Ok(json!({ "segments": segments.len(), "from": lang }))
 }
 
 // ---- CLIP embeddings ---------------------------------------------------------------------------------

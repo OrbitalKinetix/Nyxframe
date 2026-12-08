@@ -152,7 +152,8 @@ impl App {
 
     pub async fn viewer_adult_allowed(&self, viewer: Option<i64>) -> bool {
         let Some(v) = viewer else { return false };
-        self.get_user(v).await.is_some_and(|u| !u["age_verified_at"].is_null() && tobool(u.get("adult_content_consent")))
+        // A kids profile never sees 18+ posts, whatever the account allows.
+        self.get_user(v).await.is_some_and(|u| !u["age_verified_at"].is_null() && tobool(u.get("adult_content_consent"))) && !crate::watch::profiles::kids(self, viewer).await
     }
 
     /// last_seen_at refresh, at most once a minute per account.

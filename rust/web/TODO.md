@@ -1,4 +1,12 @@
-# web (nyxframe-web) — to do
+# rust/web — to do
+
+## 2026-12-07 — watching & browsing
+- [x] `watchx.rs`: skips + SponsorBlock auto-skip with Undo, binge, prefetch next, even volume / night mode (Web Audio; skipped on Safari native HLS), smart speed, creator prefs, notes (N), transcript + find, translated captions, caption styles, audio only, data saver, swipe volume
+- [x] `browsex.rs`: card progress + ⋮ menu, scrub previews, instant search, J/K/Q/H, profiles page, premieres, channels, series, queue, hidden, saved-search pins
+- [x] `nav.rs`: Back/Forward restore scroll position
+- [ ] e2e: run the chromiumoxide harness over the new pages
+- Build: `CARGO_TARGET_DIR=~/.cache/nyx-target sh web/build.sh` (wasm-bindgen-cli 0.2.100 is installed in ~/.cargo/bin)
+
 
 The website's whole browser side in Rust: WebAssembly + web-sys, built with `sh web/build.sh` from `rust/`
 in the builder image (output: `server/static/web/`, embedded by the server). Updated 2026-11-22.

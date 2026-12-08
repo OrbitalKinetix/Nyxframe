@@ -542,10 +542,12 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     let mut resp = if method == Method::OPTIONS {
         Response::builder().status(204).body(Body::empty()).unwrap()
     } else {
-        crate::db::REQ_DB.scope(std::cell::Cell::new((0, 0)), async move {
+        // The viewer's profile (watch/profiles.rs) for everything this request does.
+        let profile = crate::watch::hint_from(req.headers());
+        crate::db::REQ_DB.scope(std::cell::Cell::new((0, 0)), crate::watch::PROFILE_HINT.scope(profile, async move {
             let r = next.run(req).await;
             (r, crate::db::REQ_DB.with(|c| c.get()))
-        })
+        }))
         .await
         .pipe_timing(start)
     };
@@ -567,7 +569,7 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
         h.append(header::VARY, HeaderValue::from_static("Origin"));
     }
     h.insert("Access-Control-Allow-Methods", HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
-    h.insert("Access-Control-Allow-Headers", HeaderValue::from_static("Authorization, Content-Type"));
+    h.insert("Access-Control-Allow-Headers", HeaderValue::from_static("Authorization, Content-Type, X-Nyx-Profile"));
     h.insert(header::SERVER, HeaderValue::from_static("Nyxframe-Rust"));
     if method == Method::OPTIONS || is_ws {
         return resp;

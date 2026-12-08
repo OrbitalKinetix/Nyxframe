@@ -138,9 +138,36 @@ pub struct MediaFilter {
     pub color: Option<String>,
     pub color_tolerance: i64,
     pub sort: String,
+    /// Video length: "short" (<1 min), "medium" (1-5), "long" (5-20), "xl" (20+).
+    pub length: Option<String>,
+    /// Leave out what the viewer's profile finished watching.
+    pub unwatched: bool,
 }
 
 impl MediaFilter {
+    /// From a saved filter (smart collections, saved searches).
+    pub fn from_json(f: &Value) -> Self {
+        let s = |k: &str| crate::util::vstr(f.get(k));
+        MediaFilter {
+            media_kind: s("media_kind"),
+            category_id: crate::util::vint(f.get("category_id")),
+            subcategory_id: crate::util::vint(f.get("subcategory_id")),
+            q: cut(s("q").unwrap_or_default().trim(), 80),
+            uploader: cut(s("uploader").unwrap_or_default().trim(), 80),
+            min_size: crate::util::vint(f.get("min_size")),
+            max_size: crate::util::vint(f.get("max_size")),
+            date_from: s("date_from"),
+            date_to: s("date_to"),
+            adult: s("adult"),
+            tags: s("tags").filter(|t| !t.trim().is_empty()),
+            color: None,
+            color_tolerance: 40,
+            sort: s("sort").filter(|x| VALID_SORTS.contains(&x.as_str())).unwrap_or_else(|| "new".into()),
+            length: s("length").filter(|l| crate::watch::progress::length_range(l).is_some()),
+            unwatched: false,
+        }
+    }
+
     pub fn from_query(req: &Req) -> Self {
         let color = req.q("color").map(|c| c.trim_start_matches('#').to_string()).filter(|c| c.len() == 6 && c.chars().all(|x| x.is_ascii_hexdigit()));
         let sort = req.q("sort").filter(|s| VALID_SORTS.contains(&s.as_str())).unwrap_or_else(|| "new".into());
@@ -159,6 +186,8 @@ impl MediaFilter {
             color,
             color_tolerance: req.qi("color_tolerance").unwrap_or(40).clamp(4, 128),
             sort,
+            length: req.q("length").filter(|l| crate::watch::progress::length_range(l).is_some()),
+            unwatched: req.q("unwatched").is_some_and(|v| matches!(v.as_str(), "1" | "true" | "on")),
         }
     }
 }
@@ -246,6 +275,14 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
         );
         c.push(format!("({dominant} OR {swatch})"));
     }
+    if let Some((lo, hi)) = f.length.as_deref().and_then(crate::watch::progress::length_range) {
+        c.push(format!("m.media_kind='video' AND m.duration_seconds >= {} AND m.duration_seconds < {}", q.bind(lo), q.bind(hi)));
+    }
+    if let (true, Some(v)) = (f.unwatched, viewer) {
+        let p = crate::watch::profiles::active(&req.app, viewer).await;
+        c.push(crate::watch::progress::unwatched_clause(&mut q, v, p.id));
+    }
+    c.extend(crate::watch::hide::clauses(&req.app, &mut q, viewer).await);
     let (mut order, mut sort) = (order_for(&f.sort).to_string(), f.sort.clone());
     if let Some(t) = qt.filter(|_| f.sort.is_empty() || f.sort == "new") {
         order = format!("ts_rank(m.text_search, plainto_tsquery('english', {t})) DESC, m.pinned_at DESC NULLS LAST, m.created_at DESC");
@@ -349,11 +386,17 @@ pub async fn feed_for_you(req: Req) -> R<Reply> {
     let (limit, offset) = (bounded_limit(req.qi("limit"), 30, max), bounded_offset(req.qi("offset")));
     let followed: Vec<String> = db.all("SELECT followed_id FROM user_follows WHERE follower_id=$1", &[id.into()]).await.iter().filter_map(|r| r.i("followed_id")).map(|i| i.to_string()).collect();
     let followed_csv = if followed.is_empty() { "-1".to_string() } else { followed.join(",") };
+    // Tags of what this profile liked (the main profile: the account's
+    // likes) and finished watching recently.
+    let profile = crate::watch::profiles::active(&req.app, Some(id)).await;
     let tags: Vec<String> = db
         .all(
-            "SELECT tag, COUNT(*) AS n FROM media_likes ml JOIN media_items m ON m.id = ml.media_id AND m.deleted_at IS NULL \
-             CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(m.tags::jsonb, '[]'::jsonb)) AS tag WHERE ml.user_id=$1 GROUP BY tag ORDER BY n DESC LIMIT 8",
-            &[id.into()],
+            "SELECT tag, COUNT(*) AS n FROM ( \
+               SELECT ml.media_id FROM media_likes ml WHERE ml.user_id=$1 AND $2 = 0 \
+               UNION ALL (SELECT w.media_id FROM media_watched w WHERE w.user_id=$1 AND w.profile_id=$2 ORDER BY w.finished_at DESC LIMIT 200) \
+             ) src JOIN media_items m ON m.id = src.media_id AND m.deleted_at IS NULL \
+             CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(NULLIF(m.tags, '')::jsonb, '[]'::jsonb)) AS tag GROUP BY tag ORDER BY n DESC LIMIT 8",
+            &[id.into(), profile.id.into()],
         )
         .await
         .iter()
@@ -378,6 +421,12 @@ async fn feed_with_order(req: &Req, viewer: Option<i64>, tags: &[String], follow
     ];
     if !adult_ok {
         c.push("m.is_adult=false".into());
+    }
+    if let Some(v) = viewer {
+        // Finished videos and what the profile hid or muted stay out.
+        let p = crate::watch::profiles::active(&req.app, viewer).await;
+        c.push(crate::watch::progress::unwatched_clause(&mut q, v, p.id));
+        c.extend(crate::watch::hide::clauses(&req.app, &mut q, viewer).await);
     }
     let arr = if tags.is_empty() { "ARRAY[]::text[]".to_string() } else { format!("ARRAY[{}]::text[]", tags.iter().map(|t| q.bind(t.as_str())).collect::<Vec<_>>().join(",")) };
     let order = format!(

@@ -140,6 +140,16 @@ async fn finalize_sprite_vtt(app: &App, id: i64, item: &Value) {
     }
 }
 
+/// The folder of a video's extras (sprite, scenes, captions).
+pub(crate) fn sprite_dir(app: &App, id: i64, item: &Value) -> String {
+    Paths::new(app, id, item).dir
+}
+
+/// English captions translated from another language (on request).
+pub(crate) fn translated_vtt_path(app: &App, id: i64, item: &Value) -> String {
+    Paths::new(app, id, item).f("captions.en-x.vtt")
+}
+
 pub(crate) fn captions_ready(app: &App, id: i64, item: &Value) -> bool {
     exists(&Paths::new(app, id, item).f("captions.vtt"))
 }
@@ -284,8 +294,31 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
             None => None,
         }
     };
-    let (chapters, heat, moments, scenes, end_cards) = tokio::join!(crate::external_comments::chapters(&app, id, &own), crate::nocturne::heat::load(&app, id), crate::nocturne::moments::load(&app, id), scenes_task, crate::endcards::load(&app, id));
-    Ok(Reply::ok(json!({ "sprite": s, "captions": c, "chapters": chapters, "heat": heat, "moments": moments, "scenes": scenes, "end_cards": end_cards })))
+    let ((mut chapters, heat, moments, scenes, end_cards), (auto_chapters, audio, skips, sponsor, series, translation)) = tokio::join!(
+        async { tokio::join!(crate::external_comments::chapters(&app, id, &own), crate::nocturne::heat::load(&app, id), crate::nocturne::moments::load(&app, id), scenes_task, crate::endcards::load(&app, id)) },
+        // Watching (watch/): loudness + silences, skip intro/credits,
+        // SponsorBlock, series, auto chapters, translated captions.
+        async {
+            tokio::join!(
+                crate::watch::chapters::load(&app, id),
+                crate::watch::audio::load(&app, id),
+                crate::watch::skips::load(&app, id),
+                crate::watch::sponsor::load(&app, id),
+                crate::watch::series::for_media(&app, id),
+                crate::watch::transcript::translation_info(&app, id, &item, &q)
+            )
+        }
+    );
+    let auto = chapters.is_empty() && !auto_chapters.is_empty();
+    if auto {
+        chapters = auto_chapters;
+    }
+    Ok(Reply::ok(json!({
+        "sprite": s, "captions": c, "chapters": chapters, "chapters_auto": auto, "heat": heat, "moments": moments, "scenes": scenes, "end_cards": end_cards,
+        "audio": audio, "skips": skips, "sponsor": sponsor, "series": series, "translation": translation,
+        "transcript_url": (captions == "ready").then(|| format!("/api/media/{id}/transcript{q}")),
+        "audio_only_url": format!("/api/media/{id}/hls/audio/playlist.m3u8{q}"),
+    })))
 }
 
 pub async fn sprite_sheet(req: Req) -> R<Reply> {

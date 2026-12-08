@@ -159,6 +159,9 @@ impl Inner {
             if let Some(t) = self.token.read().unwrap().clone() {
                 r = r.bearer_auth(t);
             }
+            if let Some(p) = self.profile.read().unwrap().clone() {
+                r = r.header("X-Nyx-Profile", p);
+            }
             r = match &payload {
                 Payload::None => r,
                 Payload::Json(b) => r.header("Content-Type", "application/json").body(b.clone()),

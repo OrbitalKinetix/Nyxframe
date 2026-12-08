@@ -147,6 +147,10 @@ private struct TVPlayerSession: View {
     @State private var upNext: UpNext?
     @State private var countdown: Int?
     @State private var partyController: WatchPartyController?
+    /// Skips, smart speed, even volume (decisions: rust/core watching.rs).
+    @State private var watch: WatchSession?
+    @State private var skipLabel: String?
+    @State private var boosting = false
 
     var body: some View {
         ZStack {
@@ -216,6 +220,9 @@ private struct TVPlayerSession: View {
         }
         .task(id: media.id) {
             guard party == nil else { return }
+            let w = await NyxCoreBridge.shared.watchSession(mediaId: Int64(media.id), accessQuery: MediaItem.accessQuery(media), sponsorAuto: WatchingPreferences.skipSponsors, smartSpeed: WatchingPreferences.smartSpeed, binge: WatchingPreferences.binge)
+            watch = w
+            controller?.player?.volume = w.volume(even: WatchingPreferences.evenVolume)
             upNext = await NyxCoreBridge.shared.upNext(mediaId: Int64(media.id), siblingIds: siblings.map(Int64.init))
         }
     }
@@ -277,6 +284,26 @@ private struct TVPlayerSession: View {
         if let a = clock.repeatA, let b = clock.repeatB, let jump = playerAbJump(position: tick.position, a: a, b: b) {
             controller?.player?.seek(to: CMTime(seconds: jump, preferredTimescale: 600))
         }
+        guard tick.playing, let w = watch, let player = controller?.player else { return }
+        let a = w.tick(t: tick.position, nextIsEpisode: w.series()?.nextId != nil)
+        if let to = a.seekTo { controller?.seek(to: to) }
+        if a.playNext, let next = w.series()?.nextId { openPost(Int(next)) }
+        if skipLabel != a.skipLabel { skipLabel = a.skipLabel }
+        // Smart speed: faster through silences, back to the chosen speed after.
+        if a.rateFactor != 1, !boosting {
+            boosting = true
+            player.rate = player.defaultRate * Float(a.rateFactor)
+        } else if a.rateFactor == 1, boosting {
+            boosting = false
+            player.rate = player.defaultRate
+        }
+    }
+
+    private func pressSkip() {
+        guard let w = watch else { return }
+        let r = w.skipNow(t: clock.tick.position, hasNext: w.series()?.nextId != nil)
+        if r.playNext, let next = w.series()?.nextId { openPost(Int(next)) } else if let to = r.seekTo { controller?.seek(to: to) }
+        skipLabel = nil
     }
 
     // MARK: Up next
@@ -322,7 +349,9 @@ private struct TVPlayerSession: View {
     private var contextualActions: [TVContextualAction] {
         let t = clock.tick
         var actions: [TVContextualAction] = []
-        if t.duration > 0, let upNext, partyController == nil, t.position >= t.duration - upNextOfferSeconds(duration: t.duration) {
+        if let skipLabel, partyController == nil {
+            actions.append(TVContextualAction(id: "wx-\(skipLabel)", title: skipLabel, systemImage: "forward.fill") { pressSkip() })
+        } else if t.duration > 0, let upNext, partyController == nil, t.position >= t.duration - upNextOfferSeconds(duration: t.duration) {
             actions.append(TVContextualAction(id: "next-\(upNext.id)", title: "Up Next: \(upNext.title)", systemImage: "forward.end.fill") { playNext() })
         } else if !chapters.isEmpty, let index = chapterIndexAt(chapters: chapters, time: t.position).map(Int.init),
                   t.position - chapters[index].start < 12, let next = chapterNextStart(chapters: chapters, time: t.position) {

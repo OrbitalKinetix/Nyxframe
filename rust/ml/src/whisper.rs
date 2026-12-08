@@ -77,6 +77,8 @@ pub struct Whisper {
     sot: u32,
     eot: u32,
     transcribe: u32,
+    /// `<|translate|>`: speech in any language written out in English.
+    translate: Option<u32>,
     no_speech: Option<u32>,
     ts_begin: u32,
     languages: Vec<(&'static str, u32)>,
@@ -99,6 +101,7 @@ impl Whisper {
         let model = crate::whisper_model::Model::load(&vb, &config)?;
         let id = |t: &str| tokenizer.token_to_id(t).ok_or_else(|| anyhow!("whisper tokenizer has no {t}"));
         let (sot, eot, transcribe, no_ts) = (id(m::SOT_TOKEN)?, id(m::EOT_TOKEN)?, id(m::TRANSCRIBE_TOKEN)?, id(m::NO_TIMESTAMPS_TOKEN)?);
+        let translate = tokenizer.token_to_id(m::TRANSLATE_TOKEN);
         let no_speech = m::NO_SPEECH_TOKENS.iter().find_map(|t| tokenizer.token_to_id(t));
         let ts_begin = no_ts + 1;
         let languages: Vec<(&'static str, u32)> = LANGUAGES.iter().filter_map(|c| tokenizer.token_to_id(&format!("<|{c}|>")).map(|i| (*c, i))).collect();
@@ -109,7 +112,7 @@ impl Whisper {
         let suppress: Vec<f32> = (0..vocab).map(|i| if config.suppress_tokens.contains(&i) || (i > eot && i < ts_begin) { f32::NEG_INFINITY } else { 0.0 }).collect();
         let suppress = Tensor::new(suppress.as_slice(), &device)?;
         let filters = crate::mel::filters(m::SAMPLE_RATE, m::N_FFT, config.num_mel_bins);
-        Ok(Self { model, tokenizer, config, filters, device, suppress, sot, eot, transcribe, no_speech, ts_begin, languages })
+        Ok(Self { model, tokenizer, config, filters, device, suppress, sot, eot, transcribe, translate, no_speech, ts_begin, languages })
     }
 
     /// Mel spectrogram of `pcm` with 30 s of silence after it (so every
@@ -149,13 +152,29 @@ impl Whisper {
     /// video, in `language` (a code from `detect_language`; None = the
     /// model's default).
     pub fn transcribe(&mut self, pcm: &[f32], offset: f64, language: Option<&str>) -> Result<Vec<Segment>> {
+        self.run(pcm, offset, language, false)
+    }
+
+    /// Like `transcribe`, but writes the speech out in English (Whisper's
+    /// translate task). Errors on an English-only model.
+    pub fn translate(&mut self, pcm: &[f32], offset: f64, language: Option<&str>) -> Result<Vec<Segment>> {
+        if self.translate.is_none() {
+            return Err(anyhow!("this whisper model can't translate"));
+        }
+        self.run(pcm, offset, language, true)
+    }
+
+    fn run(&mut self, pcm: &[f32], offset: f64, language: Option<&str>, translate: bool) -> Result<Vec<Segment>> {
         let (mel, content) = self.mel(pcm)?;
         let lang = language.and_then(|c| self.languages.iter().find(|(l, _)| *l == c).map(|(_, i)| *i));
         let mut prompt = vec![self.sot];
         if let Some(l) = lang {
             prompt.push(l);
         }
-        prompt.push(self.transcribe);
+        prompt.push(match (translate, self.translate) {
+            (true, Some(t)) => t,
+            _ => self.transcribe,
+        });
         let mut out = Vec::new();
         let mut seek = 0usize;
         while seek < content {

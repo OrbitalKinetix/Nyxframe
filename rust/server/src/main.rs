@@ -43,10 +43,11 @@ mod user_settings;
 mod util;
 mod video;
 mod tv;
+mod watch;
 mod webpush;
 
 use axum::Router;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use routes::{account as acc, admin as adm, ai_routes as air, browse as brw, collections as col, diag, feeds, media_actions as ma, messages as msg, notify as ntf, projects, site, social as soc};
 use std::net::SocketAddr;
 
@@ -138,6 +139,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/saved-searches", get(ntf::list_saved).post(ntf::create_saved))
         .route("/api/saved-searches/{search_id}", delete(ntf::delete_saved))
         .route("/api/saved-searches/{search_id}/mute", patch(ntf::mute_saved))
+        .route("/api/saved-searches/{search_id}/pin", patch(ntf::pin_saved))
         .route("/api/tags", get(site::tag_cloud))
         .route("/api/site/announcement", get(site::announcement))
         .route("/api/site/background", get(site::background))
@@ -183,6 +185,8 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}/file", get(serve::file))
         .route("/api/media/{media_id}/download", get(serve::download))
         .route("/api/media/{media_id}/hls/master.m3u8", get(serve::hls_master))
+        .route("/api/media/{media_id}/hls/audio/playlist.m3u8", get(watch::audio::hls_playlist))
+        .route("/api/media/{media_id}/hls/audio/{segment}", get(watch::audio::hls_segment))
         .route("/api/media/{media_id}/hls/{quality}/playlist.m3u8", get(serve::hls_playlist))
         .route("/api/media/{media_id}/hls/{quality}/master.m3u8", get(extras::quality_master))
         .route("/api/media/{media_id}/hls/{quality}/iframes.m3u8", get(serve::hls_iframes))
@@ -259,6 +263,37 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}/variants", get(nocturne::variants::api))
         .route("/api/media/{media_id}/palette", get(nocturne::palette::api))
         .route("/api/me/look-alikes", get(nocturne::variants::mine))
+        // Watching & browsing (watch/: profiles, queue, notes, skips, series...)
+        .route("/api/me/profiles", get(watch::profiles::list).post(watch::profiles::create))
+        .route("/api/me/profiles/{profile_id}", patch(watch::profiles::update).delete(watch::profiles::remove))
+        .route("/api/me/profiles/{profile_id}/switch", post(watch::profiles::switch))
+        .route("/api/media/{media_id}/hide", post(watch::hide::hide_post))
+        .route("/api/me/muted-tags", post(watch::hide::mute_tag))
+        .route("/api/me/muted-creators", post(watch::hide::mute_creator))
+        .route("/api/me/hidden", get(watch::hide::list))
+        .route("/api/me/progress", get(watch::progress::batch))
+        .route("/api/media/{media_id}/mine", get(watch::mine))
+        .route("/api/media/{media_id}/watched", post(watch::progress::mark))
+        .route("/api/me/queue", get(watch::queue::list).post(watch::queue::add))
+        .route("/api/me/queue/reorder", post(watch::queue::reorder))
+        .route("/api/me/queue/clear", post(watch::queue::clear))
+        .route("/api/me/queue/{media_id}", delete(watch::queue::remove))
+        .route("/api/media/{media_id}/notes", get(watch::notes::list).post(watch::notes::add))
+        .route("/api/notes/{note_id}", patch(watch::notes::update).delete(watch::notes::remove))
+        .route("/api/me/notes", get(watch::notes::mine))
+        .route("/api/me/creator-prefs/{creator_id}", post(watch::prefs::save))
+        .route("/api/series/{series_id}", get(watch::series::api).patch(watch::series::rename))
+        .route("/api/media/{media_id}/series", get(watch::series::of_media))
+        .route("/api/media/{media_id}/chapters", get(watch::chapters::get).put(watch::chapters::edit))
+        .route("/api/media/{media_id}/transcript", get(watch::transcript::get))
+        .route("/api/media/{media_id}/captions/translate", post(watch::transcript::request))
+        .route("/api/media/{media_id}/captions/translated.vtt", get(watch::transcript::vtt))
+        .route("/api/premieres", get(watch::premieres::list))
+        .route("/api/media/{media_id}/premiere", get(watch::premieres::state).post(watch::premieres::schedule))
+        .route("/api/media/{media_id}/premiere/remind", post(watch::premieres::remind))
+        .route("/api/channels", get(watch::channels::api_list))
+        .route("/api/channels/{slug}", get(watch::channels::api_now))
+        .route("/api/search/suggest", get(watch::search::suggest))
         .route("/api/parties", post(nocturne::party::create))
         .route("/api/parties/{code}", get(nocturne::party::get).delete(nocturne::party::end))
         .route("/api/parties/{code}/events", get(nocturne::party::events))
@@ -288,6 +323,12 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/trending", get(pages::trending_c))
         .route("/users/{username}", get(pages::profile_c))
         .route("/library", get(pages::library))
+        .route("/library/notes", get(watch::pages::notes_page))
+        .route("/settings/hidden", get(watch::pages::hidden_page))
+        .route("/profiles", get(watch::pages::profiles_page))
+        .route("/series/{series_id}", get(watch::pages::series_page))
+        .route("/channels", get(watch::pages::channels_page))
+        .route("/channels/{slug}", get(watch::pages::channel_page))
         .route("/login", get(pages::login))
         .route("/app-auth", get(pages::app_auth))
         .route("/upload", get(pages::upload))

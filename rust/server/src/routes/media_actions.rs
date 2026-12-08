@@ -25,37 +25,29 @@ async fn media_reply(req: &Req, id: i64, viewer: i64) -> R<Reply> {
 
 // ---- watch progress ----------------------------------------------------------------------------
 pub async fn save_watch_progress(req: Req) -> R<Reply> {
-    let user = req.current_user().await?;
+    let (_, user, profile) = crate::watch::who(&req).await?;
     let id = mid(&req)?;
-    let Some(pos) = vnum(req.json.get("position_seconds")).filter(|p| *p >= 0.0) else { return Err(Reply::err(400, "position_seconds is required.")) };
-    let dur = vnum(req.json.get("duration_seconds"));
-    let db = &req.app.db;
-    if pos < 5.0 || dur.is_some_and(|d| d > 0.0 && pos / d >= 0.95) {
-        let _ = db.exec("DELETE FROM media_watch_progress WHERE user_id=$1 AND media_id=$2", &[uid(&user).into(), id.into()]).await;
-        return Ok(Reply::ok(json!({ "saved": false, "cleared": true })));
-    }
-    let _ = db
-        .exec(
-            "INSERT INTO media_watch_progress (user_id, media_id, position_seconds, duration_seconds, updated_at) VALUES ($1, $2, $3, $4, now()) \
-             ON CONFLICT (user_id, media_id) DO UPDATE SET position_seconds=EXCLUDED.position_seconds, duration_seconds=EXCLUDED.duration_seconds, updated_at=now()",
-            &[uid(&user).into(), id.into(), pos.into(), dur.into()],
-        )
-        .await;
-    Ok(Reply::ok(json!({ "saved": true })))
+    let Some(pos) = vnum(req.json.get("position_seconds")).filter(|p| *p >= 0.0 && p.is_finite()) else { return Err(Reply::err(400, "position_seconds is required.")) };
+    let dur = vnum(req.json.get("duration_seconds")).filter(|d| d.is_finite());
+    Ok(Reply::ok(crate::watch::progress::save(&req.app, user, profile.id, id, pos, dur).await))
 }
 
 pub async fn watch_progress(req: Req) -> R<Reply> {
-    let user = req.current_user().await?;
+    let (_, user, profile) = crate::watch::who(&req).await?;
     let id = mid(&req)?;
-    let Some(r) = req.app.db.opt("SELECT position_seconds, duration_seconds, updated_at FROM media_watch_progress WHERE user_id=$1 AND media_id=$2", &[uid(&user).into(), id.into()]).await else {
-        return Ok(Reply::ok(json!({ "position_seconds": null, "duration_seconds": null })));
+    let p = [user.into(), profile.id.into(), id.into()];
+    let (row, watched) = tokio::join!(
+        req.app.db.opt("SELECT position_seconds, duration_seconds, updated_at FROM media_watch_progress WHERE user_id=$1 AND profile_id=$2 AND media_id=$3", &p),
+        req.app.db.opt("SELECT 1 AS x FROM media_watched WHERE user_id=$1 AND profile_id=$2 AND media_id=$3", &p)
+    );
+    let Some(r) = row else {
+        return Ok(Reply::ok(json!({ "position_seconds": null, "duration_seconds": null, "watched": watched.is_some() })));
     };
-    Ok(Reply::ok(json!({ "position_seconds": r.f("position_seconds"), "duration_seconds": r.f("duration_seconds"), "updated_at": r["updated_at"] })))
+    Ok(Reply::ok(json!({ "position_seconds": r.f("position_seconds"), "duration_seconds": r.f("duration_seconds"), "updated_at": r["updated_at"], "watched": watched.is_some() })))
 }
 
 pub async fn continue_watching(req: Req) -> R<Reply> {
-    let user = req.current_user().await?;
-    let id = uid(&user);
+    let (_, id, profile) = crate::watch::who(&req).await?;
     let limit = req.qi("limit").unwrap_or(12).clamp(1, 30);
     let adult = req.app.viewer_adult_allowed(Some(id)).await;
     let rows = req
@@ -63,8 +55,8 @@ pub async fn continue_watching(req: Req) -> R<Reply> {
         .db
         .all(
             "SELECT wp.media_id, wp.position_seconds, wp.duration_seconds, wp.updated_at FROM media_watch_progress wp JOIN media_items m ON m.id = wp.media_id AND m.deleted_at IS NULL \
-             WHERE wp.user_id=$1 ORDER BY wp.updated_at DESC LIMIT $2",
-            &[id.into(), limit.into()],
+             WHERE wp.user_id=$1 AND wp.profile_id=$2 AND (m.is_adult=false OR $4) ORDER BY wp.updated_at DESC LIMIT $3",
+            &[id.into(), profile.id.into(), limit.into(), adult.into()],
         )
         .await;
     let mut out = Vec::new();
@@ -228,7 +220,8 @@ pub async fn media_detail(req: Req) -> R<Reply> {
         }
     }
     let reactions = reaction_summary(&req, "media_reactions", "media_id", id, viewer).await;
-    let similar = compute_similar(&req, id, &item, adult, 12, 0).await;
+    let mut similar = compute_similar(&req, id, &item, adult, 12, 0).await;
+    crate::watch::hide::retain(&req.app, viewer, &mut similar).await;
     let ptags = match viewer {
         Some(v) => personal_tags(&req, id, v).await,
         None => vec![],
@@ -837,7 +830,8 @@ pub async fn similar_media(req: Req) -> R<Reply> {
     let Some(src) = fetch_by_id(&req, id, viewer).await.filter(|s| s["deleted_at"].is_null()) else { return Ok(Reply::ok(json!({ "media": {} }))) };
     let limit = req.qi("limit").unwrap_or(24).clamp(1, 60);
     let offset = req.qi("offset").unwrap_or(0).max(0);
-    let rows = compute_similar(&req, id, &src, adult, limit, offset).await;
+    let mut rows = compute_similar(&req, id, &src, adult, limit, offset).await;
+    crate::watch::hide::retain(&req.app, viewer, &mut rows).await;
     Ok(Reply::ok(json!({ "media": rows, "limit": limit, "offset": offset })))
 }
 

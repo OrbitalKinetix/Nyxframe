@@ -290,7 +290,7 @@ pub(crate) fn layout(req: &Req, user: Option<&Value>, active: &str, head: Head, 
 
 /// `layout` with extra `<head>` tags (oEmbed discovery, og:video).
 pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: Head, extra_head: Option<Markup>, body: Markup) -> Reply {
-    let nav = [("/", "Home"), ("/browse", "Browse"), ("/trending", "Trending"), ("/library", "My Library"), ("/other-projects", "Apps")];
+    let nav = [("/", "Home"), ("/browse", "Browse"), ("/channels", "Channels"), ("/trending", "Trending"), ("/library", "My Library"), ("/other-projects", "Apps")];
     // The viewer's look (nyxframe_forms::look — the same code the
     // Appearance editor previews with) rendered straight into the page, so
     // there is no flash and no script involved.
@@ -368,6 +368,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                                     a href="/friends" { (icon("users")) "Friends" }
                                     a href="/messages" { (icon("chat")) "Messages" }
                                     a href="/settings" { (icon("gear")) "Settings" }
+                                    a href="/profiles" data-no-prefetch { (icon("users")) "Switch profile" }
                                     @if is_site_owner(u) { a href="/admin" { (icon("shield")) "Admin" } }
                                     hr;
                                     button data-logout { "Sign out" }
@@ -432,7 +433,9 @@ pub(crate) fn card(m: &Value, tall: bool, progress: Option<f64>) -> Markup {
     // Hover previews stream the 480p rendition (same access token as the file).
     let preview = (video && !locked).then(|| format!("/api/media/{id}/hls/480p/playlist.m3u8{}", m.s("url").and_then(|u| u.split_once('?').map(|(_, q)| format!("?{q}"))).unwrap_or_default()));
     html! {
-        a.card href=(format!("/media/{id}")) data-preview=[preview] {
+        // data-id / data-video: the page module paints watch progress (one
+        // batch request per page), the scrub preview and the card menu.
+        a.card href=(format!("/media/{id}")) data-preview=[preview] data-id=(id) data-creator=[m.i("user_id")] data-video=[(video && !locked).then_some("1")] {
             div.poster.locked[locked] {
                 @if let Some(src) = &img { img src=(src) alt="" loading="lazy" decoding="async"; }
                 @if locked { div.lock { "18+" } }
@@ -473,12 +476,14 @@ pub(crate) const HOT: &str = "(m.views + (SELECT COUNT(DISTINCT lk.user_id) FROM
 
 pub(crate) async fn continue_rows(req: &Req, uid_: i64) -> Vec<Value> {
     let adult = req.app.viewer_adult_allowed(Some(uid_)).await;
+    let profile = crate::watch::profiles::active(&req.app, Some(uid_)).await;
     let prog = req
         .app
         .db
         .all(
-            "SELECT wp.media_id, wp.position_seconds, wp.duration_seconds FROM media_watch_progress wp JOIN media_items m ON m.id = wp.media_id AND m.deleted_at IS NULL WHERE wp.user_id=$1 ORDER BY wp.updated_at DESC LIMIT 12",
-            &[uid_.into()],
+            "SELECT wp.media_id, wp.position_seconds, wp.duration_seconds FROM media_watch_progress wp JOIN media_items m ON m.id = wp.media_id AND m.deleted_at IS NULL \
+             WHERE wp.user_id=$1 AND wp.profile_id=$2 AND (m.is_adult=false OR $3) ORDER BY wp.updated_at DESC LIMIT 12",
+            &[uid_.into(), profile.id.into(), adult.into()],
         )
         .await;
     // One query per post, run together rather than one after another.
@@ -496,6 +501,21 @@ pub(crate) async fn continue_rows(req: &Req, uid_: i64) -> Vec<Value> {
     out
 }
 
+/// The viewer's saved searches pinned to Home, each as a row (one query each, run together).
+async fn pinned_rows(req: &Req, v: i64) -> Vec<(String, String, Vec<Value>)> {
+    let pins = crate::routes::notify::pinned_searches(&req.app, v).await;
+    if pins.is_empty() {
+        return Vec::new();
+    }
+    let adult = req.app.viewer_adult_allowed(Some(v)).await;
+    let rows = futures_util::future::join_all(pins.iter().map(|(_, _, f)| {
+        let mf = MediaFilter::from_json(f);
+        async move { query_media(req, Some(v), adult, &mf, 18, 0).await.map(|(r, _)| r).unwrap_or_default() }
+    }))
+    .await;
+    pins.into_iter().zip(rows).map(|((n, l, _), r)| (n, l, r)).collect()
+}
+
 // ---- home ----------------------------------------------------------------------------------------
 pub async fn home(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
@@ -510,23 +530,25 @@ pub async fn home(req: Req) -> R<Reply> {
     let personal = async {
         match viewer {
             Some(v) => {
-                let (fy, cont) = tokio::join!(
+                let (fy, cont, pinned) = tokio::join!(
                     fetch_feed(&req, viewer, move |q| Some(format!("m.user_id IN (SELECT followed_id FROM user_follows WHERE follower_id={})", q.bind(v))), RECENT, 18, 0),
-                    continue_rows(&req, v)
+                    continue_rows(&req, v),
+                    pinned_rows(&req, v)
                 );
-                (cont, fy.unwrap_or_default())
+                (cont, fy.unwrap_or_default(), pinned)
             }
-            None => (vec![], vec![]),
+            None => (vec![], vec![], vec![]),
         }
     };
-    let (week, fresh, videos, all_time, cats, (cont, for_you)) = tokio::join!(
+    let premieres_q = crate::watch::premieres::upcoming(&req.app, 12);
+    let ((week, fresh, videos, all_time, cats, (cont, for_you, pinned)), premieres) = tokio::join!(async { tokio::join!(
         fetch_feed(&req, viewer, |q| Some(format!("m.created_at > now() - ({} || ' days')::interval", q.bind("14"))), HOT, 18, 0),
         fetch_feed(&req, viewer, |_| None, RECENT, 20, 0),
         fetch_feed(&req, viewer, |_| Some("m.media_kind='video'".into()), RECENT, 18, 0),
         fetch_feed(&req, viewer, |_| None, "m.views DESC, m.created_at DESC", 18, 0),
         cats_q,
         personal
-    );
+    ) }, premieres_q);
     let (week, fresh, videos, all_time) = (week.unwrap_or_default(), fresh.unwrap_or_default(), videos.unwrap_or_default(), all_time.unwrap_or_default());
     let hero = week.iter().chain(fresh.iter()).find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked"))).or_else(|| week.first()).or_else(|| fresh.first()).cloned();
     let cat_rows: Vec<(String, i64, Vec<Value>)> = futures_util::future::join_all(cats.iter().map(|c| {
@@ -565,6 +587,8 @@ pub async fn home(req: Req) -> R<Reply> {
         }
         main.rows style=[hero.is_none().then_some("margin-top:90px")] {
             (row("Continue watching", Some("/library"), &cont, false))
+            @for (name, link, items) in &pinned { (row(name, Some(link), items, false)) }
+            (crate::watch::pages::premieres_row(&premieres))
             (row("Trending now", Some("/trending"), &week, false))
             (crate::community::panel(false))
             (row("From people you follow", Some("/following"), &for_you, false))
@@ -627,10 +651,16 @@ pub async fn watch(req: Req) -> R<Reply> {
     let adult = req.app.viewer_adult_allowed(viewer).await;
     let item = fetch_by_id(&req, id, viewer).await;
     if media::ensure_visible(&req, item.as_ref(), viewer).await.is_err() {
+        // A premiere that hasn't started: its countdown page.
+        if let Some(p) = crate::watch::premieres::info(&req.app, id).await.filter(|p| p.until > 0.0 && (p.public || viewer == Some(p.user_id))) {
+            return crate::watch::pages::premiere_countdown(&req, user.as_ref(), &p, item.as_ref()).await;
+        }
         return not_found(&req).await;
     }
     let mut item = item.unwrap();
     let db = &req.app.db;
+    let profile = crate::watch::profiles::active(&req.app, viewer).await;
+    let is_video_post = item.s("media_kind").as_deref() == Some("video");
     let key = viewer.map(|v| format!("user:{v}")).unwrap_or_else(|| format!("ip:{}", req.client_ip));
     // Independent lookups: run them together.
     // A prefetch (hover / speculation rules) isn't a view: the page counts
@@ -653,10 +683,23 @@ pub async fn watch(req: Req) -> R<Reply> {
     );
     let resume_q = async {
         match viewer {
-            Some(v) => db.opt("SELECT position_seconds FROM media_watch_progress WHERE user_id=$1 AND media_id=$2", &[v.into(), id.into()]).await.and_then(|r| r.f("position_seconds")).unwrap_or(0.0),
-            None => 0.0,
+            Some(v) => crate::watch::progress::resume(&req.app, v, profile.id, id).await,
+            None => (0.0, false),
         }
     };
+    // Up next: the viewer's queue first, then the next episode of a series.
+    let queue_q = async {
+        match viewer {
+            Some(v) => {
+                let next = crate::watch::queue::next_after(&req, v, profile.id, id).await;
+                crate::watch::queue::consume(&req.app, v, profile.id, id).await;
+                next
+            }
+            None => None,
+        }
+    };
+    let series_q = async { if is_video_post { crate::watch::series::for_media(&req.app, id).await } else { Value::Null } };
+    let auto_chapters_q = async { if is_video_post { crate::watch::chapters::load(&req.app, id).await } else { Vec::new() } };
     let is_image = item.s("media_kind").as_deref() == Some("image");
     let palette_params = [id.into()];
     let palette_q = db.opt("SELECT palette FROM media_items WHERE id=$1", &palette_params);
@@ -664,8 +707,13 @@ pub async fn watch(req: Req) -> R<Reply> {
         if is_image { crate::nocturne::variants::for_post(&req, id, viewer, adult).await } else { Vec::new() }
     };
     let embeddable_q = crate::nocturne::embed::embeddable(&req, Some(&item));
-    let (similar, (), comments, external, about, resume, palette_row, variants, embeddable) = tokio::join!(
-        crate::routes::media_actions::compute_similar(&req, id, &item, adult, 16, 0),
+    let similar_q = async {
+        let mut v = crate::routes::media_actions::compute_similar(&req, id, &item, adult, 16, 0).await;
+        crate::watch::hide::retain(&req.app, viewer, &mut v).await;
+        v
+    };
+    let ((similar, (), comments, external, about, (resume, watched_before), palette_row, variants, embeddable), (queued_next, series, auto_chapters)) = tokio::join!(async { tokio::join!(
+        similar_q,
         count_view,
         comments_q,
         crate::external_comments::load(&req.app, id),
@@ -674,12 +722,14 @@ pub async fn watch(req: Req) -> R<Reply> {
         palette_q,
         variants_q,
         embeddable_q,
-    );
+    ) }, async { tokio::join!(queue_q, series_q, auto_chapters_q) });
+    // A premiere on now: everyone watches together in its room.
+    let premiere_room = if is_video_post && req.q("party").is_none() { crate::watch::premieres::live_room(&req.app, id).await } else { None };
     let palette = palette_row.and_then(|r| r.s("palette")).map(|p| crate::nocturne::palette::decode(&p)).unwrap_or_default();
     // Clip links (?t=1:05&end=1:20) and watch parties (?party=CODE).
     let start_at = req.q("t").and_then(|t| nyxframe_player::clip::parse_time(&t));
     let clip = nyxframe_player::clip::range(req.q("t").as_deref(), req.q("end").as_deref(), None);
-    let party = req.q("party").and_then(|c| nyxframe_player::party::normalize_code(&c));
+    let party = req.q("party").and_then(|c| nyxframe_player::party::normalize_code(&c)).or(premiere_room.clone());
     decode_media_row(&req, &mut item, adult);
     let ext_threads = external["comments"].as_array().cloned().unwrap_or_default();
     let own_desc = item.s("description").filter(|d| !d.trim().is_empty());
@@ -689,9 +739,12 @@ pub async fn watch(req: Req) -> R<Reply> {
         if !own.is_empty() {
             own.into_iter().map(|c| (c.start, c.title)).collect()
         } else {
-            about["chapters"].as_array().into_iter().flatten().filter_map(|c| Some((c.get("start")?.as_f64()?, c.s("title")?))).collect()
+            let yt: Vec<(f64, String)> = about["chapters"].as_array().into_iter().flatten().filter_map(|c| Some((c.get("start")?.as_f64()?, c.s("title")?))).collect();
+            // Neither the uploader nor YouTube wrote any: the auto chapters.
+            if yt.is_empty() { auto_chapters.iter().filter_map(|c| Some((c.get("start")?.as_f64()?, c.s("title")?))).collect() } else { yt }
         }
     };
+    let auto_chaptered = own_desc.as_deref().is_none_or(|d| nyxframe_player::chapters::parse(d).is_empty()) && about["chapters"].as_array().is_none_or(|a| a.is_empty()) && !chapters.is_empty();
     let locked = tobool(item.get("locked"));
     let video = item.s("media_kind").as_deref() == Some("video");
     let qs = item.s("url").and_then(|u| u.split_once('?').map(|(_, q)| format!("?{q}"))).unwrap_or_default();
@@ -705,11 +758,16 @@ pub async fn watch(req: Req) -> R<Reply> {
                 @if locked {
                     div.empty { "This post is marked 18+. " a.btn href="/settings" { "Verify your age" } " to view it." }
                 } @else if video {
-                    @let next = similar.iter().find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
+                    @let similar_next = similar.iter().find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
+                    @let episode_next = series["next"].as_i64().and_then(|n| similar.iter().find(|m| m.i("id") == Some(n)).map(|m| json!({ "href": format!("/media/{n}"), "title": title_of(m), "thumb": m.s("thumb_url") })).or_else(|| Some(json!({ "href": format!("/media/{n}"), "title": format!("Episode {}", series["episode"].as_i64().unwrap_or(0) + 1), "thumb": format!("/api/media/{n}/thumb.webp?w=640") }))));
+                    @let next_card = queued_next.as_ref().map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url"), "why": "queue" }))
+                        .or(episode_next.map(|mut e| { e["why"] = json!("episode"); e }))
+                        .or_else(|| similar_next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url"), "why": "similar" })));
                     @let cfg = json!({
-                        "id": id, "qs": qs, "poster": poster, "resume": resume, "start": start_at, "title": title_of(&item), "creator": who,
+                        "id": id, "qs": qs, "poster": poster, "resume": resume, "watched": watched_before, "start": start_at, "title": title_of(&item), "creator": who, "creatorId": item.i("user_id"),
+                        "series": if series.is_null() { None } else { Some(&series) }, "profile": profile.id, "premiere": premiere_room.is_some(),
                         "direct": item.s("url").map(|u| crate::mp4sync::direct_url(&u)), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
-                        "next": if party.is_some() || clip.is_some() { None } else { next.map(|n| json!({ "href": format!("/media/{}", n.i("id").unwrap_or(0)), "title": title_of(n), "thumb": n.s("thumb_url") })) },
+                        "next": if party.is_some() || clip.is_some() { None } else { next_card },
                         "clip": clip.map(|c| [c.start, c.end]), "party": party,
                         "downloads": tobool(item.get("downloads_enabled")) || (viewer.is_some() && viewer == item.i("user_id")),
                     });
@@ -786,7 +844,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                     }
                     @if video && !chapters.is_empty() {
                         div.chapters {
-                            b { "Chapters" }
+                            b { "Chapters" } @if auto_chaptered { span.dim.auto-note { " · made automatically" } }
                             @for (t, name) in &chapters { button.chapter type="button" data-seek=(t) { span { (nyxframe_player::policy::format_time(*t)) } (name) } }
                         }
                     }
@@ -869,6 +927,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                         form.party-say { input maxlength="300" placeholder="Say something…" autocomplete="off" aria-label="Chat message"; button.btn.sm.primary type="submit" { (icon("send")) } }
                     }
                 }
+                @if !series.is_null() { (crate::watch::pages::series_panel(&series, id)) }
                 div.side-head { h3 { "Up next" } a href=(format!("/media/{id}/similar")) { "More like this →" } }
                 @for m in &similar { (card(m, false, None)) }
                 @if similar.is_empty() { p style="color:var(--dim)" { "Nothing similar yet." } }
@@ -961,24 +1020,34 @@ pub(crate) async fn listing(req: &Req, user: Option<&Value>, mut f: MediaFilter)
 pub(crate) fn sort_chips(req: &Req, user: Option<&Value>) -> Markup {
     let cur = default_sort(req, user);
     let kind = req.q("kind");
-    let link = |sort: &str, kind: Option<&str>| {
-        let mut q = vec![format!("sort={sort}")];
-        if let Some(k) = kind {
-            q.push(format!("kind={k}"));
+    let length = req.q("length");
+    let unwatched = req.q("unwatched").is_some_and(|v| v == "1");
+    // A chip's link: the page's query with one value changed (None drops it).
+    let link = |key: &str, val: Option<&str>| {
+        let mut q: Vec<String> = req.query.iter().filter(|(k, _)| k.as_str() != key && k.as_str() != "offset").map(|(k, v)| format!("{k}={}", urlencoding::encode(v))).collect();
+        if let Some(v) = val {
+            q.push(format!("{key}={}", urlencoding::encode(v)));
         }
-        if let Some(t) = req.q("q") {
-            q.push(format!("q={}", urlencoding::encode(&t)));
-        }
-        format!("{}?{}", req.path, q.join("&"))
+        q.sort();
+        if q.is_empty() { req.path.clone() } else { format!("{}?{}", req.path, q.join("&")) }
     };
     html! {
         div.chips {
             @for (k, l) in [("new", "Newest"), ("trending", "Trending"), ("popular", "Most liked"), ("views", "Most viewed"), ("downloads", "Most downloaded"), ("old", "Oldest")] {
-                a.chip.on[cur == k] href=(link(k, kind.as_deref())) { (l) }
+                a.chip.on[cur == k] href=(link("sort", Some(k))) { (l) }
             }
-            a.chip.on[kind.is_none()] href=(link(&cur, None)) { "All" }
-            a.chip.on[kind.as_deref() == Some("video")] href=(link(&cur, Some("video"))) { "Videos" }
-            a.chip.on[kind.as_deref() == Some("image")] href=(link(&cur, Some("image"))) { "Images" }
+            a.chip.on[kind.is_none()] href=(link("kind", None)) { "All" }
+            a.chip.on[kind.as_deref() == Some("video")] href=(link("kind", Some("video"))) { "Videos" }
+            a.chip.on[kind.as_deref() == Some("image")] href=(link("kind", Some("image"))) { "Images" }
+        }
+        div.chips.length-chips {
+            @for (k, l) in [("short", "Under 1 min"), ("medium", "1–5 min"), ("long", "5–20 min"), ("xl", "Over 20 min")] {
+                @let on = length.as_deref() == Some(k);
+                a.chip.on[on] href=(link("length", (!on).then_some(k))) { (icon("clock")) (l) }
+            }
+            @if user.is_some() {
+                a.chip.on[unwatched] href=(link("unwatched", (!unwatched).then_some("1"))) { (icon("eye")) "Hide watched" }
+            }
         }
     }
 }
@@ -1058,7 +1127,15 @@ pub async fn search(req: Req) -> R<Reply> {
 
     let q = req.q("q").unwrap_or_default();
     let tags = req.q("tags");
-    let (rows, offset, limit) = listing(&req, user.as_ref(), MediaFilter::from_query(&req)).await;
+    let (mut rows, offset, limit) = listing(&req, user.as_ref(), MediaFilter::from_query(&req)).await;
+    // Nothing matched the words exactly: titles that are close (typos).
+    let mut fuzzy = false;
+    if rows.is_empty() && offset == 0 && tags.is_none() && q.trim().chars().count() >= 3 {
+        rows = crate::watch::search::fuzzy(&req, user.as_ref().map(uid), &q, limit).await;
+        fuzzy = !rows.is_empty();
+    }
+    let searched: Vec<String> = tags.as_deref().map(|t| t.split([',', ' ', '+']).map(|x| x.trim_start_matches('-').to_lowercase()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let related = crate::watch::search::related_tags(&rows, &searched, 10);
     let people = if q.trim().len() >= 2 {
         let like = crate::routes::browse::like_escape(q.trim());
         req.app.db.all("SELECT id, username, display_name, avatar_path FROM users WHERE public_profile AND (username ILIKE $1 OR display_name ILIKE $1) ORDER BY username LIMIT 8", &[like.into()]).await
@@ -1068,7 +1145,7 @@ pub async fn search(req: Req) -> R<Reply> {
     let heading = if let Some(t) = &tags { format!("#{t}") } else if q.is_empty() { "Search".into() } else { format!("“{q}”") };
     let body = html! {
         main.page {
-            form.search action="/search" style="margin-bottom:18px" { (icon("search")) input name="q" value=(q) placeholder="Search titles, tags, people" style="width:100%;max-width:560px;padding:12px 14px 12px 38px"; }
+            form.search action="/search" style="margin-bottom:18px" { (icon("search")) input name="q" value=(q) placeholder="Search titles, tags, people" autocomplete="off" data-suggest style="width:100%;max-width:560px;padding:12px 14px 12px 38px"; }
             div.page-head {
                 div.grow { h1 { (heading) } @if !q.is_empty() || tags.is_some() { p { (rows.len()) @if rows.len() as i64 >= limit { "+" } " results" } } }
                 @if !q.is_empty() || tags.is_some() || req.q("color").is_some() {
@@ -1079,6 +1156,16 @@ pub async fn search(req: Req) -> R<Reply> {
             @if !people.is_empty() {
                 div.chips { @for p in &people { a.chip href=(format!("/users/{}", s(p, "username"))) { "@" (s(p, "username")) } } }
             }
+            @if !related.is_empty() {
+                div.chips.related-tags {
+                    span.dim { "Related:" }
+                    @for (t, _) in &related {
+                        @let with = match &tags { Some(cur) => format!("{cur} {t}"), None => t.clone() };
+                        a.chip href=(format!("/search?tags={}", urlencoding::encode(&with))) { "#" (t) }
+                    }
+                }
+            }
+            @if fuzzy { p.dim.fuzzy-note { "No exact matches. Showing titles close to “" (q.trim()) "”." } }
             (sort_chips(&req, user.as_ref()))
             (grid(&rows))
             (pager(&req, offset, limit, rows.len()))
@@ -1272,14 +1359,33 @@ pub async fn library(req: Req) -> R<Reply> {
     let Some(user) = signed_in(&req).await else { return Ok(Reply::redirect("/login?next=/library")) };
     let v = uid(&user);
     let cont = continue_rows(&req, v).await;
+    let profile = crate::watch::profiles::active(&req.app, Some(v)).await;
+    let queue_ids = crate::watch::queue::ids(&req.app, v, profile.id, 30).await;
+    let queued = crate::watch::queue::rows_in_order(&req, v, &queue_ids).await;
     let liked = fetch_feed(&req, Some(v), move |q| Some(format!("EXISTS (SELECT 1 FROM media_likes ml WHERE ml.media_id=m.id AND ml.user_id={})", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
     let saved = fetch_feed(&req, Some(v), move |q| Some(format!("EXISTS (SELECT 1 FROM media_bookmarks b2 WHERE b2.media_id=m.id AND b2.user_id={})", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
     let following = fetch_feed(&req, Some(v), move |q| Some(format!("m.user_id IN (SELECT followed_id FROM user_follows WHERE follower_id={})", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
     let mine = fetch_feed(&req, Some(v), move |q| Some(format!("m.user_id={}", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
     let body = html! {
         main.page style="padding-left:0;padding-right:0" {
-            div.page-head style="padding:0 var(--gutter)" { div.grow { h1 { "My Library" } p { "Pick up where you left off." } } a.btn href="/studio" { "Open Studio" } }
+            div.page-head style="padding:0 var(--gutter)" {
+                div.grow { h1 { "My Library" } p { "Pick up where you left off." } }
+                a.btn href="/library/notes" { (icon("edit")) "Notes" }
+                a.btn href="/profiles" { (icon("users")) "Profiles" }
+                a.btn href="/settings/hidden" { (icon("eye")) "Hidden & muted" }
+                a.btn href="/studio" { "Open Studio" }
+            }
             (row("Continue watching", None, &cont, false))
+            @if !queued.is_empty() {
+                section.row #queue-row {
+                    div.row-head { h2 { "Your queue" } button.btn.sm data-queue-clear { "Clear" } }
+                    div.strip {
+                        button.arrow.l aria-label="Scroll left" { "‹" }
+                        div.track { @for m in &queued { (card(m, false, None)) } }
+                        button.arrow.r aria-label="Scroll right" { "›" }
+                    }
+                }
+            }
             (row("Saved", None, &saved, false))
             (row("Liked", Some("/liked"), &liked, false))
             (row("From people you follow", Some("/following"), &following, false))

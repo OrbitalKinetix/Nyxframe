@@ -113,6 +113,8 @@ struct SettingsView: View {
                     }
                 } header: { NyxFormHeader(title: "Playback & Previews") }
 
+                WatchingSettingsSection()
+
                 Section {
                     Toggle("Show follow counts", isOn: $profileShowFollowCounts)
                     Toggle("Show joined date", isOn: $profileShowJoinedDate)

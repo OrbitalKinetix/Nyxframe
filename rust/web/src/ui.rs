@@ -274,6 +274,7 @@ pub fn start() {
     CURRENT.with(|c| *c.borrow_mut() = Some(p.clone()));
     bind(&p);
     *p.addons.borrow_mut() = Some(addons::attach(root.dyn_ref::<web_sys::HtmlElement>().unwrap(), &v, &o));
+    crate::watchx::attach(&root, &v, &o);
     spawn(load(p.clone()));
     setup_ambient(&p);
     setup_mini(&p);
@@ -625,7 +626,12 @@ impl P {
 
     // ---- quality ----------------------------------------------------------------------------------
     fn apply_quality_pref(&self) {
-        let q_ = pref_str("quality", "auto");
+        let mut q_ = pref_str("quality", "auto");
+        if q_ == "auto" && crate::watchx::data_saver() {
+            if let Some(cap) = crate::watchx::saver_quality(&self.quality_names.borrow()) {
+                q_ = cap;
+            }
+        }
         if q_ == "auto" {
             return;
         }
@@ -639,6 +645,64 @@ impl P {
 
     fn set_quality(self: &Rc<Self>, name: &str) {
         pref_set("quality", json!(name));
+        crate::watchx::changed("quality", json!(name));
+        self.switch_quality(name);
+    }
+
+    /// A creator's remembered quality: played, not saved as the default.
+    pub(crate) fn use_quality(self: &Rc<Self>, name: &str) {
+        if self.quality_names.borrow().iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            self.switch_quality(name);
+        }
+    }
+
+    /// Data saver turned on or off.
+    pub(crate) fn apply_saver(self: &Rc<Self>, on_: bool) {
+        let names = self.quality_names.borrow().clone();
+        match (on_, crate::watchx::saver_quality(&names)) {
+            (true, Some(q)) => self.switch_quality(&q),
+            _ => self.switch_quality(&pref_str("quality", "auto")),
+        }
+    }
+
+    /// Audio only: the picture hidden; Safari plays the sound-only stream,
+    /// the Media Source player drops to the smallest rung.
+    pub(crate) fn audio_only(self: &Rc<Self>, on_: bool, url: &str) {
+        if self.native.get() && !url.is_empty() {
+            let (t, playing) = (self.v.current_time(), !self.v.paused());
+            self.v.set_src(&if on_ { url.to_string() } else { self.native_url(&pref_str("quality", "auto")) });
+            let v = self.v.clone();
+            once(&self.v, "loadedmetadata", move |_| {
+                v.set_current_time(t);
+                if playing {
+                    let _ = v.play();
+                }
+            });
+            return;
+        }
+        let names = self.quality_names.borrow().clone();
+        let smallest = names.iter().filter(|n| n.chars().next().is_some_and(|c| c.is_ascii_digit())).min_by_key(|n| n.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<i64>().unwrap_or(i64::MAX)).cloned();
+        match (on_, smallest) {
+            (true, Some(q)) => self.switch_quality(&q),
+            _ => self.switch_quality(&pref_str("quality", "auto")),
+        }
+    }
+
+    pub(crate) fn use_captions(&self, on_: bool) {
+        if self.caption_track().is_some() && self.captions_on() != on_ {
+            self.set_captions_inner(on_);
+        }
+    }
+
+    pub(crate) fn toast_pub(&self, msg: &str, action: Option<&str>, f: Option<Rc<dyn Fn()>>) {
+        self.toast(msg, action, f);
+    }
+
+    pub(crate) fn swallow_click_now(&self) {
+        self.swallow_click.set(now_ms());
+    }
+
+    fn switch_quality(self: &Rc<Self>, name: &str) {
         if self.native.get() {
             let (t, playing) = (self.v.current_time(), !self.v.paused());
             self.v.set_src(&self.native_url(name));
@@ -696,7 +760,10 @@ impl P {
         qualities.extend(names.iter().map(|n| (n.clone(), n.clone())));
         let rate = self.v.playback_rate();
         let tog = |k: &str, on_: bool, label: &str| format!(r#"<button data-t="{k}" class="nyxp-tog {}"><span>{label}</span><i></i></button>"#, if on_ { "on" } else { "" });
-        let addons_html = self.addons.borrow().as_ref().map(|a| addons::menu_html(a)).unwrap_or_default();
+        let mut addons_html = self.addons.borrow().as_ref().map(|a| addons::menu_html(a)).unwrap_or_default();
+        if let Some(w) = crate::watchx::current() {
+            addons_html.push_str(&crate::watchx::menu_html(&w));
+        }
         menu.set_inner_html(&format!(
             r#"<div class="nyxp-mhead">Quality</div>{}<div class="nyxp-mhead">Speed</div><div class="nyxp-speeds">{}</div>{chapter_list}{}<div class="nyxp-mhead">Playback</div><button data-t="ab" class="{}"><span>{ab}</span></button><button data-t="snap"><span>Save this frame</span></button>{}{}{}{}<button data-t="keys"><span>Keyboard shortcuts</span></button>{addons_html}"#,
             qualities.iter().map(|(k, l)| format!(r#"<button data-q="{}" class="{}">{}</button>"#, esc(k), if q_ == *k { "on" } else { "" }, esc(l))).collect::<String>(),
@@ -718,6 +785,10 @@ impl P {
     }
 
     fn toggle(self: &Rc<Self>, name: &str) {
+        if crate::watchx::menu_action(name) {
+            self.render_menu();
+            return;
+        }
         let a = self.addons.borrow().clone();
         if let Some(a) = a {
             if addons::menu_action(&a, name) {
@@ -778,7 +849,10 @@ impl P {
             ("0–9", "Jump to 0–90%"),
             ("?", "This list"),
         ];
-        bx.set_inner_html(&format!(r#"<h3>Keyboard shortcuts</h3>{}<button class="nyxp-keys-x">Close</button>"#, keys.iter().map(|(k, d)| format!("<div><kbd>{k}</kbd><span>{d}</span></div>")).collect::<String>()));
+        bx.set_inner_html(&format!(
+            r#"<h3>Keyboard shortcuts</h3>{}<button class="nyxp-keys-x">Close</button>"#,
+            keys.iter().chain(crate::watchx::KEYS.iter()).map(|(k, d)| format!("<div><kbd>{k}</kbd><span>{d}</span></div>")).collect::<String>()
+        ));
         let b2 = bx.clone();
         on(&bx, "click", move |e| {
             e.stop_propagation();
@@ -816,6 +890,7 @@ impl P {
         let next = policy::step_speed(self.v.playback_rate(), dir);
         self.v.set_playback_rate(next);
         pref_set("speed", json!(next));
+        crate::watchx::changed("speed", json!(next));
         self.flash(&format!("{next}×"));
         self.render_menu();
     }
@@ -829,6 +904,11 @@ impl P {
     }
 
     fn set_captions(&self, on_: bool) {
+        crate::watchx::changed("captions", json!(on_));
+        self.set_captions_inner(on_);
+    }
+
+    fn set_captions_inner(&self, on_: bool) {
         let Some(t) = self.caption_track() else { return };
         t.set_mode(if on_ { web_sys::TextTrackMode::Showing } else { web_sys::TextTrackMode::Hidden });
         pref_set("captions", json!(on_));
@@ -939,10 +1019,17 @@ impl P {
             return;
         }
         let Some(bx) = sel(self, ".nyxp-next") else { return };
-        let left = Rc::new(Cell::new(8));
+        // Binge (series): the next episode after 3 s instead of 8.
+        let wait = if crate::watchx::binge() && n["why"] == "episode" { 3 } else { 8 };
+        let left = Rc::new(Cell::new(wait));
         bx.set_inner_html(&format!(
-            r#"<div class="nyxp-ncard">{}<div><small>Up next in <b>8</b></small><strong></strong><div class="nyxp-nacts"><button class="play">{} Play now</button><button class="cancel">Cancel</button></div></div></div>"#,
+            r#"<div class="nyxp-ncard">{}<div><small>{} in <b>{wait}</b></small><strong></strong><div class="nyxp-nacts"><button class="play">{} Play now</button><button class="cancel">Cancel</button></div></div></div>"#,
             if s(n, "thumb").is_empty() { String::new() } else { format!(r#"<img src="{}" alt="">"#, esc(s(n, "thumb"))) },
+            match s(n, "why") {
+                "queue" => "From your queue",
+                "episode" => "Next episode",
+                _ => "Up next",
+            },
             icon("play")
         ));
         if let Some(st) = qin(&bx, "strong") {
@@ -1089,6 +1176,9 @@ async fn load_extras(p: Rc<P>) {
     if let Some(a) = p.addons.borrow().clone() {
         addons::extras(&a, &x);
     }
+    if let Some(w) = crate::watchx::current() {
+        crate::watchx::extras(&w, &x);
+    }
     let chs: Vec<Chapter> = x["chapters"].as_array().into_iter().flatten().map(|c| Chapter { start: c["start"].as_f64().unwrap_or(0.0), title: s(c, "title").to_string() }).collect();
     if chs.len() > 1 {
         p.set_chapters(chs);
@@ -1113,7 +1203,7 @@ async fn load_extras(p: Rc<P>) {
         }
         if pref_bool("captions", false) {
             let p2 = p.clone();
-            after(300, move || p2.set_captions(true));
+            after(300, move || p2.set_captions_inner(true));
         }
         p.render_menu();
     }
@@ -1424,6 +1514,7 @@ fn bind(p: &Rc<P>) {
                 let r: f64 = data(&sp, "s").and_then(|x| x.parse().ok()).unwrap_or(1.0);
                 p2.v.set_playback_rate(r);
                 pref_set("speed", json!(r));
+                crate::watchx::changed("speed", json!(r));
                 p2.render_menu();
                 return;
             }
@@ -1950,6 +2041,11 @@ fn bind(p: &Rc<P>) {
                     e.prevent_default();
                     p2.poke();
                 }
+                return;
+            }
+            if crate::watchx::key(&key) {
+                e.prevent_default();
+                p2.poke();
                 return;
             }
             let handled = match key.as_str() {

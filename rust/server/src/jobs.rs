@@ -84,7 +84,7 @@ where
         // Sweeps that walk or write the media drive wait out disk stalls.
         let disk_heavy = matches!(
             name,
-            "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill"
+            "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill" | "audio_scan" | "duration_backfill" | "auto_chapters"
         );
         loop {
             if disk_heavy && io_stalled() {
@@ -1223,6 +1223,13 @@ pub fn start(app: &AppRef) {
     // Local AI (localai.rs): captions + transcripts, CLIP embeddings.
     spawn_loop(app, "auto_captions", 1200, 120, crate::localai::captions_sweep);
     spawn_loop(app, "clip_embeddings", 300, 900, crate::localai::embed_sweep);
+    // Watching (watch/): one niced audio decode per video feeds loudness,
+    // silences (smart speed) and the fingerprint (skip intro/credits);
+    // lengths for the Browse filter; auto chapters; premieres opening.
+    spawn_loop(app, "audio_scan", 300, 15, crate::watch::audio::sweep);
+    spawn_loop(app, "duration_backfill", 240, 300, crate::watch::audio::duration_backfill);
+    spawn_loop(app, "auto_chapters", 900, 90, crate::watch::chapters::sweep);
+    spawn_loop(app, "premieres", 20, 20, crate::watch::premieres::sweep);
     // After the first rebalance: keeps the HLS cache under its floor / cap.
     spawn_loop(app, "hls_cache_trim", 420, 1800, hls_trim);
     spawn_loop(app, "zip_sweep", 60, 1800, zip_sweep);

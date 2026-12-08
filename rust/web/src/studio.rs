@@ -115,6 +115,32 @@ fn open_editor(st: &Rc<S>, m: Value) {
     tick("downloads_enabled", truthy(&m["downloads_enabled"]));
     tick("pinned", truthy(&m["pinned"]));
     tick("is_adult", truthy(&m["is_adult"]));
+    // Premiere + chapters (watch features): asked for when the editor opens.
+    tick("premiere", false);
+    set("chapters", "");
+    let video = s(&m, "media_kind") == "video";
+    for e in qall_in(f, ".video-only") {
+        set_hidden(&e, !video);
+    }
+    if video {
+        let (mid, f2) = (id(&m, "id"), f.clone());
+        spawn(async move {
+            if let Ok(p) = crate::util::get(&format!("/api/media/{mid}/premiere")).await {
+                if let Some(e) = field(&f2, "premiere") {
+                    set_checked(&e, p["id"].as_i64().is_some());
+                }
+            }
+            if let Ok(c) = crate::util::get(&format!("/api/media/{mid}/chapters")).await {
+                if c["source"].as_str() == Some("edited") {
+                    let lines: Vec<String> = c["chapters"].as_array().into_iter().flatten().map(|x| format!("{} {}", nyxframe_player::policy::format_time(x["start"].as_f64().unwrap_or(0.0)), x["title"].as_str().unwrap_or(""))).collect();
+                    if let Some(e) = field(&f2, "chapters") {
+                        set_value(&e, &lines.join("\n"));
+                        let _ = e.set_attribute("data-was", &lines.join("\n"));
+                    }
+                }
+            }
+        });
+    }
     if let Some(t) = q("#edit-thumb") {
         let _ = t.set_attribute("src", s(&m, "thumb_url"));
     }
@@ -416,8 +442,39 @@ pub fn start() {
             "extra_category_ids": extra_selects(&f).iter().filter_map(|s| value(s).parse::<i64>().ok()).collect::<Vec<_>>(),
         });
         let dlg = st2.dlg.clone();
+        let premiere = fchecked(&f, "premiere");
+        let at = (!publish.is_empty()).then(|| js_sys::Date::new(&JsValue::from_str(&publish)).get_time() / 1000.0);
+        let chapters_text = field(&f, "chapters").map(|e| value(&e)).unwrap_or_default();
+        let chapters_was = field(&f, "chapters").and_then(|e| e.get_attribute("data-was")).unwrap_or_default();
         spawn(async move {
-            match patch(&format!("/api/media/{}", id(&m, "id")), body).await {
+            let mid = id(&m, "id");
+            let saved = patch(&format!("/api/media/{mid}"), body).await;
+            let saved = match saved {
+                Ok(v) if s(&m, "media_kind") == "video" => {
+                    let extra: Result<(), crate::util::ApiErr> = async {
+                        match (premiere, at) {
+                            (true, Some(at)) if at > js_sys::Date::now() / 1000.0 + 60.0 => {
+                                crate::util::post(&format!("/api/media/{mid}/premiere"), json!({ "at": at })).await?;
+                            }
+                            // Already started: left as it is.
+                            (true, Some(_)) => {}
+                            (true, None) => return Err(crate::util::ApiErr { msg: "Pick a publish time for the premiere.".into(), status: 400, payload: Value::Null }),
+                            _ => {
+                                let _ = crate::util::post(&format!("/api/media/{mid}/premiere"), json!({ "off": true })).await;
+                            }
+                        }
+                        if chapters_text.trim() != chapters_was.trim() {
+                            let list: Vec<Value> = nyxframe_player::chapters::parse(&chapters_text).into_iter().map(|c| json!({ "start": c.start, "title": c.title })).collect();
+                            crate::util::api("PUT", &format!("/api/media/{mid}/chapters"), crate::util::Body::Json(json!({ "chapters": list }))).await?;
+                        }
+                        Ok(())
+                    }
+                    .await;
+                    extra.map(|_| v)
+                }
+                other => other,
+            };
+            match saved {
                 Ok(_) => {
                     dialog_close(&dlg);
                     toast_kind("Saved.", "good");

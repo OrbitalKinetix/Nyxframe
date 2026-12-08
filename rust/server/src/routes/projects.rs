@@ -193,6 +193,13 @@ WATCH\n\
 • Clip any moment and share it, or start a watch party that plays in sync with friends\n\
 • End cards from the original YouTube video at the end of a video: tap one to open it here if it's on Nyxframe\n\
 • Save videos for offline viewing in the quality you choose\n\n\
+SMARTER WATCHING\n\
+• Skip intro, recap and credits on series, and sponsor segments skipped for you (with Undo)\n\
+• Play next and a personal queue from any video's long-press menu; Not interested and mute a creator from the same menu\n\
+• Transcript with find-in-video, automatic chapters, and captions translated to English\n\
+• Smart speed through silences, even volume, audio only, and a cellular data saver\n\
+• Private notes at any moment, shown on the progress bar\n\
+• Profiles for everyone in the house, including kids profiles and PIN locks\n\n\
 CREATE\n\
 • Upload up to 20 photos and videos at once from Photos or Files, with optional AI fill-in for titles and categories\n\
 • Schedule posts and manage everything in Studio\n\
@@ -210,6 +217,9 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
 • Home, Watch, Discover, Trending and Search (including search by what a picture shows), with your library and profile\n\
 • Full-screen player that matches your TV's frame rate, with thumbnails while scrubbing, chapters, Skip, Repeat A-B, every speed from 0.25x to 3x and Picture in Picture\n\
 • Up Next: the next video starts on its own, with a countdown\n\
+• Channels: always-on themed channels you tune in to, like live TV\n\
+• Skip intro, recap, credits and sponsors from the remote; the next episode starts when the credits roll\n\
+• Smart speed through silences and even volume between videos\n\
 • End cards from the original YouTube video as on-screen buttons near the end\n\
 • Long and older videos play as normal videos (no more Live mode)\n\
 • Watch parties: start one on any video or join with a code, with reactions on screen\n\

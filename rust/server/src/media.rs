@@ -257,6 +257,16 @@ pub fn viewer_keys(v: Option<i64>) -> (i64, String) {
 /// fetch_media_feed: visibility + block + adult rules, an optional extra
 /// clause, then `order` and paging.
 pub async fn fetch_feed(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut Sql) -> Option<String>, order: &str, limit: i64, offset: i64) -> Result<Vec<Value>, String> {
+    feed_rows(req, viewer, extra, order, limit, offset, true).await
+}
+
+/// `fetch_feed` that keeps what the viewer hid or muted (their queue, a
+/// series page, their own uploads: lists they asked for by name).
+pub async fn fetch_feed_unfiltered(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut Sql) -> Option<String>, order: &str, limit: i64, offset: i64) -> Result<Vec<Value>, String> {
+    feed_rows(req, viewer, extra, order, limit, offset, false).await
+}
+
+async fn feed_rows(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut Sql) -> Option<String>, order: &str, limit: i64, offset: i64, hide: bool) -> Result<Vec<Value>, String> {
     let adult_ok = req.app.viewer_adult_allowed(viewer).await;
     let (vid, vtext) = viewer_keys(viewer);
     let mut q = Sql::new();
@@ -271,6 +281,13 @@ pub async fn fetch_feed(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut 
     }
     if let Some(c) = extra(&mut q) {
         clauses.push(c);
+    }
+    if hide {
+        // Hidden / muted (watch::hide): never the viewer's own posts.
+        let h = crate::watch::hide::clauses(&req.app, &mut q, viewer).await;
+        if !h.is_empty() {
+            clauses.push(format!("(m.user_id={vi} OR ({}))", h.join(" AND ")));
+        }
     }
     let (l, o) = (q.bind(limit), q.bind(offset));
     let sql = paged_sql(&select_cols(&vt), &clauses.join(" AND "), order, &l, &o);

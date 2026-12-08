@@ -2,6 +2,16 @@
 
 Updated 2026-11-29 (Discord community card).
 
+
+## 2026-12-07 — watching features (core `watching.rs`, thin Swift)
+- [x] Player: Skip intro/credits/sponsor button + auto sponsor skip with Undo, binge to next episode, smart speed, even volume, audio only, notes markers, transcript sheet with find
+- [x] Card long-press menu: Play next, Add to queue, Mark as watched, Not interested, Don't show this creator
+- [x] Settings > Watching (switches, Your queue, Switch profile), profile sent as X-Nyx-Profile
+- [x] Data saver: `preferredMaximumResolutionForExpensiveNetworks` 360p
+- [x] tvOS: Channels tab, skip/smart speed/even volume in the TV player
+- [ ] Linux swiftc type-check of the changed files (needs swift:6.0-jammy image; disk was full)
+- [ ] CI screenshots of the new screens (Watching settings, Profiles, Queue, Transcript, TV Channels)
+
 ## 2026-11-29 — Discord community card
 - [x] iOS `Views/Community/CommunityCard.swift`: server icon, name, description, online/member counts, Join button
       (opens the invite). On Home after the second section and at the top of Settings
