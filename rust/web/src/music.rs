@@ -1,15 +1,22 @@
-//! Background music, rebuilt. The decisions (queue, stations, radio
-//! schedule, crossfade points, volumes) are `nyxframe_player::music`, shared
-//! with the apps; this is the browser side:
+//! Background music as ONE site radio (2026-12-08). The server decides what
+//! is on the air (`broadcast.rs`, `nyxframe_player::music::OnAir`); every
+//! visitor, on every device, plays that track at that moment. This is the
+//! browser side:
 //!
-//! * two audio decks that crossfade (equal power) between tracks, trims;
-//! * stations (auto = Night after 22:00), radio mode (everyone hears the
-//!   same thing; "N listening"), "never play this for me", recently played;
-//! * settings follow the account (`/api/me/music`) or stay in this browser;
-//! * a Now Playing panel (the music button opens it), lock-screen / media-
-//!   key controls (Media Session) while no video is playing;
-//! * fades under any media playing with sound, pauses after 5 minutes in a
-//!   hidden tab, a sleep timer;
+//! * follows the broadcast: `GET /api/background-music/now` on start, the
+//!   `listen` heartbeat every 30 s while playing (same answer + listener
+//!   count), and the hand-over to the next track at the server's time
+//!   (clock skew measured on every answer); drifts over
+//!   `AIR_DRIFT_SECONDS` are pulled back in step;
+//! * two audio decks that crossfade (equal power) at each hand-over, trims;
+//! * the listener's own volume, mute, crossfade and sleep timer (settings
+//!   follow the account through `/api/me/music` or stay in this browser);
+//! * the site owner gets Skip (for everyone); station and "play this" are in
+//!   Admin > Music;
+//! * a Now Playing panel (Live · N listening, Up next, Recently played),
+//!   lock-screen / media keys while no video plays, fades under any media
+//!   playing with sound, pauses after 5 minutes in a hidden tab (rejoining
+//!   live on return);
 //! * beat detection (Web Audio) for the glow: `--beat` on <html> and
 //!   `nyx-beat` events (Night Gallery steps on the beat);
 //! * a pop-up card on every new track (notify.rs).
@@ -19,7 +26,7 @@
 
 use crate::dom::*;
 use crate::util::*;
-use nyxframe_player::music::{self, MusicQueue, Track};
+use nyxframe_player::music::{self, Track};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -34,48 +41,64 @@ thread_local! {
 #[derive(Clone, PartialEq)]
 struct Prefs {
     volume: f64,
-    station: String,
     muted: bool,
     crossfade: bool,
-    radio: bool,
 }
 
 impl Prefs {
     fn from(v: &Value) -> Self {
-        Prefs {
-            volume: v["volume"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0),
-            station: v["station"].as_str().filter(|s| !s.is_empty()).unwrap_or("auto").to_string(),
-            muted: v["muted"].as_bool().unwrap_or(false),
-            crossfade: v["crossfade"].as_bool().unwrap_or(true),
-            radio: v["radio"].as_bool().unwrap_or(false),
-        }
+        Prefs { volume: v["volume"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0), muted: v["muted"].as_bool().unwrap_or(false), crossfade: v["crossfade"].as_bool().unwrap_or(true) }
     }
     fn json(&self) -> Value {
-        json!({ "volume": self.volume, "station": self.station, "muted": self.muted, "crossfade": self.crossfade, "radio": self.radio })
+        json!({ "volume": self.volume, "muted": self.muted, "crossfade": self.crossfade })
+    }
+}
+
+/// A track as the broadcast describes it.
+#[derive(Clone)]
+struct OnAirTrack {
+    info: Value,
+    track: Track,
+    /// When it went / goes on the air (server ms).
+    started_ms: f64,
+}
+
+impl OnAirTrack {
+    fn from(v: &Value, started_ms: f64) -> Self {
+        OnAirTrack { info: v.clone(), track: to_track(v), started_ms }
+    }
+    fn id(&self) -> i64 {
+        self.track.id
+    }
+    fn ends_ms(&self) -> f64 {
+        self.started_ms + music::air_slot(&self.track) * 1000.0
     }
 }
 
 struct M {
-    meta: Vec<Value>,
-    tracks: Vec<Track>,
-    stations: Vec<Value>,
-    hidden: RefCell<Vec<i64>>,
     prefs: RefCell<Prefs>,
-    queue: RefCell<MusicQueue>,
     decks: [HtmlAudioElement; 2],
     /// Which deck is the current one.
     front: Cell<usize>,
-    current: Cell<Option<usize>>,
-    /// Played indexes, newest last (Previous + Recently played).
-    history: RefCell<Vec<usize>>,
+    /// What this browser plays (the broadcast's current track once in step).
+    cur: RefCell<Option<OnAirTrack>>,
+    /// The broadcast: up next (first = the hand-over), recently played.
+    next: RefCell<Vec<Value>>,
+    recent: RefCell<Vec<Value>>,
+    station_name: RefCell<String>,
+    can_control: Cell<bool>,
+    track_count: Cell<i64>,
+    /// Server clock minus this browser's (ms).
+    skew: Cell<f64>,
+    synced_at: Cell<f64>,
+    syncing: Cell<bool>,
     btn: Element,
     panel: Element,
     ducked: Cell<bool>,
-    /// 0..1 multiplier while a crossfade or the sleep timer fades.
     fade_timer: Cell<i32>,
     xfading: Cell<bool>,
     waiting: Cell<bool>,
-    announced: Cell<Option<usize>>,
+    announced: Cell<i64>,
     hidden_since: Cell<f64>,
     paused_hidden: Cell<bool>,
     sleep_at: Cell<f64>,
@@ -100,14 +123,8 @@ fn other(m: &M) -> &HtmlAudioElement {
     &m.decks[1 - m.front.get()]
 }
 
-fn station(m: &M) -> String {
-    let hour = js_sys::Date::new_0().get_hours();
-    let has_night = m.tracks.iter().any(|t| t.in_station("night") && !t.stations.is_empty());
-    music::station_for(&m.prefs.borrow().station, hour, has_night)
-}
-
-fn allowed(m: &M) -> Vec<usize> {
-    music::playable(&m.tracks, &station(m), &m.hidden.borrow())
+fn server_now(m: &M) -> f64 {
+    now_ms() + m.skew.get()
 }
 
 fn base(m: &M) -> f64 {
@@ -120,13 +137,17 @@ fn base(m: &M) -> f64 {
     b * p.volume.clamp(0.0, 1.0)
 }
 
-fn vol_for(m: &M, i: Option<usize>) -> f64 {
-    let db = i.and_then(|i| m.tracks.get(i)).map(|t| t.volume_db).unwrap_or(0.0);
-    music::track_volume(base(m), 1.0, db)
+fn vol_for(m: &M, t: Option<&Track>) -> f64 {
+    music::track_volume(base(m), 1.0, t.map(|t| t.volume_db).unwrap_or(0.0))
 }
 
-fn title_of(m: &M, i: usize) -> String {
-    s(&m.meta[i], "title").to_string()
+fn cur_vol(m: &M) -> f64 {
+    let c = m.cur.borrow();
+    vol_for(m, c.as_ref().map(|c| &c.track))
+}
+
+fn cur_title(m: &M) -> String {
+    m.cur.borrow().as_ref().map(|c| s(&c.info, "title").to_string()).unwrap_or_default()
 }
 
 // ---- persistence ---------------------------------------------------------------------------------
@@ -145,8 +166,7 @@ fn save_prefs(m: &Rc<M>) {
     }));
 }
 
-fn event(m: &M, i: usize, kind: &'static str) {
-    let id = m.tracks[i].id;
+fn event(id: i64, kind: &'static str) {
     spawn(async move {
         let _ = post(&format!("/api/background-music/{id}/event"), json!({ "kind": kind })).await;
     });
@@ -175,7 +195,7 @@ fn level(m: &Rc<M>, secs: f64) {
         return;
     }
     stop_every(m.fade_timer.get());
-    m.fade_timer.set(fade_deck(deck(m), vol_for(m, m.current.get()), secs));
+    m.fade_timer.set(fade_deck(deck(m), cur_vol(m), secs));
 }
 
 fn wait_for_gesture(m: &Rc<M>) {
@@ -189,7 +209,8 @@ fn wait_for_gesture(m: &Rc<M>) {
                 return;
             }
             if !m2.prefs.borrow().muted {
-                let _ = deck(&m2).play();
+                // Join the broadcast where it is now, not where the page loaded.
+                follow(&m2, true);
                 init_beat(&m2);
                 paint(&m2);
             }
@@ -214,70 +235,53 @@ fn try_play(m: &Rc<M>, a: &HtmlAudioElement) {
     }
 }
 
-/// Starts track `i` on the front deck at `at` seconds into its playing part
-/// (a hard start: first track, skip, station change).
-fn play(m: &Rc<M>, i: usize, at: f64) {
-    let a = deck(m).clone();
-    let _ = other(m).pause();
-    m.xfading.set(false);
-    stop_every(m.fade_timer.get());
-    load(m, &a, i, at);
-    a.set_volume(vol_for(m, Some(i)));
-    try_play(m, &a);
-    started(m, i);
-}
-
-fn load(m: &M, a: &HtmlAudioElement, i: usize, at: f64) {
-    a.set_src(s(&m.meta[i], "url"));
-    let start = m.tracks[i].start() + at.max(0.0);
-    if start > 0.0 {
+/// Puts `t` on audio element `a`, `at` seconds into its playing part.
+fn load(a: &HtmlAudioElement, t: &OnAirTrack, at: f64) {
+    if a.get_attribute("data-track").as_deref() != Some(&t.id().to_string()) {
+        let _ = a.set_attribute("data-track", &t.id().to_string());
+        a.set_src(s(&t.info, "url"));
+    }
+    let start = t.track.start() + at.max(0.0);
+    if a.ready_state() >= 1 {
+        let d = a.duration();
+        a.set_current_time(if d.is_finite() { start.min((d - 1.0).max(0.0)) } else { start });
+    } else {
         let a2 = a.clone();
         once(a, "loadedmetadata", move |_| {
             let d = a2.duration();
-            a2.set_current_time(if d.is_finite() { start.min(d - 1.0) } else { start });
+            a2.set_current_time(if d.is_finite() { start.min((d - 1.0).max(0.0)) } else { start });
         });
     }
 }
 
-fn started(m: &Rc<M>, i: usize) {
-    if m.current.get() != Some(i) {
-        m.history.borrow_mut().push(i);
-        let len = m.history.borrow().len();
-        if len > 50 {
-            m.history.borrow_mut().drain(..len - 50);
-        }
-    }
-    m.current.set(Some(i));
-    event(m, i, "play");
+/// Hard start of `t` at the live position (joining, unmuting, out of step).
+fn play_live(m: &Rc<M>, t: OnAirTrack) {
+    let a = deck(m).clone();
+    let _ = other(m).pause();
+    m.xfading.set(false);
+    stop_every(m.fade_timer.get());
+    let at = music::air_position(t.started_ms as i64, server_now(m) as i64);
+    load(&a, &t, at);
+    a.set_volume(vol_for(m, Some(&t.track)));
+    let id = t.id();
+    *m.cur.borrow_mut() = Some(t);
+    try_play(m, &a);
+    started(m, id);
+}
+
+fn started(m: &Rc<M>, id: i64) {
+    event(id, "play");
     media_session(m);
     paint(m);
     render_panel(m);
-    remember(m);
 }
 
-/// The next index: radio schedule, or the shuffled queue.
-fn pick_next(m: &Rc<M>) -> Option<usize> {
-    let allowed = allowed(m);
-    if m.prefs.borrow().radio {
-        // The track the station is on a moment from now.
-        let now = js_sys::Date::now() / 1000.0 + music::CROSSFADE_SECONDS + 1.0;
-        if let Some((i, _)) = music::radio_position(&m.tracks, &allowed, &station(m), now) {
-            if Some(i) != m.current.get() {
-                return Some(i);
-            }
-        }
-    }
-    let mut q = m.queue.borrow_mut();
-    q.restrict(allowed);
-    q.next()
-}
-
-/// Crossfades into the next track on the other deck.
-fn crossfade_next(m: &Rc<M>) {
-    let Some(i) = pick_next(m) else { return };
+/// The hand-over: crossfade into the broadcast's next track on the other deck.
+fn crossfade_to(m: &Rc<M>, t: OnAirTrack) {
     let crossfade = m.prefs.borrow().crossfade;
     let (out_deck, in_deck) = (deck(m).clone(), other(m).clone());
-    load(m, &in_deck, i, 0.0);
+    let at = music::air_position(t.started_ms as i64, server_now(m) as i64);
+    load(&in_deck, &t, at);
     in_deck.set_volume(0.0);
     try_play(m, &in_deck);
     m.front.set(1 - m.front.get());
@@ -285,6 +289,8 @@ fn crossfade_next(m: &Rc<M>) {
     m.xfading.set(true);
     stop_every(m.fade_timer.get());
     let (t0, from) = (now_ms(), out_deck.volume());
+    let id = t.id();
+    *m.cur.borrow_mut() = Some(t);
     let m2 = m.clone();
     let handle = Rc::new(Cell::new(0));
     let h2 = handle.clone();
@@ -292,58 +298,105 @@ fn crossfade_next(m: &Rc<M>) {
         let p = ((now_ms() - t0) / 1000.0 / secs).clamp(0.0, 1.0);
         let (go, come) = music::crossfade_gains(p);
         out_deck.set_volume((from * go).clamp(0.0, 1.0));
-        in_deck.set_volume((vol_for(&m2, Some(i)) * come).clamp(0.0, 1.0));
+        in_deck.set_volume((cur_vol(&m2) * come).clamp(0.0, 1.0));
         if p >= 1.0 {
             stop_every(h2.get());
             let _ = out_deck.pause();
             m2.xfading.set(false);
         }
     }));
-    started(m, i);
+    started(m, id);
 }
 
-/// Skip / Previous: a short crossfade to the chosen track.
-fn jump_to(m: &Rc<M>, i: usize, skipped: bool) {
-    if let Some(cur) = m.current.get() {
-        if skipped {
-            let a = deck(m);
-            let len = m.tracks[cur].length();
-            let played = a.current_time() - m.tracks[cur].start();
-            if len <= 0.0 || played < len * 0.8 {
-                event(m, cur, "skip");
-            }
-        }
+/// Plays what the broadcast says, in step. `hard`: restart the deck even
+/// when it's on the right track (joining after a pause).
+fn follow(m: &Rc<M>, hard: bool) {
+    if m.prefs.borrow().muted {
+        return;
     }
-    play(m, i, 0.0);
+    let want = m.cur.borrow().clone();
+    let Some(t) = want else {
+        let _ = deck(m).pause();
+        paint(m);
+        return;
+    };
+    let on_deck = deck(m).get_attribute("data-track").and_then(|v| v.parse::<i64>().ok());
+    if hard || on_deck != Some(t.id()) || deck(m).paused() {
+        play_live(m, t);
+        return;
+    }
+    if m.xfading.get() {
+        return;
+    }
+    // Same track: pull a drifting deck back in step.
+    let expected = t.track.start() + music::air_position(t.started_ms as i64, server_now(m) as i64);
+    if (deck(m).current_time() - expected).abs() > music::AIR_DRIFT_SECONDS {
+        deck(m).set_current_time(expected);
+    }
+}
+
+/// Takes a `/now` (or `listen`) answer.
+fn apply_air(m: &Rc<M>, d: &Value, sent_at: f64) {
+    let rtt = (now_ms() - sent_at).max(0.0);
+    if let Some(sv) = d["server_ms"].as_f64() {
+        m.skew.set(sv + rtt / 2.0 - now_ms());
+    }
+    m.synced_at.set(now_ms());
+    m.can_control.set(truthy(&d["can_control"]));
+    m.track_count.set(id(d, "track_count"));
+    if let Some(l) = d["listening"].as_i64() {
+        m.listening.set(l);
+    }
+    *m.station_name.borrow_mut() = d["station"]["name"].as_str().unwrap_or("Everything").to_string();
+    *m.next.borrow_mut() = arr(&d["next"]);
+    *m.recent.borrow_mut() = arr(&d["recent"]);
+    let want = d["current"].as_object().map(|_| OnAirTrack::from(&d["current"], n(&d["current"], "started_ms")));
+    let changed = m.cur.borrow().as_ref().map(|c| (c.id(), c.started_ms as i64)) != want.as_ref().map(|c| (c.id(), c.started_ms as i64));
+    if changed {
+        *m.cur.borrow_mut() = want;
+        // Not what this browser plays (an admin skip or replay, or it fell
+        // behind): straight to the broadcast.
+        if !m.prefs.borrow().muted && !m.xfading.get() {
+            follow(m, true);
+        }
+    } else {
+        follow(m, false);
+    }
+    paint(m);
+    render_panel(m);
+}
+
+fn sync(m: &Rc<M>) {
+    if m.syncing.replace(true) {
+        return;
+    }
+    let m2 = m.clone();
+    spawn(async move {
+        let t0 = now_ms();
+        let playing = !m2.prefs.borrow().muted && !deck(&m2).paused() && !document_hidden();
+        let r = if playing { post("/api/background-music/listen", json!({ "client": m2.client })).await } else { get("/api/background-music/now").await };
+        m2.syncing.set(false);
+        if let Ok(d) = r {
+            apply_air(&m2, &d, t0);
+        }
+    });
 }
 
 fn skip(m: &Rc<M>) {
-    if let Some(i) = {
-        let allowed = allowed(m);
-        let mut q = m.queue.borrow_mut();
-        q.restrict(allowed);
-        q.next()
-    } {
-        jump_to(m, i, true);
-    }
-}
-
-fn previous(m: &Rc<M>) {
-    // Restart if more than 4 s in, else the track before.
-    if deck(m).current_time() - m.current.get().map(|i| m.tracks[i].start()).unwrap_or(0.0) > 4.0 {
-        if let Some(i) = m.current.get() {
-            deck(m).set_current_time(m.tracks[i].start());
-        }
+    if !m.can_control.get() {
         return;
     }
-    let prev = {
-        let mut h = m.history.borrow_mut();
-        h.pop();
-        h.pop()
-    };
-    if let Some(i) = prev {
-        jump_to(m, i, false);
+    if let Some(id) = m.cur.borrow().as_ref().map(|c| c.id()) {
+        event(id, "skip");
     }
+    let m2 = m.clone();
+    guard(async move {
+        let t0 = now_ms();
+        let d = post("/api/admin/background-music/air", json!({ "action": "skip" })).await?;
+        apply_air(&m2, &d, t0);
+        toast_kind("Skipped for everyone.", "good");
+        Ok(())
+    });
 }
 
 fn set_muted(m: &Rc<M>, muted: bool) {
@@ -353,36 +406,16 @@ fn set_muted(m: &Rc<M>, muted: bool) {
         let _ = deck(m).pause();
         let _ = other(m).pause();
     } else {
-        if m.current.get().is_none() {
-            if let Some(i) = pick_next(m) {
-                play(m, i, 0.0);
-            }
-        } else {
-            try_play(m, deck(m));
-        }
+        // Rejoin live: what's on the air right now, where it is now.
+        follow(m, true);
+        sync(m);
         init_beat(m);
     }
     paint(m);
     render_panel(m);
 }
 
-/// Radio on / station change: jump to what the station is playing.
-fn retune(m: &Rc<M>) {
-    m.queue.borrow_mut().restrict(allowed(m));
-    if m.prefs.borrow().radio {
-        if let Some((i, at)) = music::radio_position(&m.tracks, &allowed(m), &station(m), js_sys::Date::now() / 1000.0) {
-            play(m, i, at);
-            return;
-        }
-    }
-    if m.current.get().is_none_or(|c| !allowed(m).contains(&c)) {
-        if let Some(i) = pick_next(m) {
-            play(m, i, 0.0);
-        }
-    }
-}
-
-// ---- ticking: crossfade points, hidden tab, sleep timer, listeners ---------------------------
+// ---- ticking: hand-overs, hidden tab, sleep timer, panel ---------------------------------------------
 fn tick(m: &Rc<M>) {
     let muted = m.prefs.borrow().muted;
     // Sleep timer.
@@ -395,7 +428,7 @@ fn tick(m: &Rc<M>) {
         }
         level(m, 0.5);
     }
-    // Hidden tab: pause after a while, resume on return.
+    // Hidden tab: pause after a while, rejoin live on return.
     if document_hidden() {
         if m.hidden_since.get() == 0.0 {
             m.hidden_since.set(now_ms());
@@ -407,32 +440,54 @@ fn tick(m: &Rc<M>) {
         m.hidden_since.set(0.0);
         if m.paused_hidden.replace(false) && !muted {
             deck(m).set_volume(0.0);
-            try_play(m, deck(m));
+            follow(m, true);
             level(m, 2.0);
+            sync(m);
         }
     }
-    // Next track: the crossfade point (or the end).
-    let Some(i) = m.current.get() else { return };
-    if muted || m.xfading.get() || deck(m).paused() {
-        return;
-    }
-    let t = &m.tracks[i];
-    let at = deck(m).current_time();
-    let end_at = music::next_at(t, m.prefs.borrow().crossfade).unwrap_or(f64::MAX);
-    let dur = deck(m).duration();
-    let file_end = if dur.is_finite() { dur - 0.25 } else { f64::MAX };
-    if at >= end_at.min(file_end) {
-        event(m, i, "complete");
-        crossfade_next(m);
+    let cur = m.cur.borrow().clone();
+    // The hand-over at the server's time: the next track, for everyone at once.
+    if let Some(c) = &cur {
+        let now = server_now(m);
+        if now >= c.ends_ms() && !m.xfading.get() {
+            let next = m.next.borrow().first().cloned();
+            match next {
+                Some(nx) if !muted => {
+                    m.next.borrow_mut().remove(0);
+                    event(c.id(), "complete");
+                    crossfade_to(m, OnAirTrack::from(&nx, c.ends_ms()));
+                    // The new "up next" comes from the server in a moment.
+                    let m2 = m.clone();
+                    after_keep(2500, move || sync(&m2));
+                }
+                Some(nx) => {
+                    m.next.borrow_mut().remove(0);
+                    *m.cur.borrow_mut() = Some(OnAirTrack::from(&nx, c.ends_ms()));
+                    paint(m);
+                    render_panel(m);
+                }
+                None => {
+                    if now_ms() - m.synced_at.get() > 5000.0 {
+                        sync(m);
+                    }
+                }
+            }
+            return;
+        }
+    } else if now_ms() - m.synced_at.get() > 30_000.0 && !document_hidden() {
+        sync(m);
     }
     // Panel progress.
     if has_class(&m.panel, "open") {
-        if let Some(bar) = qin(&m.panel, ".nxm-prog i") {
-            let len = t.length().max(1.0);
-            let _ = bar.set_attribute("style", &format!("width:{:.1}%", ((at - t.start()) / len * 100.0).clamp(0.0, 100.0)));
-        }
-        if let Some(tt) = qin(&m.panel, ".nxm-time") {
-            text(&tt, &format!("{} / {}", clock((at - t.start()).max(0.0)), clock(t.length())));
+        if let Some(c) = &cur {
+            let pos = music::air_position(c.started_ms as i64, server_now(m) as i64);
+            let len = c.track.length().max(1.0);
+            if let Some(bar) = qin(&m.panel, ".nxm-prog i") {
+                let _ = bar.set_attribute("style", &format!("width:{:.1}%", (pos / len * 100.0).clamp(0.0, 100.0)));
+            }
+            if let Some(tt) = qin(&m.panel, ".nxm-time") {
+                text(&tt, &format!("{} / {}", clock(pos.min(len)), clock(len)));
+            }
         }
     }
 }
@@ -440,26 +495,6 @@ fn tick(m: &Rc<M>) {
 fn clock(s: f64) -> String {
     let s = s.max(0.0) as i64;
     format!("{}:{:02}", s / 60, s % 60)
-}
-
-fn heartbeat(m: &Rc<M>) {
-    if m.prefs.borrow().muted || deck(m).paused() || document_hidden() {
-        return;
-    }
-    let (m2, st, client) = (m.clone(), station(m), m.client.clone());
-    spawn(async move {
-        if let Ok(d) = post("/api/background-music/listen", json!({ "client": client, "station": st })).await {
-            m2.listening.set(id(&d, "listening"));
-            render_panel(&m2);
-        }
-    });
-}
-
-/// Where the music is, for a full page load (soft navigations keep it).
-fn remember(m: &M) {
-    if let (Some(st), Some(i)) = (win().session_storage().ok().flatten(), m.current.get()) {
-        let _ = st.set_item("nyx.music.now", &json!({ "id": m.tracks[i].id, "t": (deck(m).current_time() - m.tracks[i].start()).max(0.0) }).to_string());
-    }
 }
 
 // ---- ducking --------------------------------------------------------------------------------------
@@ -473,7 +508,7 @@ fn media_session(m: &Rc<M>) {
     if m.ducked.get() {
         return; // a video owns the controls
     }
-    let Some(i) = m.current.get() else { return };
+    let Some(c) = m.cur.borrow().clone() else { return };
     let nav = win().navigator();
     let Ok(ms) = js_sys::Reflect::get(&nav, &"mediaSession".into()) else { return };
     if !ms.is_object() {
@@ -481,10 +516,10 @@ fn media_session(m: &Rc<M>) {
     }
     if let Ok(ctor) = js_sys::Reflect::get(&win(), &"MediaMetadata".into()).and_then(|c| c.dyn_into::<js_sys::Function>()) {
         let init = js_sys::Object::new();
-        let t = &m.meta[i];
+        let t = &c.info;
         let _ = js_sys::Reflect::set(&init, &"title".into(), &s(t, "title").into());
         let _ = js_sys::Reflect::set(&init, &"artist".into(), &s(t, "artist").into());
-        let _ = js_sys::Reflect::set(&init, &"album".into(), &"Nyxframe background music".into());
+        let _ = js_sys::Reflect::set(&init, &"album".into(), &"Nyxframe Radio".into());
         let art = js_sys::Array::new();
         if let Some(u) = t["art_url"].as_str() {
             art.push(&obj(&[("src", u), ("sizes", "512x512"), ("type", "image/webp")]));
@@ -494,19 +529,27 @@ fn media_session(m: &Rc<M>) {
             let _ = js_sys::Reflect::set(&ms, &"metadata".into(), &meta);
         }
     }
-    let set = |name: &str, f: Box<dyn FnMut(JsValue)>| {
-        let c = Closure::<dyn FnMut(JsValue)>::new(f);
-        let _ = call(&ms, "setActionHandler", &[name.into(), c.as_ref().clone()]);
-        c.forget();
+    let set = |name: &str, f: Option<Box<dyn FnMut(JsValue)>>| match f {
+        Some(f) => {
+            let c = Closure::<dyn FnMut(JsValue)>::new(f);
+            let _ = call(&ms, "setActionHandler", &[name.into(), c.as_ref().clone()]);
+            c.forget();
+        }
+        None => {
+            let _ = call(&ms, "setActionHandler", &[name.into(), JsValue::NULL]);
+        }
     };
     let m2 = m.clone();
-    set("play", Box::new(move |_| set_muted(&m2, false)));
+    set("play", Some(Box::new(move |_| set_muted(&m2, false))));
     let m2 = m.clone();
-    set("pause", Box::new(move |_| set_muted(&m2, true)));
-    let m2 = m.clone();
-    set("nexttrack", Box::new(move |_| skip(&m2)));
-    let m2 = m.clone();
-    set("previoustrack", Box::new(move |_| previous(&m2)));
+    set("pause", Some(Box::new(move |_| set_muted(&m2, true))));
+    if m.can_control.get() {
+        let m2 = m.clone();
+        set("nexttrack", Some(Box::new(move |_| skip(&m2))));
+    } else {
+        set("nexttrack", None);
+    }
+    set("previoustrack", None);
 }
 
 // ---- beat glow (Web Audio) ---------------------------------------------------------------------------
@@ -520,7 +563,8 @@ fn init_beat(m: &Rc<M>) {
         return;
     }
     let origin = win().location().origin().unwrap_or_default();
-    if !m.meta.iter().all(|t| s(t, "url").starts_with(&origin) || s(t, "url").starts_with('/')) {
+    let url = m.cur.borrow().as_ref().map(|c| s(&c.info, "url").to_string()).unwrap_or_default();
+    if !(url.starts_with(&origin) || url.starts_with('/')) {
         return;
     }
     let Ok(ctx) = web_sys::AudioContext::new() else { return };
@@ -587,9 +631,9 @@ fn paint(m: &M) {
     let muted = m.prefs.borrow().muted;
     class(&m.btn, "off", muted);
     class(&m.btn, "playing", !muted && !deck(m).paused());
-    let title = m.current.get().map(|i| title_of(m, i)).unwrap_or_default();
-    let _ = m.btn.set_attribute("title", &if muted { "Music off — open the player".to_string() } else { format!("Now playing: {title}") });
-    let art = m.current.get().and_then(|i| m.meta[i]["art_url"].as_str().map(str::to_string));
+    let title = cur_title(m);
+    let _ = m.btn.set_attribute("title", &if muted { "Nyxframe Radio is off — open the player".to_string() } else { format!("On the radio: {title}") });
+    let art = m.cur.borrow().as_ref().and_then(|c| c.info["art_url"].as_str().map(str::to_string));
     m.btn.set_inner_html(&format!(
         r#"{}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>{}</svg><span class="bars"><i></i><i></i><i></i></span>"#,
         art.map(|u| format!(r#"<img class="nxm-btn-art" src="{}" alt="">"#, esc(&u))).unwrap_or_default(),
@@ -597,11 +641,15 @@ fn paint(m: &M) {
     ));
 }
 
-fn art_html(m: &M, i: usize, cls: &str) -> String {
-    match m.meta[i]["art_url"].as_str() {
+fn art_html(t: &Value, cls: &str) -> String {
+    match t["art_url"].as_str() {
         Some(u) => format!(r#"<img class="{cls}" src="{}" alt="">"#, esc(u)),
-        None => format!(r#"<div class="{cls}">{}</div>"#, crate::notify::track_art(&title_of(m, i))),
+        None => format!(r#"<div class="{cls}">{}</div>"#, crate::notify::track_art(s(t, "title"))),
     }
+}
+
+fn mini_list(items: &[Value]) -> String {
+    items.iter().map(|t| format!(r#"<div class="nxm-recent">{}<span><b>{}</b><em>{}</em></span></div>"#, art_html(t, "nxm-mini"), esc(s(t, "title")), esc(s(t, "artist")))).collect()
 }
 
 fn render_panel(m: &Rc<M>) {
@@ -609,54 +657,38 @@ fn render_panel(m: &Rc<M>) {
         return;
     }
     let p = m.prefs.borrow().clone();
-    let cur = m.current.get();
-    let now = cur.map(|i| {
-        let t = &m.meta[i];
+    let cur = m.cur.borrow().clone();
+    let now = cur.as_ref().map(|c| {
+        let t = &c.info;
         format!(
-            r#"{}<div class="nxm-now"><small>{}</small><b>{}</b><span>{}</span><div class="nxm-prog"><i></i></div><span class="nxm-time"></span></div>"#,
-            art_html(m, i, "nxm-art"),
-            if p.radio { format!("Radio · {} listening", m.listening.get().max(1)) } else { "Now playing".into() },
+            r#"{}<div class="nxm-now"><small>Live · {} listening · {}</small><b>{}</b><span>{}</span><div class="nxm-prog"><i></i></div><span class="nxm-time"></span></div>"#,
+            art_html(t, "nxm-art"),
+            m.listening.get().max(1),
+            esc(&m.station_name.borrow()),
             esc(s(t, "title")),
-            esc(if s(t, "artist").is_empty() { "Nyxframe background music" } else { s(t, "artist") })
+            esc(if s(t, "artist").is_empty() { "Nyxframe Radio" } else { s(t, "artist") })
         )
     });
-    let st_now = station(m);
-    let chips: String = std::iter::once(("auto".to_string(), "Auto".to_string(), String::new()))
-        .chain(std::iter::once(("all".to_string(), "Everything".to_string(), String::new())))
-        .chain(m.stations.iter().filter(|s| n(s, "count") > 0.0).map(|s| (s["slug"].as_str().unwrap_or("").to_string(), s["name"].as_str().unwrap_or("").to_string(), s["color"].as_str().unwrap_or("").to_string())))
-        .map(|(slug, name, color)| {
-            let on_ = p.station == slug;
-            let live = if slug == "auto" && on_ { format!(" · {}", if st_now == "night" { "Night" } else { "Everything" }) } else { String::new() };
-            format!(r#"<button class="nxm-chip{}" data-station="{}"{}>{}{}</button>"#, if on_ { " on" } else { "" }, esc(&slug), if color.is_empty() { String::new() } else { format!(r#" style="--c:{}""#, esc(&color)) }, esc(&name), esc(&live))
-        })
-        .collect();
-    let recent: String = m
-        .history
-        .borrow()
-        .iter()
-        .rev()
-        .skip(1)
-        .take(6)
-        .map(|i| format!(r#"<button class="nxm-recent" data-play="{i}">{}<span><b>{}</b><em>{}</em></span></button>"#, art_html(m, *i, "nxm-mini"), esc(&title_of(m, *i)), esc(s(&m.meta[*i], "artist"))))
-        .collect();
+    let next = mini_list(&m.next.borrow().iter().take(3).cloned().collect::<Vec<_>>());
+    let recent = mini_list(&m.recent.borrow().iter().take(6).cloned().collect::<Vec<_>>());
     let sleep_left = (m.sleep_at.get() - now_ms() / 1000.0).max(0.0);
     let sleep_opts: String = [0, 15, 30, 60, 90].iter().map(|v| format!(r#"<option value="{v}"{}>{}</option>"#, if *v == 0 && sleep_left == 0.0 { " selected" } else { "" }, if *v == 0 { "Off".to_string() } else { format!("{v} min") })).collect();
+    let skip_btn = if m.can_control.get() { r#"<button data-m="next" aria-label="Skip for everyone" title="Skip for everyone">⏭</button>"# } else { "" };
     m.panel.set_inner_html(&format!(
-        r#"<div class="nxm-head"><b>Background music</b><button class="nxm-x" aria-label="Close">×</button></div>
+        r#"<div class="nxm-head"><b>Nyxframe Radio</b><button class="nxm-x" aria-label="Close">×</button></div>
         <div class="nxm-card">{}</div>
-        <div class="nxm-ctrl"><button data-m="prev" aria-label="Previous">⏮</button><button data-m="toggle" class="big" aria-label="{}">{}</button><button data-m="next" aria-label="Skip">⏭</button></div>
+        <div class="nxm-ctrl"><button data-m="toggle" class="big" aria-label="{}">{}</button>{skip_btn}</div>
         <label class="nxm-vol">🔈<input type="range" min="0" max="1" step="0.02" value="{:.2}" aria-label="Music volume">🔊</label>
-        <div class="nxm-label">Station</div><div class="nxm-chips">{chips}</div>
-        <div class="nxm-toggles"><label><input type="checkbox" data-pref="crossfade"{}> Crossfade</label><label title="Everyone hears the same track at the same moment"><input type="checkbox" data-pref="radio"{}> Radio mode</label></div>
-        <div class="nxm-row"><button class="nxm-hide"{}>Never play this for me</button><label class="nxm-sleep">Sleep <select>{sleep_opts}</select></label></div>
-        {}"#,
-        now.unwrap_or_else(|| r#"<div class="nxm-now"><b>Nothing playing</b></div>"#.into()),
+        <p class="nxm-label">One soundtrack for the whole site: everyone hears the same song, on every device.{}</p>
+        <div class="nxm-toggles"><label><input type="checkbox" data-pref="crossfade"{}> Crossfade</label><label class="nxm-sleep">Sleep <select>{sleep_opts}</select></label></div>
+        {}{}"#,
+        now.unwrap_or_else(|| if m.track_count.get() == 0 { r#"<div class="nxm-now"><b>Off the air</b><span>No tracks yet.</span></div>"#.to_string() } else { r#"<div class="nxm-now"><b>Tuning in…</b></div>"#.to_string() }),
         if p.muted { "Play" } else { "Pause" },
         if p.muted { "▶" } else { "⏸" },
         p.volume,
+        if m.can_control.get() { r#" <a href="/admin#music">Station &amp; requests</a>"# } else { "" },
         if p.crossfade { " checked" } else { "" },
-        if p.radio { " checked" } else { "" },
-        if cur.is_none() { " disabled" } else { "" },
+        if next.is_empty() { String::new() } else { format!(r#"<div class="nxm-label">Up next</div><div class="nxm-recents">{next}</div>"#) },
         if recent.is_empty() { String::new() } else { format!(r#"<div class="nxm-label">Recently played</div><div class="nxm-recents">{recent}</div>"#) }
     ));
     tick(m);
@@ -672,7 +704,6 @@ fn wire_panel(m: &Rc<M>) {
         }
         if let Some(b) = closest(&e, "[data-m]") {
             match data(&b, "m").as_deref() {
-                Some("prev") => previous(&m2),
                 Some("next") => skip(&m2),
                 Some("toggle") => {
                     let muted = !m2.prefs.borrow().muted;
@@ -681,34 +712,6 @@ fn wire_panel(m: &Rc<M>) {
                 _ => {}
             }
             render_panel(&m2);
-            return;
-        }
-        if let Some(c) = closest(&e, "[data-station]") {
-            m2.prefs.borrow_mut().station = data(&c, "station").unwrap_or_else(|| "auto".into());
-            save_prefs(&m2);
-            retune(&m2);
-            render_panel(&m2);
-            return;
-        }
-        if let Some(r) = closest(&e, "[data-play]") {
-            if let Some(i) = data(&r, "play").and_then(|v| v.parse::<usize>().ok()).filter(|i| *i < m2.tracks.len()) {
-                jump_to(&m2, i, true);
-            }
-            return;
-        }
-        if closest(&e, ".nxm-hide").is_some() {
-            if let Some(i) = m2.current.get() {
-                let tid = m2.tracks[i].id;
-                m2.hidden.borrow_mut().push(tid);
-                store_set("nyx.music.hidden", &json!(*m2.hidden.borrow()).to_string());
-                if signed_in() {
-                    spawn(async move {
-                        let _ = post("/api/me/music/hidden", json!({ "track_id": tid, "hidden": true })).await;
-                    });
-                }
-                toast_kind("Won't play that one for you again.", "good");
-                skip(&m2);
-            }
         }
     });
     let m2 = m.clone();
@@ -724,15 +727,8 @@ fn wire_panel(m: &Rc<M>) {
     on(&m.panel, "change", move |e| {
         let Some(t) = e.target() else { return };
         if let Some(cb) = t.dyn_ref::<web_sys::HtmlInputElement>().filter(|c| c.type_() == "checkbox") {
-            let on_ = cb.checked();
-            match cb.get_attribute("data-pref").as_deref() {
-                Some("crossfade") => m2.prefs.borrow_mut().crossfade = on_,
-                Some("radio") => {
-                    m2.prefs.borrow_mut().radio = on_;
-                    retune(&m2);
-                    heartbeat(&m2);
-                }
-                _ => {}
+            if cb.get_attribute("data-pref").as_deref() == Some("crossfade") {
+                m2.prefs.borrow_mut().crossfade = cb.checked();
             }
             save_prefs(&m2);
             render_panel(&m2);
@@ -748,7 +744,7 @@ fn wire_panel(m: &Rc<M>) {
 }
 
 // ---- start ------------------------------------------------------------------------------------------------
-fn meta_to_track(t: &Value) -> Track {
+fn to_track(t: &Value) -> Track {
     Track {
         id: id(t, "id"),
         duration: n(t, "duration"),
@@ -772,50 +768,54 @@ pub async fn start() {
     if STARTED.with(|s| s.replace(true)) {
         return;
     }
-    let Ok(d) = get("/api/background-music").await else { return };
-    let meta = arr(&d["tracks"]);
-    if meta.is_empty() {
+    let t0 = now_ms();
+    let Ok(d) = get("/api/background-music/now").await else { return };
+    if id(&d, "track_count") == 0 {
         return;
     }
     let (Ok(a), Ok(b)) = (HtmlAudioElement::new(), HtmlAudioElement::new()) else { return };
     for x in [&a, &b] {
         x.set_preload("auto");
     }
-    let tracks: Vec<Track> = meta.iter().map(meta_to_track).collect();
-    // Settings: the account's, else this browser's; hidden likewise.
+    // Settings: the account's, else this browser's.
     let local: Value = store_get("nyx.music.prefs").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_else(|| json!({ "muted": store_get("nyx.player.music.muted").as_deref() == Some("true") }));
-    let prefs = if d["prefs"].is_object() { Prefs::from(&d["prefs"]) } else { Prefs::from(&local) };
-    let mut hidden: Vec<i64> = arr(&d["hidden"]).iter().filter_map(Value::as_i64).collect();
-    if !signed_in() {
-        hidden = store_get("nyx.music.hidden").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
-    }
+    let prefs = if signed_in() {
+        match get("/api/me/music").await {
+            Ok(p) if p["prefs"].is_object() => Prefs::from(&p["prefs"]),
+            _ => Prefs::from(&local),
+        }
+    } else {
+        Prefs::from(&local)
+    };
     let btn = make("button", "nyx-music");
-    let _ = btn.set_attribute("aria-label", "Background music");
+    let _ = btn.set_attribute("aria-label", "Nyxframe Radio");
     let panel = make("div", "nx-panel");
     let _ = panel.set_attribute("role", "dialog");
-    let _ = panel.set_attribute("aria-label", "Background music");
+    let _ = panel.set_attribute("aria-label", "Nyxframe Radio");
     if let Some(body) = doc().body() {
         let _ = body.append_child(&btn);
         let _ = body.append_child(&panel);
     }
     let m = Rc::new(M {
-        queue: RefCell::new(MusicQueue::new(tracks.len(), (now_ms() as u64) % 2_147_483_647)),
-        meta,
-        tracks,
-        stations: arr(&d["stations"]),
-        hidden: RefCell::new(hidden),
         prefs: RefCell::new(prefs),
         decks: [a, b],
         front: Cell::new(0),
-        current: Cell::new(None),
-        history: RefCell::new(Vec::new()),
+        cur: RefCell::new(None),
+        next: RefCell::new(Vec::new()),
+        recent: RefCell::new(Vec::new()),
+        station_name: RefCell::new(String::new()),
+        can_control: Cell::new(false),
+        track_count: Cell::new(0),
+        skew: Cell::new(0.0),
+        synced_at: Cell::new(0.0),
+        syncing: Cell::new(false),
         btn,
         panel,
         ducked: Cell::new(false),
         fade_timer: Cell::new(0),
         xfading: Cell::new(false),
         waiting: Cell::new(false),
-        announced: Cell::new(None),
+        announced: Cell::new(0),
         hidden_since: Cell::new(0.0),
         paused_hidden: Cell::new(false),
         sleep_at: Cell::new(0.0),
@@ -825,18 +825,7 @@ pub async fn start() {
         beat: RefCell::new(None),
     });
     keep(|| wire(&m));
-    // Continue where the last full page load left off, else start fresh.
-    let saved: Value = win().session_storage().ok().flatten().and_then(|s| s.get_item("nyx.music.now").ok().flatten()).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
-    let at = m.tracks.iter().position(|t| saved["id"].as_i64() == Some(t.id));
-    if m.prefs.borrow().radio {
-        retune(&m);
-    } else if let Some(i) = at.filter(|i| allowed(&m).contains(i)) {
-        m.announced.set(Some(i));
-        m.queue.borrow_mut().start_at(i);
-        play(&m, i, saved["t"].as_f64().unwrap_or(0.0));
-    } else if let Some(i) = pick_next(&m) {
-        play(&m, i, 0.0);
-    }
+    apply_air(&m, &d, t0);
     paint(&m);
 }
 
@@ -854,26 +843,17 @@ fn wire(m: &Rc<M>) {
                 announce(&m2);
             }
         });
-        // A track that won't load: on to the next.
-        let m2 = m.clone();
-        let d2 = d.clone();
-        on(d, "error", move |_| {
-            if JsValue::from(d2.clone()) == JsValue::from(deck(&m2).clone()) {
-                let m3 = m2.clone();
-                after_keep(1500, move || skip(&m3));
-            }
-        });
-        // Ended without reaching the crossfade point (unknown length).
-        let m2 = m.clone();
-        let d2 = d.clone();
-        on(d, "ended", move |_| {
-            if JsValue::from(d2.clone()) == JsValue::from(deck(&m2).clone()) && !m2.xfading.get() {
-                if let Some(i) = m2.current.get() {
-                    event(&m2, i, "complete");
+        // A track that won't load or ends early: ask the broadcast again.
+        for ev in ["error", "ended"] {
+            let m2 = m.clone();
+            let d2 = d.clone();
+            on(d, ev, move |_| {
+                if JsValue::from(d2.clone()) == JsValue::from(deck(&m2).clone()) && !m2.xfading.get() {
+                    let m3 = m2.clone();
+                    after_keep(1500, move || sync(&m3));
                 }
-                crossfade_next(&m2);
-            }
-        });
+            });
+        }
     }
     // The button opens the panel; the panel holds the controls.
     let m2 = m.clone();
@@ -883,6 +863,7 @@ fn wire(m: &Rc<M>) {
         class(&m2.panel, "open", open);
         if open {
             render_panel(&m2);
+            sync(&m2);
         }
     });
     wire_panel(m);
@@ -912,47 +893,46 @@ fn wire(m: &Rc<M>) {
     }
     let m2 = m.clone();
     every(500, move || tick(&m2));
+    // In step with the broadcast (and counted as listening) every 30 s.
     let m2 = m.clone();
-    every(60_000, move || heartbeat(&m2));
-    let m2 = m.clone();
-    every(5_000, move || remember(&m2));
-    let m2 = m.clone();
-    on(&win(), "pagehide", move |_| remember(&m2));
-    after(4_000, {
-        let m2 = m.clone();
-        move || heartbeat(&m2)
+    every(30_000, move || {
+        if !m2.prefs.borrow().muted && !document_hidden() {
+            sync(&m2);
+        }
     });
 }
 
 /// "Now playing" card for the current track (once per track, never while
-/// muted), with Skip and Mute.
+/// muted), with Mute (and Skip for the site owner).
 fn announce(m: &Rc<M>) {
-    let Some(i) = m.current.get() else { return };
-    if m.prefs.borrow().muted || m.announced.get() == Some(i) {
+    let Some(c) = m.cur.borrow().clone() else { return };
+    if m.prefs.borrow().muted || m.announced.get() == c.id() {
         return;
     }
-    m.announced.set(Some(i));
-    let t = &m.meta[i];
+    m.announced.set(c.id());
+    let t = &c.info;
     let title = s(t, "title").to_string();
     let artist = s(t, "artist").to_string();
     let art = match t["art_url"].as_str() {
         Some(u) => format!(r#"<img src="{}" alt="">"#, esc(u)),
         None => crate::notify::track_art(&title),
     };
-    let (skip_m, mute_m) = (m.clone(), m.clone());
+    let mute_m = m.clone();
+    let mut actions: Vec<(String, Rc<dyn Fn()>)> = Vec::new();
+    if m.can_control.get() {
+        let skip_m = m.clone();
+        actions.push(("Skip for everyone".into(), Rc::new(move || skip(&skip_m)) as Rc<dyn Fn()>));
+    }
+    actions.push(("Mute".into(), Rc::new(move || set_muted(&mute_m, true))));
+    let station = m.station_name.borrow().clone();
     crate::notify::pop(crate::notify::Pop {
         art,
-        kicker: if m.prefs.borrow().radio { "Radio · now playing".into() } else { "Now playing".into() },
+        kicker: "Nyxframe Radio · live".into(),
         title: if title.is_empty() { "Background music".into() } else { title },
-        body: if artist.is_empty() { format!("Nyxframe background music · {}", station_label(m)) } else { format!("{artist} · {}", station_label(m)) },
-        actions: vec![("Skip".into(), Rc::new(move || skip(&skip_m)) as Rc<dyn Fn()>), ("Mute".into(), Rc::new(move || set_muted(&mute_m, true)))],
+        body: if artist.is_empty() { station } else { format!("{artist} · {station}") },
+        actions,
         key: Some("music".into()),
         ms: 6000,
         ..Default::default()
     });
-}
-
-fn station_label(m: &M) -> String {
-    let st = station(m);
-    m.stations.iter().find(|s| s["slug"].as_str() == Some(st.as_str())).and_then(|s| s["name"].as_str().map(str::to_string)).unwrap_or_else(|| "Everything".into())
 }

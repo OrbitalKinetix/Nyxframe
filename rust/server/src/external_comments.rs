@@ -117,13 +117,7 @@ async fn fetch_youtube(video_id: &str) -> Result<Fetched, String> {
     // Signed-in cookies (Netscape cookies.txt) get age-restricted videos.
     // yt-dlp writes the jar back when it exits, so it gets a private copy
     // and the shared file is never changed.
-    let cookies = match std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| !p.trim().is_empty()) {
-        Some(src) => {
-            let copy = std::env::temp_dir().join(format!("nyx-yt-cookies-{}.txt", rand::random_range(100000..999999)));
-            tokio::fs::copy(src.trim(), &copy).await.ok().map(|_| copy)
-        }
-        None => None,
-    };
+    let cookies = crate::ytdlp::private_copy("yt").await;
     let mut cmd = tokio::process::Command::new("yt-dlp");
     // --ignore-no-formats-error: we only want metadata, and signed-in or
     // age-restricted pages often list no playable formats.
@@ -291,23 +285,7 @@ fn retry_delay(attempts: i64) -> i64 {
 /// Background job: import posts with a YouTube source that have none yet,
 /// and refresh old imports, one at a time.
 pub async fn sweep(app: AppRef) -> Option<Value> {
-    // YouTube changes often; keep yt-dlp current (at most daily).
-    static LAST_UPDATE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    let due = LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed() > Duration::from_secs(86_400));
-    if due {
-        *LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
-        // The image installs yt-dlp with pip (plugins need it), where -U can't update.
-        let mut up = if std::path::Path::new("/opt/ytdlp/bin/pip").exists() {
-            let mut c = tokio::process::Command::new("/opt/ytdlp/bin/pip");
-            c.args(["install", "--no-cache-dir", "-q", "-U", "yt-dlp[default]", "bgutil-ytdlp-pot-provider"]);
-            c
-        } else {
-            let mut c = tokio::process::Command::new("yt-dlp");
-            c.arg("-U");
-            c
-        };
-        let _ = tokio::time::timeout(Duration::from_secs(300), up.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()).await;
-    }
+    // yt-dlp itself is kept on the newest nightly by `ytdlp::sweep`.
     let rows = app
         .db
         .all("SELECT id, youtube_video_id FROM media_items WHERE youtube_video_id IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 500", &[])

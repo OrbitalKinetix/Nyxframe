@@ -1,5 +1,51 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-08 — replace image, yt-dlp nightly, YouTube cookies tab, site radio, video wipe
+
+Owner asked: replace a post's image (upscaled copy), yt-dlp nightly + auto-updater, an admin tab to replace
+invalidated YouTube cookies, delete all videos and re-import from every saved playlist (archived too) except
+MODDED WARFARE (deleted), and background music as ONE site-wide broadcast.
+
+### Done
+- [x] `server/src/replace.rs`: `POST /api/media/{id}/replace` (streamed multipart, images only, uploader or site owner;
+      quota counts only growth; new sha/dims/phash/dhash/colour; palette + CLIP embedding forgotten; thumb/preview/
+      watermark/original caches dropped; old file deleted when unused; edit history `image` entry). Tests: 3.
+- [x] `server/src/ytdlp.rs`: `ytdlp_update` job every 20 min (GitHub nightly tag → PyPI `<y>.<m>.<d>.<hms>.dev0`, pinned
+      `pip install "yt-dlp[default]==<v>"` so deps stay stable; failed version retried after 2 h; status in
+      `<uploads>/_ytdlp_status.json`). Old daily `pip -U` in `external_comments::sweep` removed. Dockerfile installs
+      the newest nightly (`pip index versions --pre`).
+- [x] Site cookies: `<uploads>/_secrets/yt-cookies.txt` (0600) wins over the shared read-only `GALLERY_YTDLP_COOKIES`;
+      every yt-dlp caller goes through `ytdlp::cookies_path()/private_copy()`. Admin > YouTube (`/api/admin/youtube*`):
+      paste/upload cookies.txt or extension JSON (converted), checked (youtube.com sign-in cookies, not expired),
+      tested against Watch Later before saving (422 keeps the old ones), Test now, back-to-shared, yt-dlp status +
+      Check/Update now. `youtube_cookie_check` job every 6 h; playlist downloads report rotated cookies. Tests: 5.
+- [x] `server/src/broadcast.rs` + `player/src/music.rs` `OnAir`: one site radio. Lazy schedule (no task), slot =
+      length − crossfade, saved in `<music>/_on_air.json`, catalog cached 30 s and dropped on admin edits.
+      `GET /api/background-music/now`, `listen` answers with it, `POST /api/admin/background-music/air`
+      (skip / play_now / play_next / station). Night station by site time: compose sets `TZ=America/Chicago`.
+- [x] Playlist cap (25 active) no longer applies to the site owner.
+- [x] Video wipe (2026-12-08, owner chose "keep the 56 direct uploads"): every video with a YouTube id deleted
+      (rows + originals + caches), MODDED WARFARE import deleted, all 56 remaining playlists un-archived and every
+      item re-queued as pending. Script kept in the session scratchpad only (one-off).
+
+- [x] Squeeze (`server/src/squeeze.rs`, job `squeeze` every 10 min): imported YouTube originals re-encoded once
+      with h264_vaapi at 65% of their video bitrate (`-fps_mode passthrough`, keyframe per segment, audio copied),
+      kept only when ≤85% of the size and SSIM ≥ 0.975 over three 6 s windows (GPU-decoded, matched by time:
+      frame numbers differ between the files). Results in table `media_squeeze` (created by the job). Sample
+      2026-12-08: 262 MB → 176 MB (−33%), SSIM 0.985. Direct uploads untouched. `GALLERY_SQUEEZE=0` off,
+      `GALLERY_SQUEEZE_RATIO`, `GALLERY_SQUEEZE_MIN_SSIM`.
+- [x] Apple 1080p HEVC rung removed: Mesa hevc_vaapi + FFmpeg 6.1 code 1080-line keyframes as 1088 lines with
+      no crop (sample entry says 1080). HEVC rungs now need both sides in multiples of 16 (`hevc_dims_ok`).
+      Alpine 3.22 (Mesa 25.1) has the same bug; alpine:edge (FFmpeg 9.1) wrote a corrupt stream.
+
+### Open
+- [ ] HEVC originals (~20% smaller again at the same SSIM) once the encoder headers are right; needs HEVC in
+      `nyxframe_player::transmux`, an fMP4 "original" copy and CODECS filtering in the web player.
+- [ ] Watch the re-import (Admin > Playlists): ~1,300 videos at 4 per pass; check FASTSSD / pgstore free space daily.
+- [ ] First `ytdlp_update` runs: Admin > YouTube should show the newest nightly installed.
+- [ ] Owner: paste fresh cookies in Admin > YouTube (currently still the shared music-bot file).
+- [ ] `music_prefs.station/radio` and `music_hidden` are unused now (kept for old app builds); drop later.
+
 ## 2026-12-07 — 15 watching features + watching/browsing improvements (owner: "I like all of them! … stability and server responsiveness, not much memory or cpu")
 
 Code: `server/src/watch/` (one module per feature, `mod.rs` documents them), web `web/src/watchx.rs`

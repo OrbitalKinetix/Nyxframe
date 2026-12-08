@@ -1,5 +1,9 @@
 # Nyxframe Apple TV app — to do
 
+## 2026-12-08 — site radio
+- [x] Account > Music: "Nyxframe Radio", stations only for the owner, Skip for Everyone (owner), no previous /
+      radio mode / never-play.
+
 The full history is in `../TODO.md` (iOS + tvOS). This folder: the TV's SwiftUI views (`Sources/`) and its assets.
 Logic lives in the Rust core (`rust/core/src/tv.rs`, `nocturne.rs`, `player.rs`).
 

@@ -291,10 +291,12 @@ private struct MusicSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
-            TVAccountHeader(index: 1, kicker: "SOUNDTRACK", title: "Background music",
-                            note: "Plays around the clock, fades out when a video starts and back in when it ends. Play/Pause on the remote turns it on or off while browsing.")
+            TVAccountHeader(index: 1, kicker: "SOUNDTRACK", title: "Nyxframe Radio",
+                            note: "One soundtrack for the whole site: every device hears the same song at the same moment. It fades out when a video starts and back in when it ends. Play/Pause on the remote turns it on or off while browsing.")
             TVMusicDeck(music: music.music, owner: music)
-            TVMusicStations(music: music.music)
+            if music.music.now?.canSkip == true {
+                TVMusicStations(music: music.music)
+            }
             TVMusicSwitches(music: music.music)
             TVMusicRecent(music: music.music)
         }
@@ -349,14 +351,14 @@ private struct TVMusicDeck: View {
                 }
                 // Transport: one row, fixed labels, never squeezed.
                 HStack(spacing: 22) {
-                    Button { music.previous() } label: { Image(systemName: "backward.fill") }
-                        .disabled(!on || (now?.trackCount ?? 0) < 2)
                     Button { owner.toggle() } label: {
                         Label(on ? "Music On" : "Music Off", systemImage: on ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     }
                     .tint(on ? TVTheme.accent : nil)
-                    Button { owner.skip() } label: { Image(systemName: "forward.fill") }
-                        .disabled(!on || owner.trackCount < 2)
+                    if now?.canSkip == true {
+                        Button { owner.skip() } label: { Label("Skip for Everyone", systemImage: "forward.fill") }
+                            .disabled(owner.trackCount < 2)
+                    }
                 }
                 .fixedSize()
                 volume(on: on)
@@ -374,7 +376,7 @@ private struct TVMusicDeck: View {
         guard let now else { return "TUNING IN" }
         if now.silencedForVideo { return "PAUSED FOR A VIDEO" }
         let station = now.stationName.isEmpty ? "" : " · \(now.stationName.uppercased())"
-        return now.radio ? "RADIO · \(max(1, now.listening)) LISTENING\(station)" : "NOW PLAYING\(station)"
+        return "LIVE · \(max(1, now.listening)) LISTENING\(station)"
     }
 
     private func art(_ track: MusicTrackInfo?) -> some View {
@@ -439,7 +441,7 @@ private struct TVMusicStations: View {
     }
 
     private func card(_ slug: String, _ name: String, _ note: String, _ hex: String) -> some View {
-        let on = music.prefs.station == slug
+        let on = music.now?.station == slug
         let tint = Color(hex: hex.isEmpty ? "#8b5cff" : hex)
         return Button { music.setStation(slug) } label: {
             VStack(alignment: .leading, spacing: 10) {
@@ -459,7 +461,7 @@ private struct TVMusicStations: View {
     }
 }
 
-/// Crossfade, radio mode, never-play-this and the sleep timer.
+/// Crossfade and the sleep timer (the listener's own; the broadcast is shared).
 private struct TVMusicSwitches: View {
     @ObservedObject var music: NyxMusic
     @State private var chosenSleep = 0
@@ -468,9 +470,6 @@ private struct TVMusicSwitches: View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 24) {
                 toggle("Crossfade", "wave.3.right", music.prefs.crossfade) { music.setCrossfade(!music.prefs.crossfade) }
-                toggle("Radio mode", "dot.radiowaves.left.and.right", music.prefs.radio) { music.setRadio(!music.prefs.radio) }
-                Button { music.hideCurrent() } label: { Label("Never Play This", systemImage: "hand.thumbsdown") }
-                    .disabled(music.now?.track == nil)
             }
             .fixedSize()
             .focusSection()

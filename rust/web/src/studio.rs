@@ -122,6 +122,13 @@ fn open_editor(st: &Rc<S>, m: Value) {
     for e in qall_in(f, ".video-only") {
         set_hidden(&e, !video);
     }
+    for e in qall_in(f, ".image-only") {
+        set_hidden(&e, video);
+    }
+    if let Some(n) = q("#edit-replace-note") {
+        let (w, h) = (m["image_width"].as_i64().unwrap_or(0), m["image_height"].as_i64().unwrap_or(0));
+        text(&n, &if w > 0 && h > 0 { format!("Now {w}×{h}") } else { String::new() });
+    }
     if video {
         let (mid, f2) = (id(&m, "id"), f.clone());
         spawn(async move {
@@ -365,6 +372,49 @@ pub fn start() {
                     let _ = t.set_attribute("src", u);
                 }
                 toast_kind("Thumbnail updated.", "good");
+                Ok(())
+            });
+        });
+    }
+    // Replace the picture itself (an upscaled copy): same post, new file.
+    if let Some(rf) = q("#edit-replace-file").and_then(|f| f.dyn_into::<web_sys::HtmlInputElement>().ok()) {
+        let (st2, rf2) = (st.clone(), rf.clone());
+        on(&rf, "change", move |_| {
+            let (Some(file), Some(m)) = (rf2.files().and_then(|l| l.get(0)), st2.editing.borrow().clone()) else { return };
+            let (st3, rf3) = (st2.clone(), rf2.clone());
+            guard(async move {
+                if let Some(n) = q("#edit-replace-note") {
+                    text(&n, "Uploading…");
+                }
+                let fd = web_sys::FormData::new().map_err(|_| ApiErr::from("form"))?;
+                let _ = fd.append_with_blob_and_filename("file", &file, &file.name());
+                let r = post_form(&format!("/api/media/{}/replace", id(&m, "id")), fd).await;
+                rf3.set_value("");
+                let d = match r {
+                    Ok(d) => d,
+                    Err(e) => {
+                        if let Some(n) = q("#edit-replace-note") {
+                            text(&n, "");
+                        }
+                        return Err(e);
+                    }
+                };
+                let fresh = &d["media"];
+                if let (Some(t), Some(u)) = (q("#edit-thumb"), fresh["thumb_url"].as_str()) {
+                    let _ = t.set_attribute("src", u);
+                }
+                let (w, h) = (fresh["image_width"].as_i64().unwrap_or(0), fresh["image_height"].as_i64().unwrap_or(0));
+                if let Some(n) = q("#edit-replace-note") {
+                    text(&n, &if w > 0 && h > 0 { format!("Now {w}×{h}") } else { String::new() });
+                }
+                if let Some(cur) = st3.editing.borrow_mut().as_mut() {
+                    for k in ["thumb_url", "preview_url", "file_url", "image_width", "image_height", "file_size"] {
+                        if !fresh[k].is_null() {
+                            cur[k] = fresh[k].clone();
+                        }
+                    }
+                }
+                toast_kind(&if w > 0 && h > 0 { format!("Image replaced ({w}×{h}).") } else { "Image replaced.".into() }, "good");
                 Ok(())
             });
         });

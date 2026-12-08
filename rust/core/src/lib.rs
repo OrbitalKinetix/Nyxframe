@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 
 mod admin;
 mod community;
+mod edit;
 mod signin;
 mod forms;
 mod nocturne;

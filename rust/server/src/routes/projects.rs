@@ -202,12 +202,13 @@ SMARTER WATCHING\n\
 • Profiles for everyone in the house, including kids profiles and PIN locks\n\n\
 CREATE\n\
 • Upload up to 20 photos and videos at once from Photos or Files, with optional AI fill-in for titles and categories\n\
-• Schedule posts and manage everything in Studio\n\
+• Schedule posts and manage everything in Studio, and replace a picture with a better copy (like an upscaled one) without losing its likes and comments\n\
 • Upload progress as a Live Activity\n\n\
 CONNECT\n\
 • Like, react, comment and reply; follow creators and add friends\n\
 • Inbox with activity and messages, collections, and your year in review\n\
-• Home Screen widgets\n\n\
+• Home Screen widgets\n\
+• Nyxframe Radio: one soundtrack for the whole site, the same song on every device at the same moment\n\n\
 Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.\n\nSign in with a passkey (Face ID / Touch ID) as well as a password; it's also the way back in if you forget the password.\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "7C5CFF", None),
@@ -230,25 +231,33 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
 • Night Gallery: the collection as an ambient picture frame, with the clock and moon phase\n\
 • Slideshow mode for photos and art\n\
 • Inbox and account screens\n\
-• Ambient background music that fades out for videos\n\n\
+• Nyxframe Radio: the site's one soundtrack, the same song as every other device, fading out for videos\n\n\
 Sign in by scanning a code with your phone, or with your Nyxframe username and password.\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, on the home screen: see who's online and scan the QR code with your phone to join",
      "7C5CFF", None),
     ("pixelboost-ios", "PixelBoost", "AI photo upscaler and full photo editor, all on-device.",
-     "PixelBoost upscales photos 2x to 8x with its own neural-network engine, written in Rust from the ground up. No Core ML and no cloud required: it runs on your iPhone's CPU or GPU, and your photos never leave the phone unless you choose PixelBoost Cloud.\n\n\
+     "PixelBoost upscales photos 2x to 8x with its own neural-network engine, written in Rust from the ground up. No Core ML and no cloud: it runs on your iPhone's CPU or GPU, and your photos never leave the phone.\n\n\
 UPSCALE\n\
 • Six Real-ESRGAN-family networks, with Auto picking photo or drawn-art models for each image\n\
 • Smart settings read noise, JPEG damage and sharpness and choose quality, clarity and detail for you\n\
 • Natural clarity keeps the AI's crisp edges but restores the original colours, without halos or outlines\n\
 • Standard, High or Max quality, transparency kept, live tile preview while it works\n\
-• Custom GPU engine (Metal) with automatic fallback to the CPU\n\n\
+• Custom GPU engine (Metal) with automatic fallback to the CPU\n\
+• Zoom & Enhance any part of a photo up to 16x, Fit to a size for Instagram, YouTube, wallpapers and prints, and Merge shots from a burst or Live Photo\n\
+• Text mode for screenshots and scans, resume after interruptions, and an Auto that learns your taste\n\n\
+RESTORE\n\
+• Unblur, Face Refine and JPEG Restore networks (optional downloads, all on-device)\n\
+• Old Photo: finds scratches, dust and creases and repairs fading\n\
+• Tap to Erase people and objects\n\n\
 EDIT\n\
 • 12 presets, 13 Looks and .cube LUTs; save your own and copy edits between photos\n\
 • Light, colour, curves, HSL mixer and colour-grading wheels\n\
 • Brush, gradient and radial masks; heal, clone, skin smoothing and denoise\n\
 • Crop, straighten and perspective; portrait, lens, tilt-shift and motion blur\n\
 • Text, drawing, stickers, blend modes, frames and cutouts\n\
-• Pixel Art engine: 9 styles and 7 palettes with shading, outlines and sparkles\n\n\
+• Cutouts with new backgrounds, matched lighting, shadows and sticker outlines\n\
+• Share any preset as a link, QR code or file; Shortcuts actions; HDR photos keep their glow\n\
+• Pixel Art engine: 9 styles and 7 palettes with shading, outlines and sparkles, plus pixel-perfect scaling, sprite sheets and a pixel editor\n\n\
 • Replace the original in your library or export JPEG, PNG, WebP or 16-bit TIFF\n\
 • Share extension and Home Screen widgets\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",

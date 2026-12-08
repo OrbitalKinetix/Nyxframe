@@ -232,8 +232,9 @@ final class NyxMusic: ObservableObject {
                 center.nextTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skip() }; return .success },
                 center.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.previous() }; return .success },
             ]
-            center.nextTrackCommand.isEnabled = true
-            center.previousTrackCommand.isEnabled = true
+            // One broadcast: only the site owner can skip (for everyone); no going back.
+            center.nextTrackCommand.isEnabled = now?.canSkip == true
+            center.previousTrackCommand.isEnabled = false
             if let t = now?.track { updateNowPlayingInfo(t) }
         } else if !active && !remoteTargets.isEmpty {
             let cmds = [center.playCommand, center.pauseCommand, center.nextTrackCommand, center.previousTrackCommand]

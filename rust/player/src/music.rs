@@ -216,6 +216,162 @@ pub fn radio_position(tracks: &[Track], allowed: &[usize], station: &str, now_se
     Some((order[0], 0.0))
 }
 
+// ---- site radio (2026-12-08): one broadcast for every listener -----------------------------------------
+//
+// The server keeps what is on the air (`OnAir`): the current track, when it
+// started, what comes next. Every listener (website, iPhone, Apple TV) asks
+// for it and plays the same track at the same moment, so the site has one
+// soundtrack. Listeners only choose their own volume / mute / crossfade.
+
+/// How long a track holds the air: with the crossfade, the next track starts
+/// `CROSSFADE_SECONDS` before this one ends (short tracks play whole).
+pub fn air_slot(t: &Track) -> f64 {
+    let len = t.length();
+    if len <= 0.0 {
+        0.0
+    } else if len > CROSSFADE_SECONDS * 3.0 {
+        len - CROSSFADE_SECONDS
+    } else {
+        len
+    }
+}
+
+/// Seconds into the track's playing part a listener should be at, given
+/// when it went on the air (both in ms on the server's clock).
+pub fn air_position(started_ms: i64, now_ms: i64) -> f64 {
+    ((now_ms - started_ms) as f64 / 1000.0).max(0.0)
+}
+
+/// How far a listener may drift from the broadcast before being moved back
+/// in step (seconds).
+pub const AIR_DRIFT_SECONDS: f64 = 3.0;
+
+/// After this long with nothing advancing it (server down), the schedule
+/// starts fresh instead of replaying the hours it missed.
+const AIR_STALE_MS: i64 = 6 * 3600 * 1000;
+
+/// What's on the air, kept by the server.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OnAir {
+    pub current: Option<i64>,
+    /// When `current` went on the air (unix ms).
+    pub started_ms: i64,
+    /// Coming up, in order (admin picks first, then a shuffle).
+    pub upcoming: Vec<i64>,
+    /// Played, newest last (at most 20).
+    pub recent: Vec<i64>,
+    pub seed: u64,
+}
+
+impl OnAir {
+    fn rand(&mut self) -> u64 {
+        if self.seed == 0 {
+            self.seed = 0x9E37_79B9_7F4A_7C15;
+        }
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        self.seed
+    }
+
+    /// The next track: the queue's first one that can still play, else a
+    /// fresh shuffle of `allowed` that doesn't start with what just played.
+    fn pop(&mut self, slot: &dyn Fn(i64) -> f64, allowed: &[i64]) -> Option<i64> {
+        self.upcoming.retain(|id| slot(*id) > 0.0);
+        if self.upcoming.is_empty() {
+            let mut order: Vec<i64> = allowed.iter().copied().filter(|id| slot(*id) > 0.0).collect();
+            order.sort_unstable();
+            order.dedup();
+            for i in (1..order.len()).rev() {
+                let j = (self.rand() % (i as u64 + 1)) as usize;
+                order.swap(i, j);
+            }
+            if order.len() > 1 && order.first() == self.current.as_ref() {
+                let last = order.len() - 1;
+                order.swap(0, last);
+            }
+            self.upcoming = order;
+        }
+        if self.upcoming.is_empty() { None } else { Some(self.upcoming.remove(0)) }
+    }
+
+    fn put_on(&mut self, next: Option<i64>, at_ms: i64) {
+        if let Some(c) = self.current {
+            self.recent.push(c);
+            if self.recent.len() > 20 {
+                self.recent.remove(0);
+            }
+        }
+        self.current = next;
+        self.started_ms = at_ms;
+    }
+
+    /// Brings the schedule up to `now_ms`. `slot(id)` is a track's air time
+    /// in seconds (0 = can't play: gone or disabled); `allowed` are the
+    /// tracks the station may shuffle in. Returns true when it changed.
+    pub fn advance(&mut self, slot: &dyn Fn(i64) -> f64, allowed: &[i64], now_ms: i64) -> bool {
+        let before = (self.current, self.started_ms, self.upcoming.len());
+        if self.current.is_some_and(|c| slot(c) <= 0.0) || now_ms - self.started_ms > AIR_STALE_MS || self.started_ms > now_ms + 60_000 {
+            let n = self.pop(slot, allowed);
+            self.put_on(n, now_ms);
+        }
+        if self.current.is_none() {
+            let n = self.pop(slot, allowed);
+            self.put_on(n, now_ms);
+        }
+        let mut guard = 0;
+        while let Some(c) = self.current {
+            let ends = self.started_ms + (slot(c) * 1000.0) as i64;
+            if now_ms < ends || guard > 2000 {
+                break;
+            }
+            guard += 1;
+            let n = self.pop(slot, allowed);
+            self.put_on(n, ends);
+        }
+        // Keep a couple of tracks known ahead so listeners can show Up next.
+        if self.upcoming.len() < 3 {
+            let cur = self.current;
+            let mut more: Vec<i64> = allowed.iter().copied().filter(|id| slot(*id) > 0.0 && Some(*id) != cur && !self.upcoming.contains(id)).collect();
+            more.sort_unstable();
+            for i in (1..more.len()).rev() {
+                let j = (self.rand() % (i as u64 + 1)) as usize;
+                more.swap(i, j);
+            }
+            self.upcoming.extend(more);
+        }
+        before != (self.current, self.started_ms, self.upcoming.len())
+    }
+
+    /// When the current track hands over to the next (ms), if known.
+    pub fn ends_ms(&self, slot: &dyn Fn(i64) -> f64) -> Option<i64> {
+        self.current.map(|c| self.started_ms + (slot(c) * 1000.0) as i64)
+    }
+
+    /// Admin: the next track now.
+    pub fn skip(&mut self, slot: &dyn Fn(i64) -> f64, allowed: &[i64], now_ms: i64) {
+        let n = self.pop(slot, allowed);
+        self.put_on(n, now_ms);
+    }
+
+    /// Admin: play `id` right now.
+    pub fn play_now(&mut self, id: i64, now_ms: i64) {
+        self.upcoming.retain(|x| *x != id);
+        self.put_on(Some(id), now_ms);
+    }
+
+    /// Admin: `id` goes next.
+    pub fn play_next(&mut self, id: i64) {
+        self.upcoming.retain(|x| *x != id);
+        self.upcoming.insert(0, id);
+    }
+
+    /// The station changed: the shuffle is rebuilt (the playing track finishes).
+    pub fn reshuffle(&mut self) {
+        self.upcoming.clear();
+    }
+}
+
 /// Sleep timer: the volume factor `left` seconds before it ends (fades
 /// over the last 60 s; 0 means stop).
 pub fn sleep_factor(left: f64) -> f64 {
@@ -283,6 +439,66 @@ mod tests {
         assert!((o - i).abs() < 1e-9 && (o * o + i * i - 1.0).abs() < 1e-9);
         assert!((track_volume(0.35, 1.0, 0.0) - 0.35).abs() < 1e-9);
         assert!(track_volume(0.35, 0.5, -6.0) < 0.1);
+    }
+
+    #[test]
+    fn on_air_walks_the_schedule() {
+        let tr = vec![t(1, 100.0, &[]), t(2, 50.0, &[]), t(3, 80.0, &[])];
+        let slot = |id: i64| tr.iter().find(|x| x.id == id).map(air_slot).unwrap_or(0.0);
+        let all = vec![1, 2, 3];
+        let mut a = OnAir { seed: 5, ..Default::default() };
+        assert!(a.advance(&slot, &all, 1_000_000));
+        let first = a.current.unwrap();
+        assert_eq!(a.started_ms, 1_000_000);
+        assert!(a.upcoming.len() >= 2);
+        // Nothing changes inside the slot; the next track starts exactly at its end.
+        assert!(!a.advance(&slot, &all, 1_000_000 + 10_000));
+        let end = a.ends_ms(&slot).unwrap();
+        assert_eq!(end, 1_000_000 + (slot(first) * 1000.0) as i64);
+        a.advance(&slot, &all, end + 1);
+        assert_ne!(a.current, Some(first));
+        assert_eq!(a.started_ms, end);
+        assert_eq!(a.recent, vec![first]);
+        // Never the same track twice in a row, over many hand-overs.
+        let mut prev = a.current;
+        let mut t_ms = end;
+        for _ in 0..200 {
+            t_ms = a.ends_ms(&slot).unwrap();
+            a.advance(&slot, &all, t_ms);
+            assert_ne!(a.current, prev);
+            prev = a.current;
+        }
+        // A day off the air starts fresh at "now".
+        a.advance(&slot, &all, t_ms + 2 * AIR_STALE_MS);
+        assert_eq!(a.started_ms, t_ms + 2 * AIR_STALE_MS);
+    }
+
+    #[test]
+    fn on_air_admin_controls_and_removed_tracks() {
+        let tr = vec![t(1, 100.0, &[]), t(2, 50.0, &[]), t(3, 80.0, &[])];
+        let slot = |id: i64| tr.iter().find(|x| x.id == id).map(air_slot).unwrap_or(0.0);
+        let all = vec![1, 2, 3];
+        let mut a = OnAir::default();
+        a.advance(&slot, &all, 0);
+        a.play_next(3);
+        assert_eq!(a.upcoming[0], 3);
+        a.play_now(2, 5_000);
+        assert_eq!((a.current, a.started_ms), (Some(2), 5_000));
+        a.skip(&slot, &all, 6_000);
+        assert_eq!((a.current, a.started_ms), (Some(3), 6_000));
+        // The playing track was deleted: something else goes on at once.
+        let gone = |id: i64| if id == 3 { 0.0 } else { slot(id) };
+        a.advance(&gone, &[1, 2], 7_000);
+        assert!(matches!(a.current, Some(1) | Some(2)));
+        assert_eq!(a.started_ms, 7_000);
+        // Nothing playable: off the air.
+        let none = |_: i64| 0.0;
+        let mut b = OnAir::default();
+        b.advance(&none, &all, 0);
+        assert_eq!(b.current, None);
+        assert_eq!(air_slot(&t(9, 100.0, &[])), 94.0);
+        assert_eq!(air_slot(&t(9, 10.0, &[])), 10.0);
+        assert_eq!(air_position(1_000, 3_500), 2.5);
     }
 
     #[test]

@@ -797,7 +797,7 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     let hevc_ready: Vec<&str> = if apple {
         video::HEVC_RUNGS
             .into_iter()
-            .filter(|base| !info.is_some_and(|i| video::upscale_or_same(base, &i)) && video::variant_ready(&video::variant_dir(&req.app, id, &format!("{base}-hevc"), &seed)))
+            .filter(|base| info.is_some_and(|i| !video::upscale_or_same(base, &i) && video::hevc_dims_ok(base, &i)) && video::variant_ready(&video::variant_dir(&req.app, id, &format!("{base}-hevc"), &seed)))
             .collect()
     } else {
         Vec::new()
@@ -1293,7 +1293,7 @@ pub(crate) fn custom_thumb_ext(content: &[u8]) -> Result<&'static str, String> {
     }
 }
 
-fn clear_thumb_cache(app: &App, id: i64) {
+pub(crate) fn clear_thumb_cache(app: &App, id: i64) {
     let base = format!("{}/_thumb_cache", app.settings.uploads_dir);
     let prefix = format!("{id}_");
     crate::ramcache::forget_prefix(&format!("{base}/{}/{prefix}", shard(id)));
@@ -1349,7 +1349,7 @@ async fn owned_video(req: &Req) -> R<(Value, i64)> {
     Ok((user, id.unwrap()))
 }
 
-async fn media_out(req: &Req, user: &Value, id: i64) -> R<Reply> {
+pub(crate) async fn media_out(req: &Req, user: &Value, id: i64) -> R<Reply> {
     let u = uid(user);
     let mut item = fetch_by_id(req, id, Some(u)).await.ok_or_else(|| Reply::err(404, "Media not found."))?;
     let adult = req.app.viewer_adult_allowed(Some(u)).await;

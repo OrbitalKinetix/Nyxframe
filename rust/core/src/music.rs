@@ -1,6 +1,16 @@
 //! Background music for the iPhone and Apple TV apps: the whole brain in
 //! Rust, shared with the website through `nyxframe_player::music`.
 //!
+//! Since 2026-12-08 the music is ONE site radio: the server decides what is
+//! on the air (`/api/background-music/now`) and every device plays that
+//! track at that moment. The engine follows it: it measures the server's
+//! clock, hands over to the next track at the server's time (crossfaded),
+//! pulls a drifting player back in step and checks in every 30 s (the
+//! `listen` heartbeat answers with the broadcast). Listeners keep their own
+//! volume, mute, crossfade and sleep timer; the site owner can skip, play a
+//! track and change the station for everyone. Station / radio / hide /
+//! previous calls from older app screens are no-ops for everyone else.
+//!
 //! The engine decides; Swift plays. Swift owns two AVPlayers and does what
 //! [`MusicCommand`]s say (load + fade in on the idle player, fade the other
 //! out, set a volume, pause), reports position twice a second
@@ -75,6 +85,11 @@ pub struct MusicNowPlaying {
     pub recent: Vec<MusicTrackInfo>,
     pub track_count: u32,
     pub problem: Option<String>,
+    /// Always true: one broadcast for every listener.
+    pub live: bool,
+    /// The site owner: Skip / play / station change for everyone.
+    pub can_skip: bool,
+    pub up_next: Vec<MusicTrackInfo>,
 }
 
 /// What Swift should do with its two players.
@@ -127,11 +142,20 @@ struct State {
     loaded_at: f64,
     failures: u32,
     retry_at: f64,
-    heartbeat_at: f64,
     listening: u32,
     local_hour: u32,
     problem: Option<String>,
     save_gen: u64,
+    /// The broadcast: what's on the air and when it started (server secs).
+    air: Option<(i64, f64)>,
+    air_next: Vec<Value>,
+    air_recent: Vec<MusicTrackInfo>,
+    air_station: String,
+    can_control: bool,
+    /// Server clock minus this device's (seconds).
+    skew: f64,
+    sync_at: f64,
+    syncing: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -151,6 +175,31 @@ fn now() -> f64 {
 
 const REFRESH_SECONDS: f64 = 1800.0;
 const STALL_LIMIT: f64 = 20.0;
+/// Check in with the broadcast this often while playing.
+const SYNC_SECONDS: f64 = 30.0;
+
+fn info_of(t: &Value) -> MusicTrackInfo {
+    MusicTrackInfo {
+        id: t["id"].as_i64().unwrap_or(0),
+        title: t["title"].as_str().unwrap_or("").to_string(),
+        artist: t["artist"].as_str().unwrap_or("").to_string(),
+        album: t["album"].as_str().unwrap_or("").to_string(),
+        url: t["url"].as_str().unwrap_or("").to_string(),
+        art_url: t["art_url"].as_str().map(str::to_string),
+        duration: t["duration"].as_f64().unwrap_or(0.0),
+    }
+}
+
+fn track_of(t: &Value) -> Track {
+    Track {
+        id: t["id"].as_i64().unwrap_or(0),
+        duration: t["duration"].as_f64().unwrap_or(0.0),
+        trim_start: t["trim_start"].as_f64().unwrap_or(0.0),
+        trim_end: t["trim_end"].as_f64().unwrap_or(0.0),
+        volume_db: t["volume_db"].as_f64().unwrap_or(0.0),
+        stations: t["stations"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+    }
+}
 
 impl MusicEngine {
     fn send(&self, c: MusicCommand) {
@@ -167,12 +216,22 @@ impl MusicEngine {
     }
 
     fn station(st: &State) -> String {
-        let has_night = st.tracks.iter().any(|t| t.stations.iter().any(|s| s == "night"));
-        m::station_for(&st.prefs.station, st.local_hour, has_night)
+        if st.air_station.is_empty() { "all".into() } else { st.air_station.clone() }
     }
 
-    fn allowed(st: &State) -> Vec<usize> {
-        m::playable(&st.tracks, &Self::station(st), &st.hidden)
+    fn server_now(st: &State) -> f64 {
+        now() + st.skew
+    }
+
+    fn index_of(st: &State, id: i64) -> Option<usize> {
+        st.tracks.iter().position(|t| t.id == id)
+    }
+
+    /// When the track on the air hands over (server secs).
+    fn air_ends(st: &State) -> Option<f64> {
+        let (id, started) = st.air?;
+        let i = Self::index_of(st, id)?;
+        Some(started + m::air_slot(&st.tracks[i]))
     }
 
     fn volume(&self, st: &State, i: Option<usize>) -> f64 {
@@ -191,20 +250,24 @@ impl MusicEngine {
         let station = Self::station(&st);
         let name = st.stations.iter().find(|s| s.slug == station).map(|s| s.name.clone()).unwrap_or_else(|| "Everything".into());
         let cur = st.current;
+        let up_next: Vec<MusicTrackInfo> = st.air_next.iter().take(3).map(info_of).collect();
         MusicNowPlaying {
             track: cur.and_then(|i| st.meta.get(i).cloned()),
             station,
             station_name: name,
             playing: st.playing && !st.prefs.muted,
-            radio: st.prefs.radio,
+            radio: true,
             listening: st.listening,
             position: cur.map(|i| (st.position - st.tracks[i].start()).max(0.0)).unwrap_or(0.0),
             length: cur.map(|i| st.tracks[i].length()).unwrap_or(0.0),
             sleep_left_seconds: if st.sleep_at > 0.0 { (st.sleep_at - now()).max(0.0) } else { 0.0 },
             silenced_for_video: self.tv && st.video,
-            recent: st.history.iter().rev().skip(1).take(8).filter_map(|i| st.meta.get(*i).cloned()).collect(),
+            recent: st.air_recent.iter().take(8).cloned().collect(),
             track_count: st.meta.len() as u32,
             problem: st.problem.clone(),
+            live: true,
+            can_skip: st.can_control,
+            up_next,
         }
     }
 
@@ -262,38 +325,130 @@ impl MusicEngine {
         MusicCommand::Play { track: st.meta[i].clone(), start_at: st.tracks[i].start() + at.max(0.0), volume: self.volume(st, Some(i)), fade_seconds: fade }
     }
 
-    fn pick_next(st: &mut State) -> Option<usize> {
-        let allowed = Self::allowed(st);
-        if st.prefs.radio {
-            let station = Self::station(st);
-            if let Some((i, _)) = m::radio_position(&st.tracks, &allowed, &station, now() + m::CROSSFADE_SECONDS + 1.0) {
-                if Some(i) != st.current {
-                    return Some(i);
-                }
-            }
-        }
-        let q = st.queue.as_mut()?;
-        q.restrict(allowed);
-        q.next()
-    }
-
-    /// Plays whatever should play now (start, station change, radio on).
+    /// Plays what's on the air, at the live position (start, unmute,
+    /// out of step). None when muted, silenced or not known yet.
     fn retune(&self, st: &mut State) -> Option<MusicCommand> {
         if st.meta.is_empty() || st.prefs.muted || (self.tv && st.video) {
             return None;
         }
-        let allowed = Self::allowed(st);
-        if let Some(q) = st.queue.as_mut() {
-            q.restrict(allowed.clone());
+        let (id, started) = st.air?;
+        let i = Self::index_of(st, id)?;
+        let at = (Self::server_now(st) - started).max(0.0);
+        Some(self.start_track(st, i, at, 1.5))
+    }
+
+    /// Takes a `/now` (or `listen`) answer; `rtt`: the request's round trip.
+    fn apply_air(&self, st: &mut State, v: &Value, rtt: f64) -> Option<MusicCommand> {
+        if let Some(ms) = v["server_ms"].as_f64() {
+            st.skew = ms / 1000.0 + rtt / 2.0 - now();
         }
-        if st.prefs.radio {
-            let station = Self::station(st);
-            if let Some((i, at)) = m::radio_position(&st.tracks, &allowed, &station, now()) {
-                return Some(self.start_track(st, i, at, 1.5));
+        st.can_control = v["can_control"].as_bool().unwrap_or(false);
+        if let Some(l) = v["listening"].as_u64() {
+            st.listening = l as u32;
+        }
+        st.air_station = v["station"]["slug"].as_str().unwrap_or("all").to_string();
+        st.air_next = v["next"].as_array().cloned().unwrap_or_default();
+        st.air_recent = v["recent"].as_array().map(|a| a.iter().map(info_of).collect()).unwrap_or_default();
+        // Tracks the catalog doesn't know yet (just added): add them.
+        let mut known: Vec<&Value> = vec![];
+        if v["current"].is_object() {
+            known.push(&v["current"]);
+        }
+        known.extend(v["next"].as_array().into_iter().flatten());
+        for t in known {
+            let id = t["id"].as_i64().unwrap_or(0);
+            if id != 0 && Self::index_of(st, id).is_none() {
+                st.meta.push(info_of(t));
+                st.tracks.push(track_of(t));
             }
         }
-        let i = Self::pick_next(st)?;
-        Some(self.start_track(st, i, 0.0, 1.5))
+        let air = v["current"]["id"].as_i64().map(|id| (id, v["current"]["started_ms"].as_f64().unwrap_or(0.0) / 1000.0));
+        let changed = air.map(|a| (a.0, a.1 as i64)) != st.air.map(|a| (a.0, a.1 as i64));
+        st.air = air;
+        let should_play = !st.prefs.muted && !st.paused_background && !(self.tv && st.video) && !st.meta.is_empty();
+        if !should_play {
+            return None;
+        }
+        let (id, started) = air?;
+        let i = Self::index_of(st, id)?;
+        let on_player = st.current.map(|c| st.tracks[c].id);
+        let live = (Self::server_now(st) - started).max(0.0);
+        if changed && on_player == Some(id) && now() < st.crossfading_until {
+            return None; // already crossfading into it
+        }
+        if on_player != Some(id) || !st.playing {
+            return Some(self.start_track(st, i, live, 1.0));
+        }
+        // Same track: pull a drifting player back in step.
+        let here = st.position - st.tracks[i].start();
+        if now() > st.crossfading_until && (here - live).abs() > m::AIR_DRIFT_SECONDS {
+            return Some(self.start_track(st, i, live, 0.4));
+        }
+        None
+    }
+
+    /// Checks in with the broadcast (counted as listening while playing).
+    fn sync(self: &Arc<Self>) {
+        {
+            let mut st = self.st.lock().unwrap();
+            if st.syncing {
+                return;
+            }
+            st.syncing = true;
+            st.sync_at = now() + SYNC_SECONDS;
+        }
+        let me = self.clone();
+        RT.spawn(async move {
+            let t0 = now();
+            let playing = {
+                let st = me.st.lock().unwrap();
+                st.playing && !st.prefs.muted
+            };
+            let r = if playing {
+                let body = serde_json::to_vec(&json!({ "client": me.client })).ok();
+                me.core.exchange_json("POST", "/api/background-music/listen", &HashMap::new(), body).await
+            } else {
+                me.core.exchange_json("GET", "/api/background-music/now", &HashMap::new(), None).await
+            };
+            let cmd = {
+                let mut st = me.st.lock().unwrap();
+                st.syncing = false;
+                match r.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                    Some(v) => me.apply_air(&mut st, &v, now() - t0),
+                    None => {
+                        st.sync_at = now() + 10.0;
+                        None
+                    }
+                }
+            };
+            if let Some(c) = cmd {
+                me.send(c);
+            }
+            me.notify();
+        });
+    }
+
+    /// Site owner: an action on the broadcast for everyone.
+    fn control(self: &Arc<Self>, body: Value) {
+        if !self.st.lock().unwrap().can_control {
+            return;
+        }
+        let me = self.clone();
+        RT.spawn(async move {
+            let t0 = now();
+            let r = me.core.exchange_json("POST", "/api/admin/background-music/air", &HashMap::new(), serde_json::to_vec(&body).ok()).await;
+            let cmd = {
+                let mut st = me.st.lock().unwrap();
+                match r.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                    Some(v) => me.apply_air(&mut st, &v, now() - t0),
+                    None => None,
+                }
+            };
+            if let Some(c) = cmd {
+                me.send(c);
+            }
+            me.notify();
+        });
     }
 
     fn apply_catalog(&self, st: &mut State, v: &Value) {
@@ -387,12 +542,18 @@ impl MusicEngine {
         let me = self.clone();
         crate::on_rt(async move {
             let r = me.fetch().await;
+            let t0 = now();
+            let air = if r.is_ok() { me.core.exchange_json("GET", "/api/background-music/now", &HashMap::new(), None).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) } else { None };
             let cmd = {
                 let mut st = me.st.lock().unwrap();
                 match &r {
                     Ok(()) => {
                         st.failures = 0;
-                        if st.current.is_none() { me.retune(&mut st) } else { None }
+                        st.sync_at = now() + SYNC_SECONDS;
+                        match &air {
+                            Some(v) => me.apply_air(&mut st, v, now() - t0),
+                            None => None,
+                        }
                     }
                     Err(e) => {
                         st.failures += 1;
@@ -452,6 +613,10 @@ impl MusicEngine {
             }
             let should_play = st.playing && !st.prefs.muted && !st.paused_background && !(self.tv && st.video);
             if let (Some(i), true) = (st.current, should_play) {
+                // A length the catalog didn't know: the player's.
+                if st.tracks[i].duration <= 0.0 && duration.is_finite() && duration > 0.0 {
+                    st.tracks[i].duration = duration;
+                }
                 // Watchdog: a player that should move but doesn't.
                 if (position - st.last_position).abs() < 0.05 && t > st.crossfading_until {
                     st.stalled_for += 0.5;
@@ -461,30 +626,47 @@ impl MusicEngine {
                 st.last_position = position;
                 if st.stalled_for >= STALL_LIMIT {
                     st.stalled_for = 0.0;
-                    let at = (position - st.tracks[i].start()).max(0.0);
+                    let here = (position - st.tracks[i].start()).max(0.0);
+                    let at = st.air.filter(|a| a.0 == st.tracks[i].id).map(|a| (Self::server_now(&st) - a.1).max(0.0)).unwrap_or(here);
                     cmds.push(self.start_track(&mut st, i, at, 0.5));
-                } else {
-                    // Next track at the crossfade point / the end.
-                    let track = st.tracks[i].clone();
-                    let mut track = track;
-                    if track.duration <= 0.0 && duration.is_finite() && duration > 0.0 {
-                        track.duration = duration;
-                        st.tracks[i].duration = duration;
-                    }
-                    let end_at = m::next_at(&track, st.prefs.crossfade).unwrap_or(f64::MAX);
-                    let file_end = if duration.is_finite() && duration > 0.0 { duration - 0.3 } else { f64::MAX };
-                    if t > st.crossfading_until && position >= end_at.min(file_end) {
-                        self.post_event(track.id, "complete");
-                        if let Some(n) = Self::pick_next(&mut st) {
-                            let fade = if st.prefs.crossfade { m::CROSSFADE_SECONDS } else { 0.0 };
-                            cmds.push(self.start_track(&mut st, n, 0.0, fade));
-                        }
-                    }
                 }
-                if playing && t >= st.heartbeat_at {
-                    st.heartbeat_at = t + 60.0;
+                if playing && t >= st.sync_at {
                     beat = true;
                 }
+            }
+            // The hand-over at the server's time: the next track, on every device at once.
+            if let Some(ends) = Self::air_ends(&st) {
+                if Self::server_now(&st) >= ends && t > st.crossfading_until {
+                    let prev = st.air.map(|a| a.0);
+                    if let Some(nx) = (!st.air_next.is_empty()).then(|| st.air_next.remove(0)) {
+                        let id = nx["id"].as_i64().unwrap_or(0);
+                        if Self::index_of(&st, id).is_none() {
+                            st.meta.push(info_of(&nx));
+                            st.tracks.push(track_of(&nx));
+                        }
+                        st.air = Some((id, ends));
+                        if let Some(p) = prev.and_then(|p| Self::index_of(&st, p)) {
+                            let info = st.meta[p].clone();
+                            st.air_recent.insert(0, info);
+                            st.air_recent.truncate(8);
+                        }
+                        if should_play {
+                            if let (Some(p), Some(i)) = (prev, Self::index_of(&st, id)) {
+                                self.post_event(p, "complete");
+                                let fade = if st.prefs.crossfade { m::CROSSFADE_SECONDS } else { 0.0 };
+                                let at = (Self::server_now(&st) - ends).max(0.0);
+                                cmds.push(self.start_track(&mut st, i, at, fade));
+                            }
+                        }
+                        // The new "up next" comes from the server in a moment.
+                        st.sync_at = st.sync_at.min(t + 2.5);
+                    } else if st.sync_at > t + 5.0 {
+                        st.sync_at = t + 5.0;
+                    }
+                }
+            }
+            if !st.syncing && t >= st.sync_at && (should_play || st.air.is_none()) {
+                beat = true;
             }
             if st.meta.is_empty() && st.retry_at > 0.0 && t >= st.retry_at {
                 st.retry_at = 0.0;
@@ -504,59 +686,45 @@ impl MusicEngine {
             });
         }
         if beat {
-            let me = self.clone();
-            RT.spawn(async move {
-                let station = Self::station(&me.st.lock().unwrap());
-                let body = serde_json::to_vec(&json!({ "client": me.client, "station": station })).ok();
-                if let Ok(b) = me.core.exchange_json("POST", "/api/background-music/listen", &HashMap::new(), body).await {
-                    let v: Value = serde_json::from_slice(&b).unwrap_or_default();
-                    me.st.lock().unwrap().listening = v["listening"].as_u64().unwrap_or(0) as u32;
-                }
-                me.notify();
-            });
+            self.sync();
         }
         self.notify();
     }
 
-    /// The player reached the end of the file (no crossfade point known).
-    pub fn track_ended(&self) {
-        let cmd = {
+    /// The file ended before the hand-over (no crossfade point known):
+    /// the next track comes at the server's time; check in now.
+    pub fn track_ended(self: Arc<Self>) {
+        let soon = {
             let mut st = self.st.lock().unwrap();
-            if now() < st.crossfading_until {
-                return;
-            }
-            if let Some(i) = st.current {
-                self.post_event(st.tracks[i].id, "complete");
-            }
-            Self::pick_next(&mut st).map(|n| {
-                let fade = if st.prefs.crossfade { 1.0 } else { 0.0 };
-                self.start_track(&mut st, n, 0.0, fade)
-            })
+            st.sync_at = st.sync_at.min(now() + 1.0);
+            now() >= st.crossfading_until
         };
-        if let Some(c) = cmd {
-            self.send(c);
+        if soon {
+            self.sync();
         }
         self.notify();
     }
 
-    /// The track wouldn't load / stopped with an error: skip it.
-    pub fn track_failed(&self) {
-        let cmd = {
-            let mut st = self.st.lock().unwrap();
-            st.failures += 1;
-            if st.failures > 8 {
-                st.problem = Some("The music can't be reached right now.".into());
-                st.playing = false;
-                st.retry_at = now() + 60.0;
-                st.meta.clear();
-                None
-            } else {
-                Self::pick_next(&mut st).map(|n| self.start_track(&mut st, n, 0.0, 0.0))
-            }
-        };
-        if let Some(c) = cmd {
-            self.send(c);
+    /// The track wouldn't load / stopped with an error: everyone hears the
+    /// same track, so try it again from the live position (after a pause),
+    /// and give up for a while after many failures.
+    pub fn track_failed(self: Arc<Self>) {
+        let mut st = self.st.lock().unwrap();
+        st.failures += 1;
+        if st.failures > 8 {
+            st.problem = Some("The music can't be reached right now.".into());
+            st.playing = false;
+            st.retry_at = now() + 60.0;
+            st.meta.clear();
+            st.tracks.clear();
+            st.current = None;
+        } else {
+            // Not playing: the next check-in (in 3 s) starts it at the live position.
+            st.playing = false;
+            st.current = None;
+            st.sync_at = now() + 3.0;
         }
+        drop(st);
         self.notify();
     }
 
@@ -623,57 +791,20 @@ impl MusicEngine {
         self.set_muted(!muted);
     }
 
-    pub fn skip(&self) {
-        let cmd = {
-            let mut st = self.st.lock().unwrap();
-            if let Some(i) = st.current {
-                let len = st.tracks[i].length();
-                let played = st.position - st.tracks[i].start();
-                if len <= 0.0 || played < len * 0.8 {
-                    self.post_event(st.tracks[i].id, "skip");
-                }
-            }
-            let allowed = Self::allowed(&st);
-            let n = st.queue.as_mut().and_then(|q| {
-                q.restrict(allowed);
-                q.next()
-            });
-            n.map(|n| self.start_track(&mut st, n, 0.0, 1.0))
-        };
-        if let Some(c) = cmd {
-            self.send(c);
+    /// Site owner: the next track for everyone (others: nothing).
+    pub fn skip(self: Arc<Self>) {
+        if let Some(id) = { self.st.lock().unwrap().air.map(|a| a.0) } {
+            self.post_event(id, "skip");
         }
-        self.notify();
+        self.control(json!({ "action": "skip" }));
     }
 
-    /// Back to the start of the track (more than 4 s in), else the one before.
-    pub fn previous(&self) {
-        let cmd = {
-            let mut st = self.st.lock().unwrap();
-            match st.current {
-                Some(i) if st.position - st.tracks[i].start() > 4.0 => Some(self.start_track(&mut st, i, 0.0, 0.3)),
-                _ => {
-                    st.history.pop();
-                    st.history.pop().map(|p| self.start_track(&mut st, p, 0.0, 1.0))
-                }
-            }
-        };
-        if let Some(c) = cmd {
-            self.send(c);
-        }
-        self.notify();
-    }
+    /// The radio can't go back: a no-op kept for older screens.
+    pub fn previous(&self) {}
 
-    /// Plays a track from Recently played.
-    pub fn play_track(&self, track_id: i64) {
-        let cmd = {
-            let mut st = self.st.lock().unwrap();
-            st.tracks.iter().position(|t| t.id == track_id).map(|i| self.start_track(&mut st, i, 0.0, 1.0))
-        };
-        if let Some(c) = cmd {
-            self.send(c);
-        }
-        self.notify();
+    /// Site owner: play `track_id` now, for everyone.
+    pub fn play_track(self: Arc<Self>, track_id: i64) {
+        self.control(json!({ "action": "play_now", "track_id": track_id }));
     }
 
     pub fn set_volume(self: Arc<Self>, volume: f64) {
@@ -688,18 +819,10 @@ impl MusicEngine {
         self.notify();
     }
 
+    /// Site owner: the station for the whole site ("auto", "all" or a slug).
     pub fn set_station(self: Arc<Self>, station: String) {
-        let cmd = {
-            let mut st = self.st.lock().unwrap();
-            st.prefs.station = if station.is_empty() { "auto".into() } else { station };
-            let cur_ok = st.current.is_some_and(|c| Self::allowed(&st).contains(&c));
-            if cur_ok && !st.prefs.radio { None } else { self.retune(&mut st) }
-        };
-        if let Some(c) = cmd {
-            self.send(c);
-        }
-        self.save_prefs();
-        self.notify();
+        let station = if station.is_empty() { "auto".to_string() } else { station };
+        self.control(json!({ "action": "station", "station": station }));
     }
 
     pub fn set_crossfade(self: Arc<Self>, on: bool) {
@@ -708,40 +831,14 @@ impl MusicEngine {
         self.notify();
     }
 
+    /// Always the site radio now: a no-op kept for older screens.
     pub fn set_radio(self: Arc<Self>, on: bool) {
-        let cmd = {
-            let mut st = self.st.lock().unwrap();
-            st.prefs.radio = on;
-            st.heartbeat_at = 0.0;
-            if on { self.retune(&mut st) } else { None }
-        };
-        if let Some(c) = cmd {
-            self.send(c);
-        }
-        self.save_prefs();
-        self.notify();
+        let _ = on;
     }
 
-    /// "Never play this for me": hides the current track and skips it.
-    pub fn hide_current(self: Arc<Self>) {
-        let id = {
-            let mut st = self.st.lock().unwrap();
-            let Some(i) = st.current else { return };
-            let id = st.tracks[i].id;
-            if !st.hidden.contains(&id) {
-                st.hidden.push(id);
-            }
-            self.save_local(&st);
-            id
-        };
-        if self.core.token.read().unwrap().is_some() {
-            let core = self.core.clone();
-            RT.spawn(async move {
-                let _ = core.exchange_json("POST", "/api/me/music/hidden", &HashMap::new(), serde_json::to_vec(&json!({ "track_id": id, "hidden": true })).ok()).await;
-            });
-        }
-        self.skip();
-    }
+    /// Everyone hears the same broadcast, so nothing can be hidden for one
+    /// listener: a no-op kept for older screens.
+    pub fn hide_current(self: Arc<Self>) {}
 
     /// Stops the music after `minutes` (fading over the last minute); 0 = off.
     pub fn set_sleep_minutes(&self, minutes: u32) {
@@ -799,6 +896,17 @@ mod tests {
         fn changed(&self, _now: MusicNowPlaying) {}
     }
 
+    fn air(started_s: f64) -> Value {
+        json!({
+            "server_ms": now() * 1000.0,
+            "station": { "slug": "all", "name": "Everything" },
+            "current": { "id": 2, "title": "B", "url": "u2", "duration": 100.0, "started_ms": started_s * 1000.0 },
+            "next": [{ "id": 3, "title": "C", "url": "u3", "duration": 90.0 }, { "id": 1, "title": "A", "url": "u1", "duration": 120.0 }],
+            "recent": [],
+            "listening": 4,
+        })
+    }
+
     fn engine(tv: bool) -> (Arc<MusicEngine>, Arc<Rec>) {
         let dir = std::env::temp_dir().join(format!("nyx-music-{}-{tv}", std::process::id()));
         let e = MusicEngine::new(NyxCore::new(String::new(), Arc::new(NoStore)), if tv { "tv".into() } else { "ios".into() }, dir.to_string_lossy().into_owned());
@@ -813,8 +921,8 @@ mod tests {
             let mut st = e.st.lock().unwrap();
             e.apply_catalog(&mut st, &cat);
             st.prefs = MusicPrefs::default();
-            st.hidden.clear();
-            let c = e.retune(&mut st);
+            st.sync_at = now() + 1000.0;
+            let c = e.apply_air(&mut st, &air(now() - 30.0), 0.0);
             drop(st);
             if let Some(c) = c {
                 e.send(c);
@@ -824,17 +932,56 @@ mod tests {
     }
 
     #[test]
-    fn starts_crossfades_and_ducks() {
+    fn joins_the_broadcast_live_and_ducks() {
         let (e, rec) = engine(false);
-        assert!(matches!(rec.0.lock().unwrap().first(), Some(MusicCommand::Play { .. })));
-        let cur = e.st.lock().unwrap().current.unwrap();
-        let dur = e.st.lock().unwrap().tracks[cur].duration;
-        e.st.lock().unwrap().crossfading_until = 0.0;
-        e.clone().tick(dur - 5.0, dur, true, 12, true);
-        let plays = rec.0.lock().unwrap().iter().filter(|c| matches!(c, MusicCommand::Play { .. })).count();
-        assert_eq!(plays, 2, "crossfade into the next track");
+        match rec.0.lock().unwrap().first() {
+            Some(MusicCommand::Play { track, start_at, .. }) => {
+                assert_eq!(track.id, 2);
+                assert!((*start_at - 30.0).abs() < 1.0, "joined at the live position, got {start_at}");
+            }
+            other => panic!("expected Play, got {other:?}"),
+        }
+        let snap = e.now_playing();
+        assert!(snap.live && snap.radio && !snap.can_skip);
+        assert_eq!(snap.listening, 4);
+        assert_eq!(snap.up_next.first().map(|t| t.id), Some(3));
         e.video_changed(true, false);
         assert!(matches!(rec.0.lock().unwrap().last(), Some(MusicCommand::Volume { volume, .. }) if *volume < 0.07));
+    }
+
+    #[test]
+    fn hands_over_at_the_servers_time() {
+        let (e, rec) = engine(false);
+        // Put the current track at the end of its air slot.
+        {
+            let mut st = e.st.lock().unwrap();
+            st.air = Some((2, now() - 95.0));
+            st.crossfading_until = 0.0;
+        }
+        e.clone().tick(99.0, 100.0, true, 12, true);
+        let plays: Vec<i64> = rec.0.lock().unwrap().iter().filter_map(|c| if let MusicCommand::Play { track, .. } = c { Some(track.id) } else { None }).collect();
+        assert_eq!(plays, vec![2, 3], "crossfaded into the broadcast's next track");
+        let st = e.st.lock().unwrap();
+        assert_eq!(st.air.map(|a| a.0), Some(3));
+        assert_eq!(st.air_recent.first().map(|t| t.id), Some(2));
+    }
+
+    #[test]
+    fn drift_is_pulled_back_and_listeners_cant_skip() {
+        let (e, rec) = engine(false);
+        {
+            let mut st = e.st.lock().unwrap();
+            st.crossfading_until = 0.0;
+            // The player says 5 s; the broadcast is at 30 s.
+            st.position = 5.0;
+            let c = e.apply_air(&mut st, &air(now() - 30.0), 0.0);
+            assert!(matches!(c, Some(MusicCommand::Play { start_at, .. }) if (start_at - 30.0).abs() < 1.0));
+        }
+        let before = rec.0.lock().unwrap().len();
+        e.clone().skip();
+        e.previous();
+        e.clone().hide_current();
+        assert_eq!(rec.0.lock().unwrap().len(), before, "a listener's skip changes nothing");
     }
 
     #[test]
@@ -844,24 +991,5 @@ mod tests {
         assert!(matches!(rec.0.lock().unwrap().last(), Some(MusicCommand::Pause { .. })));
         e.video_changed(false, true);
         assert!(matches!(rec.0.lock().unwrap().last(), Some(MusicCommand::Resume { .. })));
-    }
-
-    #[test]
-    fn hidden_track_never_comes_back_and_night_station() {
-        let (e, _rec) = engine(false);
-        {
-            let mut st = e.st.lock().unwrap();
-            st.hidden = vec![2, 3];
-            st.local_hour = 12;
-        }
-        for _ in 0..10 {
-            e.skip();
-            let st = e.st.lock().unwrap();
-            assert_eq!(st.tracks[st.current.unwrap()].id, 1);
-        }
-        let mut st = e.st.lock().unwrap();
-        st.hidden.clear();
-        st.local_hour = 23;
-        assert_eq!(MusicEngine::station(&st), "night");
     }
 }

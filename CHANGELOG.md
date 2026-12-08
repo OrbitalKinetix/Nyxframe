@@ -16,6 +16,10 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Replace a picture post's image: in Edit post (Studio on the website, the edit sheet on iPhone) choose "Replace image" to swap in a better copy, like an upscaled version. Title, tags, likes, comments and links stay, and the new picture shows everywhere right away.
+- Nyxframe Radio: the background music is now one soundtrack for the whole site. Every visitor, on the website, iPhone and Apple TV, hears the same song at the same moment, with Up next, Recently played and how many are listening. Your volume, mute, crossfade and sleep timer are still your own.
+- Admin: a YouTube tab to replace the site's YouTube cookies when YouTube invalidates them (paste or upload a cookies.txt or a cookie-extension JSON export, tested before saving), with a status check every 6 hours.
+- Admin: Music has "On the air" controls: skip for everyone, put a track on now or next, and pick the station for the whole site.
 - [tvOS] Browse is now the Atlas: every category in a rail (A to Z with a letter index, or biggest first), and each one opens into its subcategories, shown as cover tiles you can jump into.
 - [tvOS] Home is now Tonight: the picture at the top follows whatever you move to, with a greeting for the time of day, premieres counting down, what's on air on Channels, your queue and your pinned searches.
 - [tvOS] Watch has moods: Fresh, Quick bites, Coffee break, One episode, Feature night and Crowd favourites, each filling the reel with the right videos.
@@ -48,6 +52,9 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Imported YouTube videos take about a third less space: each one is re-encoded once in the background and only swapped in when it looks the same as the download, so the site can hold more videos.
+- YouTube imports now use the nightly build of yt-dlp, updated automatically within about 20 minutes of each new nightly, so fixes for YouTube changes arrive sooner.
+- [iOS] [tvOS] The music player shows the site radio: no per-person stations, radio mode or "never play this", and Skip is for the site owner only.
 - [tvOS] Browse's filters fit on one line: type, length, sort and 18+ are each one menu, and "Hide watched" leaves out what you've seen.
 - Your speed, quality and caption choice are remembered per creator.
 - The next video starts faster: it is fetched ahead while the current one is three quarters done.
@@ -66,6 +73,7 @@ back to the commit titles, so write them here.
 - Frees about 11 GB of video cache: old lower-quality versions that took as much space as the original video are made again, smaller, only when someone watches them.
 
 ### Fixed
+- [iOS] [tvOS] 1080p videos no longer play in the HEVC version that could show garbled or stray lines at the bottom; they play in H.264 instead.
 - [tvOS] Browse (Atlas) no longer piles its letters and filters on top of each other: A to Z jumps are one "Jump to a letter" button, and each filter shows its name over its value without squeezing.
 - The AltStore/SideStore source and the Apps page showed an old logo for Lumisound; they now show its real app icon, and changed icons appear right away.
 - Some qualities of a video stopped before the end, started part-way in, or skipped a moment: a quality now only counts as ready when the whole video is there, and the broken ones are repaired or made again.

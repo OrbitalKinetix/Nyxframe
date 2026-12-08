@@ -136,6 +136,14 @@ final class GalleryAPIClient {
         return try decode(data)
     }
 
+    /// Replaces a picture post's image with the file at `fileURL` (checked
+    /// and streamed by the Rust core).
+    func replaceMediaImage(mediaId: Int, fileURL: URL) async throws -> MediaItem {
+        let data = try await call { try await $0.replaceMediaImage(mediaId: Int64(mediaId), filePath: fileURL.path) }
+        let response: MediaResponse = try decode(data)
+        return response.media
+    }
+
     /// Downloads a file (data export, zips) through the core.
     func download(_ path: String, requiresAuth: Bool = true) async throws -> Data {
         try await downloadData(method: "GET", path: path, body: nil)

@@ -123,13 +123,7 @@ fn video_url(id: &str) -> String {
 /// often list no downloadable formats, so cookies are only the fallback
 /// for videos and playlists that need an account.
 async fn ytdlp(signed_in: bool) -> (tokio::process::Command, Option<std::path::PathBuf>) {
-    let cookies = match std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| signed_in && !p.trim().is_empty()) {
-        Some(src) => {
-            let copy = std::env::temp_dir().join(format!("nyx-pl-cookies-{}.txt", rand::random_range(100000..999999)));
-            tokio::fs::copy(src.trim(), &copy).await.ok().map(|_| copy)
-        }
-        None => None,
-    };
+    let cookies = if signed_in { crate::ytdlp::private_copy("pl").await } else { None };
     let mut c = tokio::process::Command::new("nice");
     c.args(["-n", "15", "ionice", "-c2", "-n6", "yt-dlp", "--no-warnings", "--no-progress", "--socket-timeout", "20"]);
     if let Some(p) = &cookies {
@@ -146,7 +140,7 @@ fn ytdlp_error(stderr: &[u8]) -> String {
 }
 
 fn has_cookies() -> bool {
-    std::env::var("GALLERY_YTDLP_COOKIES").is_ok_and(|c| !c.trim().is_empty())
+    crate::ytdlp::has_cookies()
 }
 
 /// One video in a listing.
@@ -464,7 +458,14 @@ async fn download_fmt(dir: &str, import_id: i64, video_id: &str, max_bytes: i64,
     match download_as(dir, import_id, video_id, max_bytes, false, format).await {
         Err(e) if !too_large(&e) && !fragment_error(&e) && needs_account(&e) && has_cookies() => {
             let gated = age_gated(&e);
-            download_as(dir, import_id, video_id, max_bytes, true, format).await.map(|d| Downloaded { adult: d.adult || gated, ..d })
+            let r = download_as(dir, import_id, video_id, max_bytes, true, format).await;
+            // Admin > YouTube shows when the cookies stop working.
+            match &r {
+                Ok(_) => crate::ytdlp::cookie_worked(),
+                Err(e2) if needs_account(e2) && !e2.to_lowercase().contains("private") && !e2.contains("does not exist") => crate::ytdlp::cookie_trouble(e2),
+                Err(_) => {}
+            }
+            r.map(|d| Downloaded { adult: d.adult || gated, ..d })
         }
         r => r,
     }
@@ -1026,7 +1027,8 @@ pub async fn create(req: Req) -> R<Reply> {
     };
     let s = read_settings(&req, None)?;
     let count = req.app.db.opt("SELECT COUNT(*) AS n FROM playlist_imports WHERE user_id=$1 AND archived_at IS NULL", &[u.into()]).await.and_then(|r| r.i("n")).unwrap_or(0);
-    if count >= MAX_PER_USER {
+    // The site owner follows as many as they like (2026-12-08: every saved playlist re-imports).
+    if count >= MAX_PER_USER && !crate::app::is_site_owner(&user) {
         return Err(Reply::err(400, format!("You can follow up to {MAX_PER_USER} playlists at once. Remove one first (it stays saved).")));
     }
     let existing = req.app.db.opt("SELECT id, archived_at FROM playlist_imports WHERE user_id=$1 AND playlist_id=$2", &[u.into(), src.key.as_str().into()]).await;
@@ -1156,7 +1158,7 @@ pub async fn update(req: Req) -> R<Reply> {
     }
     if let Some(Value::Bool(false)) = req.json.get("archived") {
         let active = db.opt("SELECT COUNT(*) AS n FROM playlist_imports WHERE user_id=$1 AND archived_at IS NULL", &[uid(&user).into()]).await.and_then(|r| r.i("n")).unwrap_or(0);
-        if row.get("archived_at").is_some() && active >= MAX_PER_USER {
+        if row.get("archived_at").is_some() && active >= MAX_PER_USER && !crate::app::is_site_owner(&user) {
             return Err(Reply::err(400, format!("You can follow up to {MAX_PER_USER} playlists at once. Remove one first (it stays saved).")));
         }
         // Back to work: listed again on the next pass.

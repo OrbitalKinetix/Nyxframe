@@ -142,7 +142,7 @@ async fn load_music() -> Result<(), ApiErr> {
                       <span class="dim">{} · {} · ▶ {} · skips {}%{}</span></div>
                     <audio controls preload="none" src="{}"></audio>
                   </div>
-                  <div class="macts"><button class="iconbtn" data-move="-1" aria-label="Up"{}>↑</button><button class="iconbtn" data-move="1" aria-label="Down"{}>↓</button><button class="btn sm" data-track-save>Save</button><button class="btn sm" data-reprocess title="Convert again from the upload">Redo</button><button class="iconbtn" data-music-delete="{tid}" aria-label="Delete">✕</button></div>
+                  <div class="macts"><button class="btn sm" data-air="play_now" title="Play it now, for everyone">On air</button><button class="btn sm" data-air="play_next" title="Play it after the current track">Next</button><button class="iconbtn" data-move="-1" aria-label="Up"{}>↑</button><button class="iconbtn" data-move="1" aria-label="Down"{}>↓</button><button class="btn sm" data-track-save>Save</button><button class="btn sm" data-reprocess title="Convert again from the upload">Redo</button><button class="iconbtn" data-music-delete="{tid}" aria-label="Delete">✕</button></div>
                 </div>"#,
                 if truthy(&t["processing"]) { " processing" } else { "" },
                 esc(s(t, "title")),
@@ -186,9 +186,31 @@ async fn load_music() -> Result<(), ApiErr> {
     if busy {
         poll_music();
     }
+    let air = get("/api/background-music/now").await.unwrap_or_default();
+    let choice = air["station"]["choice"].as_str().unwrap_or("auto").to_string();
+    let opts: String = std::iter::once(("auto".to_string(), "Auto (Night from 22:00 to 06:00)".to_string()))
+        .chain(std::iter::once(("all".to_string(), "Everything".to_string())))
+        .chain(stations.iter().filter(|st| truthy(&st["enabled"])).map(|st| (s(st, "slug").to_string(), s(st, "name").to_string())))
+        .map(|(v, l)| format!(r#"<option value="{}"{}>{}</option>"#, esc(&v), if v == choice { " selected" } else { "" }, esc(&l)))
+        .collect();
+    let on_air = match air["current"].as_object() {
+        Some(_) => format!(
+            r#"<b>{}</b> <span class="dim">{} · on {} · {} listening</span>"#,
+            esc(s(&air["current"], "title")),
+            esc(if s(&air["current"], "artist").is_empty() { "Nyxframe Radio" } else { s(&air["current"], "artist") }),
+            esc(air["station"]["name"].as_str().unwrap_or("Everything")),
+            id(&air, "listening")
+        ),
+        None => r#"<span class="dim">Off the air (no playable tracks).</span>"#.to_string(),
+    };
+    let next: Vec<String> = arr(&air["next"]).iter().take(3).map(|t| esc(s(t, "title"))).collect();
     bx.set_inner_html(&format!(
-        r#"{imp_html}<h3>Stations</h3><p class="dim">Listeners pick a station in the player; "Night" plays on its own from 22:00 for anyone on Auto.</p><div class="mstations">{st_rows}</div>
+        r#"{imp_html}<h3>On the air</h3><p class="dim">The background music is one site radio: every visitor, on every device, hears the same track at the same moment. Skips and picks here play for everyone.</p>
+        <div class="mair"><div>{on_air}</div><div class="dim">Up next: {}</div>
+        <div class="row-actions"><button class="btn sm" data-air="skip">Skip for everyone</button><label>Station <select data-air-station>{opts}</select></label></div></div>
+        <h3>Stations</h3><p class="dim">The station plays site-wide; "Night" takes over on its own from 22:00 when the radio is on Auto.</p><div class="mstations">{st_rows}</div>
         <h3>Tracks <span class="dim">{} of {}</span></h3><p class="dim">Every track is converted to AAC and levelled to -16 LUFS, so none is louder than the next. Trims and volume apply right away; no re-conversion.</p><div class="mtracks">{}</div>"#,
+        if next.is_empty() { "—".to_string() } else { next.join(" · ") },
         tracks.len(),
         id(&d, "max_tracks"),
         if rows.is_empty() { r#"<div class="empty small">No tracks yet.</div>"#.to_string() } else { rows }
@@ -232,6 +254,16 @@ fn track_payload(row: &Element) -> Value {
 fn music_click(e: &web_sys::Event) -> bool {
     let row = closest(e, "[data-track]");
     let tid = row.as_ref().and_then(|r| data(r, "track")).unwrap_or_default();
+    if let Some(b) = closest(e, "[data-air]") {
+        let action = data(&b, "air").unwrap_or_default();
+        let track: Option<i64> = tid.parse().ok();
+        guard(async move {
+            post("/api/admin/background-music/air", json!({ "action": action, "track_id": track })).await?;
+            toast_kind(match action.as_str() { "skip" => "Skipped for everyone.", "play_now" => "On the air for everyone.", _ => "Plays next." }, "good");
+            load_music().await
+        });
+        return true;
+    }
     if let (Some(_), Some(r)) = (closest(e, "[data-track-save]"), row.clone()) {
         let body = track_payload(&r);
         guard(async move {
@@ -548,6 +580,7 @@ fn load_tab(a: &Rc<A>, tab: &str) {
             }
             .await,
             "music" => load_music().await,
+            "youtube" => load_youtube().await,
             "storage" => load_storage().await,
             "speed" => load_speed().await,
             "audit" => async {
@@ -579,6 +612,189 @@ fn load_tab(a: &Rc<A>, tab: &str) {
             toast_kind(&e.msg, "bad");
         }
     });
+}
+
+// ---- YouTube: cookies + yt-dlp nightly ----------------------------------------------------------------
+fn when(secs: &Value) -> String {
+    let Some(t) = secs.as_i64().filter(|t| *t > 0) else { return "never".into() };
+    let d = (js_sys::Date::now() / 1000.0) as i64 - t;
+    match d {
+        d if d < 0 => {
+            let a = -d;
+            if a < 86_400 { format!("in {} h", a / 3600) } else { format!("in {} days", a / 86_400) }
+        }
+        d if d < 90 => "just now".into(),
+        d if d < 5400 => format!("{} min ago", d / 60),
+        d if d < 172_800 => format!("{} h ago", d / 3600),
+        d => format!("{} days ago", d / 86_400),
+    }
+}
+
+fn render_youtube(d: &Value) {
+    let Some(bx) = q("#admin-youtube") else { return };
+    let c = &d["cookies"];
+    let y = &d["ytdlp"];
+    let check = &c["check"];
+    let (pill, label) = match check["state"].as_str().unwrap_or("") {
+        "ok" => ("success", "Working"),
+        "invalid" => ("critical", "Invalid — replace them"),
+        "suspect" => ("warning", "Maybe invalid"),
+        "missing" => ("warning", "None saved"),
+        "untested" => ("info", "Not tested yet"),
+        _ => ("info", "Not checked yet"),
+    };
+    let source = match s(c, "source") {
+        "site" => "The site's own cookies",
+        "shared" => "Shared with the music bots (read-only fallback)",
+        _ => "None",
+    };
+    let sm = &c["summary"];
+    let auth: Vec<String> = arr(&sm["auth"]).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    let expired: Vec<String> = arr(&sm["expired"]).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    let newer = !y["latest"].is_null() && s(y, "latest") != s(y, "installed") && !s(y, "installed").is_empty();
+    let html = format!(
+        r#"<div class="kpis">
+             <div class="kpi"><span>Cookies</span><b><span class="pill {pill}">{label}</span></b></div>
+             <div class="kpi"><span>In use</span><b class="small">{source}</b></div>
+             <div class="kpi"><span>Sign-in cookies</span><b class="small">{auth}</b></div>
+             <div class="kpi"><span>Expire</span><b class="small">{exp}</b></div>
+           </div>
+           <p class="dim">{msg} <span class="dim">· checked {checked} · file saved {saved} · {yt} YouTube cookies of {total}</span>{expired}</p>
+           <div class="row-actions"><button class="btn sm" data-yt="test">Test now</button>{remove}</div>
+           <h3>yt-dlp</h3>
+           <div class="kpis">
+             <div class="kpi"><span>Installed</span><b class="small"><code>{inst}</code></b></div>
+             <div class="kpi"><span>Newest nightly</span><b class="small"><code>{latest}</code></b></div>
+             <div class="kpi"><span>Last check</span><b class="small">{ychk}</b></div>
+             <div class="kpi"><span>Last update</span><b class="small">{yup}</b></div>
+           </div>
+           <p class="dim">Nightly channel, checked every {every} minutes and installed as soon as a new build is out.{yerr}</p>
+           <div class="row-actions"><button class="btn sm" data-yt="update">{ubtn}</button></div>"#,
+        auth = if auth.is_empty() { "—".into() } else { esc(&auth.join(", ")) },
+        exp = when(&sm["expires"]),
+        msg = esc(check["message"].as_str().unwrap_or("")),
+        checked = when(&check["at"]),
+        saved = when(&c["updated_at"]),
+        yt = sm["youtube"].as_i64().unwrap_or(0),
+        total = sm["total"].as_i64().unwrap_or(0),
+        expired = if expired.is_empty() { String::new() } else { format!(r#"<br><span class="err">Expired: {}</span>"#, esc(&expired.join(", "))) },
+        remove = if truthy(&c["has_own"]) && truthy(&c["has_shared"]) { r#"<button class="btn sm danger" data-yt="remove">Use the shared cookies instead</button>"# } else { "" },
+        inst = esc(y["installed"].as_str().unwrap_or("unknown")),
+        latest = esc(y["latest"].as_str().unwrap_or("—")),
+        ychk = when(&y["checked_at"]),
+        yup = when(&y["updated_at"]),
+        every = d["check_every_minutes"].as_i64().unwrap_or(20),
+        yerr = y["last_error"].as_str().map(|e| format!(r#"<br><span class="err">{}</span>"#, esc(e))).unwrap_or_default(),
+        ubtn = if newer { "Update now" } else { "Check now" },
+    );
+    bx.set_inner_html(&html);
+}
+
+async fn load_youtube() -> Result<(), ApiErr> {
+    let d = get("/api/admin/youtube").await?;
+    render_youtube(&d);
+    Ok(())
+}
+
+/// Admin > Music: the site radio's station (for everyone).
+fn wire_air() {
+    let Some(bx) = q("#admin-music") else { return };
+    on(&bx, "change", move |e| {
+        let Some(sel) = e.target().and_then(|t| t.dyn_into::<Element>().ok()).filter(|t| t.has_attribute("data-air-station")) else { return };
+        let station = value(&sel);
+        guard(async move {
+            post("/api/admin/background-music/air", json!({ "action": "station", "station": station })).await?;
+            toast_kind("Station changed for everyone (from the next track).", "good");
+            load_music().await
+        });
+    });
+}
+
+fn wire_youtube() {
+    if let Some(bx) = q("#admin-youtube") {
+        on(&bx, "click", move |e| {
+            let Some(b) = closest(&e, "[data-yt]") else { return };
+            let what = data(&b, "yt").unwrap_or_default();
+            if what == "remove" && !confirm("Stop using the site's own cookies and go back to the shared ones?") {
+                return;
+            }
+            let b2 = b.clone();
+            guard(async move {
+                set_disabled(&b2, true);
+                text(&b2, if what == "update" { "Checking…" } else if what == "test" { "Testing…" } else { "Removing…" });
+                let r = match what.as_str() {
+                    "test" => post("/api/admin/youtube/cookies/test", json!({})).await,
+                    "update" => post("/api/admin/youtube/update", json!({})).await,
+                    _ => delete("/api/admin/youtube/cookies").await,
+                };
+                let out = load_youtube().await;
+                let d = r?;
+                if what == "test" {
+                    toast_kind(d["message"].as_str().unwrap_or("Tested."), if truthy(&d["ok"]) { "good" } else { "bad" });
+                } else if what == "update" {
+                    toast_kind(&format!("yt-dlp {}", d["ytdlp"]["installed"].as_str().unwrap_or("checked")), "good");
+                }
+                out
+            });
+        });
+    }
+    if let Some(f) = q("#yt-cookie-file").and_then(|f| f.dyn_into::<web_sys::HtmlInputElement>().ok()) {
+        let f2 = f.clone();
+        on(&f, "change", move |_| {
+            let Some(file) = f2.files().and_then(|l| l.get(0)) else { return };
+            let f3 = f2.clone();
+            spawn(async move {
+                let t = wasm_bindgen_futures::JsFuture::from(file.text()).await.ok().and_then(|v| v.as_string()).unwrap_or_default();
+                if let Some(ta) = q("[data-form=yt-cookies] textarea[name=text]") {
+                    set_value(&ta, &t);
+                }
+                f3.set_value("");
+                toast_kind(&format!("Loaded {} — press Replace cookies to save.", file.name()), "good");
+            });
+        });
+    }
+    if let Some(form) = q("[data-form=yt-cookies]") {
+        let f2 = form.clone();
+        on(&form, "submit", move |e| {
+            e.prevent_default();
+            let f3 = f2.clone();
+            guard(async move {
+                let ta = qin(&f3, "textarea[name=text]");
+                let txt = ta.as_ref().map(value).unwrap_or_default();
+                let test = qin(&f3, "input[name=test]").and_then(|i| i.dyn_into::<web_sys::HtmlInputElement>().ok()).is_some_and(|i| i.checked());
+                let err = qin(&f3, ".err");
+                if let Some(e) = &err {
+                    text(e, if test { "Testing with YouTube…" } else { "" });
+                }
+                let btn = qin(&f3, "button.primary");
+                if let Some(b) = &btn {
+                    set_disabled(b, true);
+                }
+                let r = post("/api/admin/youtube/cookies", json!({ "text": txt, "test": test })).await;
+                if let Some(b) = &btn {
+                    set_disabled(b, false);
+                }
+                match r {
+                    Ok(d) => {
+                        if let Some(e) = &err {
+                            text(e, "");
+                        }
+                        if let Some(t) = &ta {
+                            set_value(t, "");
+                        }
+                        toast_kind(d["message"].as_str().unwrap_or("Cookies replaced."), "good");
+                        load_youtube().await
+                    }
+                    Err(x) => {
+                        if let Some(e) = &err {
+                            text(e, &x.msg);
+                        }
+                        Ok(())
+                    }
+                }
+            });
+        });
+    }
 }
 
 fn show(a: &Rc<A>, tab: &str) {
@@ -697,6 +913,8 @@ fn storage_block(st: &Value) -> String {
 
 pub fn start() {
     let a = Rc::new(A { loaded: RefCell::new(Vec::new()), user_offset: Cell::new(0), report_status: RefCell::new("open".into()), timer: Cell::new(0) });
+    wire_youtube();
+    wire_air();
     for b in qall("[data-tab]") {
         let (a2, b2) = (a.clone(), b.clone());
         on(&b, "click", move |_| show(&a2, &data(&b2, "tab").unwrap_or_default()));
@@ -780,7 +998,7 @@ pub fn start() {
             }
         });
     }
-    for form in qall("form[data-form]") {
+    for form in qall("form[data-form]:not([data-form=yt-cookies])") {
         let f2 = form.clone();
         on(&form, "submit", move |e| {
             e.prevent_default();

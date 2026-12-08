@@ -32,6 +32,10 @@ struct MediaEditSheet: View {
     @State private var thumbnailItem: PhotosPickerItem?
     @State private var thumbnailBusy = false
     @State private var thumbnailError: String?
+    @State private var replaceItem: PhotosPickerItem?
+    @State private var replaceBusy = false
+    @State private var replaceError: String?
+    @State private var replaceDone = false
     /// Up to two more categories the post is listed in (ids, 0 = none).
     @State private var extraIds: [Int] = Array(repeating: 0, count: max(1, Int(formMaxCategories()) - 1))
     @State private var sourceURL = ""
@@ -59,6 +63,8 @@ struct MediaEditSheet: View {
                     } header: { NyxFormHeader(title: "Details") }
                     if let media = viewModel.media, media.isVideo {
                         thumbnailSection(media)
+                    } else if let media = viewModel.media {
+                        replaceSection(media)
                     }
                     Section {
                         Picker("Category", selection: $categoryId) {
@@ -147,6 +153,10 @@ struct MediaEditSheet: View {
                 guard let item else { return }
                 Task { await uploadThumbnail(item) }
             }
+            .onChange(of: replaceItem) { item in
+                guard let item else { return }
+                Task { await replaceImage(item) }
+            }
         }
     }
 
@@ -192,6 +202,66 @@ struct MediaEditSheet: View {
             Text("Thumbnail")
         } footer: {
             Text("Thumbnail changes apply right away.")
+        }
+    }
+
+    // Swap the picture itself for a better copy (an upscale). Checks and the
+    // upload are in the Rust core (`replace_media_image`); applies at once.
+    @ViewBuilder
+    private func replaceSection(_ media: MediaItem) -> some View {
+        Section {
+            HStack(spacing: 14) {
+                CachedAsyncImage(url: media.thumbUrl.flatMap { URL(string: $0) }) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        Rectangle().fill(Color.white.opacity(0.06))
+                    }
+                }
+                .frame(width: 84, height: 84)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(replaceDone ? "Replaced" : "Current image").font(.subheadline.weight(.semibold))
+                    if replaceBusy {
+                        ProgressView()
+                    }
+                }
+            }
+            PhotosPicker(selection: $replaceItem, matching: .images, preferredItemEncoding: .compatible) {
+                Label("Replace with another image", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(replaceBusy)
+            if let replaceError {
+                Text(replaceError).font(.footnote).foregroundStyle(Nyx.ember)
+            }
+        } header: {
+            Text("Image")
+        } footer: {
+            Text("Swap in a better copy, like an upscaled version. Likes, comments and links stay. Applies right away.")
+        }
+    }
+
+    private func replaceImage(_ item: PhotosPickerItem) async {
+        guard let mediaId = viewModel.media?.id else { return }
+        replaceBusy = true
+        replaceError = nil
+        defer {
+            replaceBusy = false
+            replaceItem = nil
+        }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                replaceError = "Couldn't read that photo. Try another one."
+                return
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("replace-\(UUID().uuidString)")
+            try data.write(to: url)
+            defer { try? FileManager.default.removeItem(at: url) }
+            viewModel.media = try await GalleryAPIClient.shared.replaceMediaImage(mediaId: mediaId, fileURL: url)
+            replaceDone = true
+        } catch {
+            replaceError = error.localizedDescription
         }
     }
 

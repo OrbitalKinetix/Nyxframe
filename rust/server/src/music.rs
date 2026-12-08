@@ -62,7 +62,7 @@ fn sniff_audio(c: &[u8]) -> Option<(&'static str, &'static str)> {
     None
 }
 
-fn music_root() -> String {
+pub(crate) fn music_root() -> String {
     // Wherever music already lives, else the drive with the most room.
     crate::storage::roots().into_iter().map(|r| format!("{r}/_music")).find(|d| Path::new(d).is_dir()).unwrap_or_else(|| format!("{}/_music", crate::storage::pick_root()))
 }
@@ -79,9 +79,9 @@ fn art_url(origin: &str, r: &Value) -> Option<String> {
     r.s("art_path").filter(|p| !p.is_empty()).map(|_| format!("{origin}/api/background-music/{}/art?v={}", r.i("id").unwrap_or(0), r.i("version").unwrap_or(1)))
 }
 
-const TRACK_COLS: &str = "id, title, artist, album, duration_seconds, trim_start, trim_end, volume_db, stations, version, art_path, storage_path, enabled, sort_order";
+pub(crate) const TRACK_COLS: &str = "id, title, artist, album, duration_seconds, trim_start, trim_end, volume_db, stations, version, art_path, storage_path, enabled, sort_order";
 
-fn public_track(origin: &str, r: &Value) -> Value {
+pub(crate) fn public_track(origin: &str, r: &Value) -> Value {
     json!({
         "id": r.i("id"), "title": r.s("title").unwrap_or_default(), "artist": r.s("artist").unwrap_or_default(), "album": r.s("album").unwrap_or_default(),
         "duration": r.f("duration_seconds").unwrap_or(0.0), "trim_start": r.f("trim_start").unwrap_or(0.0), "trim_end": r.f("trim_end").unwrap_or(0.0),
@@ -275,6 +275,11 @@ fn listener_counts() -> HashMap<String, usize> {
     out
 }
 
+/// Everyone listening right now (the site radio is one broadcast).
+pub fn listening_total() -> usize {
+    listener_counts().values().sum()
+}
+
 // ---- public API -------------------------------------------------------------------------------------
 async fn prefs_of(req: &Req, viewer: Option<i64>) -> (Value, Vec<i64>) {
     let Some(v) = viewer else { return (Value::Null, Vec::new()) };
@@ -314,6 +319,7 @@ pub async fn catalog(req: Req) -> R<Reply> {
     let viewer = req.viewer().await;
     let (prefs, hidden) = prefs_of(&req, viewer).await;
     Ok(Reply::ok(json!({
+        "live": true,
         "tracks": tracks, "stations": stations, "prefs": prefs, "hidden": hidden,
         "listening_all": counts.get("all").copied().unwrap_or(0),
         "server_now": crate::util::now(),
@@ -355,23 +361,24 @@ pub async fn event(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "ok": true })))
 }
 
-/// POST /api/background-music/listen `{client, station}` (every minute
-/// while music plays) -> `{listening}` on that station.
+/// POST /api/background-music/listen `{client}` (every 30 s while music
+/// plays) -> what's on the air (`broadcast::now_json`) + `{listening}`.
 pub async fn listen(req: Req) -> R<Reply> {
     let client = cut(&req.js("client").unwrap_or_default(), 64);
     if client.len() < 8 {
         return Err(Reply::err(400, "client is required"));
     }
-    let station = cut(&req.js("station").unwrap_or_else(|| "all".into()), 32);
+    // One broadcast: every listener is on the site station.
     let key = format!("{}:{client}", req.client_ip);
     {
         let mut m = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
-        if m.len() > 20_000 && !m.contains_key(&key) {
-            return Ok(Reply::ok(json!({ "listening": 0 })));
+        if m.len() <= 20_000 || m.contains_key(&key) {
+            m.insert(key, ("all".to_string(), Instant::now()));
         }
-        m.insert(key, (station.clone(), Instant::now()));
     }
-    Ok(Reply::ok(json!({ "listening": listener_counts().get(&station).copied().unwrap_or(1) })))
+    let mut v = crate::broadcast::now_json(&req.app, &req.origin()).await;
+    v["listening"] = json!(listening_total().max(1));
+    Ok(Reply::ok(v).header("Cache-Control", "no-store"))
 }
 
 /// GET / PUT /api/me/music: the listener's settings (any subset on PUT).
@@ -475,6 +482,7 @@ pub async fn admin_upload(req: Req) -> R<Reply> {
             return Err(Reply::err(500, e));
         }
     };
+    crate::broadcast::invalidate();
     audit(&req.app, Some(uid(&owner)), "background_music_upload", "background_music", Some(id), Some(title.clone())).await;
     Ok(Reply::ok(json!({ "id": id, "title": title, "processing": true })))
 }
@@ -505,6 +513,7 @@ pub async fn admin_update(req: Req) -> R<Reply> {
         )
         .await
         .map_err(|e| Reply::err(400, e))?;
+    crate::broadcast::invalidate();
     audit(&req.app, Some(uid(&owner)), "background_music_edit", "background_music", Some(id), Some(title)).await;
     Ok(Reply::ok(json!({ "ok": true })))
 }
@@ -525,6 +534,7 @@ pub async fn admin_delete(req: Req) -> R<Reply> {
     let row = req.app.db.opt("SELECT id, title FROM background_music WHERE id=$1", &[id.into()]).await.ok_or_else(|| Reply::err(404, "Track not found."))?;
     let _ = req.app.db.exec("DELETE FROM background_music WHERE id=$1", &[id.into()]).await;
     let _ = tokio::fs::remove_dir_all(track_dir(id)).await;
+    crate::broadcast::invalidate();
     audit(&req.app, Some(uid(&owner)), "background_music_delete", "background_music", Some(id), row.s("title")).await;
     Ok(Reply::ok(json!({ "ok": true })))
 }
@@ -557,6 +567,7 @@ pub async fn admin_station(req: Req) -> R<Reply> {
             &[slug.as_str().into(), req.js("name").map(|n| cut(n.trim(), 40)).filter(|n| !n.is_empty()).or(cur.s("name")).into(), req.js("description").map(|d| cut(d.trim(), 120)).or(cur.s("description")).into(), color.into(), req.json.get("enabled").and_then(Value::as_bool).unwrap_or_else(|| cur.b("enabled")).into()],
         )
         .await;
+    crate::broadcast::invalidate();
     Ok(Reply::ok(json!({ "ok": true })))
 }
 
@@ -658,7 +669,7 @@ fn ytdlp_error(stderr: &[u8], code: Option<i32>) -> String {
 /// yt-dlp rewrites the jar it's given), then signed out. Ok = its output
 /// (stdout + stderr), Err = why it failed.
 async fn ytdlp_run(args: &[&str], url: &str, secs: u64) -> Result<String, String> {
-    let jar = match std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| !p.trim().is_empty() && Path::new(p.trim()).is_file()) {
+    let jar = match crate::ytdlp::cookies_path() {
         Some(src) => {
             let copy = crate::media_files::tmp_path(".cookies.txt");
             tokio::fs::copy(src.trim(), &copy).await.ok().map(|_| copy)
@@ -830,6 +841,7 @@ pub async fn admin_import(req: Req) -> R<Reply> {
             }
         }
     });
+    crate::broadcast::invalidate();
     audit(&req.app, Some(uid(&owner)), "background_music_import", "background_music", None, Some(cut(&url, 200))).await;
     Ok(Reply::json(202, json!({ "status": "importing", "playlist": playlist, "requested": if playlist { want } else { 1 }, "job": job })))
 }

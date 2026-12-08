@@ -241,7 +241,7 @@ impl Req {
         auth::verify_token(self.app.secret(), &self.token()?)
     }
 
-    fn session_id(&self) -> Option<i64> {
+    pub(crate) fn session_id(&self) -> Option<i64> {
         self.session().and_then(|v| auth::id_of(&v["id"]))
     }
 

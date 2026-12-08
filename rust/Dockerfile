@@ -18,14 +18,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --release -p nyxframe && cp target/release/nyxframe /nyxframe
 
 FROM alpine:3.20
-# yt-dlp from pip (so plugins load) with the bgutil PO-token plugin, and
+# yt-dlp from pip (so plugins load), on the NIGHTLY channel (PyPI pre-release
+# "<date>.<time>.dev0", pinned exactly so its dependencies stay on stable
+# releases; the server's ytdlp_update job keeps it on the newest nightly), with
+# the bgutil PO-token plugin, and
 # Bun as its JavaScript runtime: YouTube's signed-in / age-restricted
 # videos need both (n-challenge + GVS PO token). Bun 1.3.14 is the newest
 # version yt-dlp supports (it warns on 1.4). The token server is the
 # bgutil provider already running on the host (:4416, host network).
 RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip curl ca-certificates tzdata python3 libstdc++ libgcc \
  && python3 -m venv /opt/ytdlp \
- && /opt/ytdlp/bin/pip install --no-cache-dir -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider \
+ && V=$(/opt/ytdlp/bin/pip index versions --pre yt-dlp 2>/dev/null | sed -n 's/^yt-dlp (\(.*\))$/\1/p') \
+ && echo "yt-dlp nightly: ${V:-unknown}" \
+ && /opt/ytdlp/bin/pip install --no-cache-dir -q -U "yt-dlp[default]${V:+==$V}" bgutil-ytdlp-pot-provider \
  && ln -s /opt/ytdlp/bin/yt-dlp /usr/local/bin/yt-dlp \
  && wget -q -O /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-musl.zip \
  && unzip -q /tmp/bun.zip -d /tmp && mv /tmp/bun-linux-x64-musl/bun /usr/local/bin/bun && rm -rf /tmp/bun.zip /tmp/bun-linux-x64-musl \

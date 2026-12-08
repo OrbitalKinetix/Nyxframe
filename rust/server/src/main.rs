@@ -10,6 +10,7 @@ mod ai;
 mod app;
 mod auth;
 mod autotag;
+mod broadcast;
 mod cleanup;
 mod community;
 mod external_comments;
@@ -28,6 +29,9 @@ mod music;
 mod pages;
 mod playlists;
 mod ramcache;
+mod ytdlp;
+mod replace;
+mod squeeze;
 mod ratelimit;
 mod routes;
 mod nocturne;
@@ -179,6 +183,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/source-thumbnail", post(serve::source_thumbnail_preview))
         .route("/api/media/{media_id}/thumbnail/source", post(serve::thumbnail_from_source))
         .route("/api/media/{media_id}/thumbnail", post(serve::set_thumbnail).delete(serve::clear_thumbnail))
+        .route("/api/media/{media_id}/replace", post(replace::replace_image))
         .route("/api/media/{media_id}/thumb", get(serve::thumb))
         .route("/api/media/{media_id}/thumb.webp", get(serve::thumb))
         .route("/api/media/{media_id}/preview", get(serve::preview))
@@ -244,8 +249,13 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/tags/{tag}/usage", get(adm::tag_usage))
         .route("/api/admin/tags/rename", post(adm::rename_tag))
         .route("/api/admin/site-settings", patch(adm::update_site_settings))
+        .route("/api/admin/youtube", get(ytdlp::admin_status))
+        .route("/api/admin/youtube/cookies", post(ytdlp::admin_save_cookies).delete(ytdlp::admin_remove_cookies))
+        .route("/api/admin/youtube/cookies/test", post(ytdlp::admin_test_cookies))
+        .route("/api/admin/youtube/update", post(ytdlp::admin_update))
         .route("/api/admin/background-music", get(music::admin_list).post(music::admin_upload))
         .route("/api/admin/background-music/reorder", post(music::admin_reorder))
+        .route("/api/admin/background-music/air", post(broadcast::admin_air))
         .route("/api/admin/background-music/import", post(music::admin_import))
         .route("/api/admin/background-music/import-playlist", post(music::admin_import))
         .route("/api/admin/background-music/{track_id}", delete(music::admin_delete).patch(music::admin_update))
@@ -253,6 +263,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/music-stations/{slug}", patch(music::admin_station))
         .route("/api/background-music", get(music::catalog))
         .route("/api/background-music/listen", post(music::listen))
+        .route("/api/background-music/now", get(broadcast::now))
         .route("/api/background-music/{track_id}/file", get(music::file))
         .route("/api/background-music/{track_id}/art", get(music::art))
         .route("/api/background-music/{track_id}/event", post(music::event))

@@ -1008,7 +1008,7 @@ pub async fn prune(app: &App) {
 
 // ---- handlers ------------------------------------------------------------------------------------
 /// Stream a multipart body: text fields into a map, the `file` part to `dest`.
-async fn stream_multipart(headers: &axum::http::HeaderMap, body: Body, dest: &str, max: u64) -> Result<(Form, Option<(String, u64)>), Reply> {
+pub(crate) async fn stream_multipart(headers: &axum::http::HeaderMap, body: Body, dest: &str, max: u64) -> Result<(Form, Option<(String, u64)>), Reply> {
     let ct = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let boundary = multer::parse_boundary(ct).map_err(|_| Reply::err(400, "Upload is empty."))?;
     let mut mp = multer::Multipart::new(body.into_data_stream(), boundary);
@@ -1160,7 +1160,7 @@ pub fn quota_message(used: u64, size: u64, quota: u64) -> Option<String> {
 /// Room for `size` more bytes from `user`: on the drives (HTTP 507,
 /// storage::upload_room) and in their quota (HTTP 507 too: "insufficient
 /// storage" is what it is).
-async fn room_check(app: &App, user: &Value, size: u64) -> Result<(), Reply> {
+pub(crate) async fn room_check(app: &App, user: &Value, size: u64) -> Result<(), Reply> {
     if !crate::storage::upload_room(size) {
         return Err(Reply::err(507, crate::storage::LOW_DISK_MSG));
     }

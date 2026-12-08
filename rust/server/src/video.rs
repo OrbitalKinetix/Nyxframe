@@ -147,7 +147,11 @@ pub struct Profile {
 /// the same picture. Only Apple players get them (every iPhone/iPad/Apple
 /// TV since 2015 decodes HEVC in hardware; most browsers can't), and only
 /// once made: the warmer makes them for the week's most watched videos.
-pub const HEVC_RUNGS: [&str; 3] = ["1440p", "1080p", "720p"];
+/// No 1080p: Mesa's hevc_vaapi (FFmpeg 6.1) codes 1080-line keyframes as
+/// 1088 lines without a crop while the sample entry says 1080, so players
+/// decoded garbage or 8 junk lines (found 2026-12-08). 1440 and 720 are
+/// multiples of 16 and come out right.
+pub const HEVC_RUNGS: [&str; 2] = ["1440p", "720p"];
 
 /// HEVC bitrate as a share of the H.264 rung's.
 const HEVC_SHARE: f64 = 0.6;
@@ -469,6 +473,15 @@ pub fn upscale_or_same(quality: &str, info: &SourceInfo) -> bool {
         let same = p.max_long >= info.long_side() && p.lines >= info.width.min(info.height);
         let (w, h) = out_dims(info.width, info.height, &p);
         same || (info.width > 0 && info.height > 0 && (w < vaapi_min("WIDTH", 256) || h < vaapi_min("HEIGHT", 128)))
+    })
+}
+
+/// Whether an HEVC rung comes out right from this source: the GPU encoder
+/// mislabels pictures whose sides aren't multiples of 16 (see HEVC_RUNGS).
+pub fn hevc_dims_ok(base: &str, info: &SourceInfo) -> bool {
+    profile(base).is_some_and(|p| {
+        let (w, h) = out_dims(info.width, info.height, &p);
+        w > 0 && h > 0 && w % 16 == 0 && h % 16 == 0
     })
 }
 
@@ -2326,7 +2339,8 @@ mod tests {
         assert_eq!(rc("1080p"), "avc1.64002A,mp4a.40.2");
         assert_eq!(rc("1440p"), "avc1.640033,mp4a.40.2");
         assert_eq!(rc("720p-hevc"), "hvc1.1.6.L120.B0,mp4a.40.2");
-        assert_eq!(rc("1080p-hevc"), "hvc1.1.6.L123.B0,mp4a.40.2");
+        // 1080p-hevc is gone (1088-line pictures, see HEVC_RUNGS).
+        assert!(profile("1080p-hevc").is_none());
         assert_eq!(rc("1440p-hevc"), "hvc1.1.6.L150.B0,mp4a.40.2");
         assert_eq!(rung_codecs(&profile("480p").unwrap(), false), "avc1.4D001F");
         // "3.0" / "4.0" went to ffmpeg as 3 / 4 before.
@@ -2547,5 +2561,14 @@ mod tests {
         assert_eq!(parse_fps_line("30000/1001,60/1").map(|f| (f * 100.0).round()), Some(2997.0));
         assert_eq!(parse_fps_line("0/0,25/1"), Some(25.0));
         assert!(bandwidth("1080p") > bandwidth("720p") && bandwidth("144p") < 300_000);
+    }
+
+    #[test]
+    fn hevc_rungs_only_for_sides_in_sixteens() {
+        let i = |w, h| SourceInfo { width: w, height: h, bitrate: 0, fps: 30.0, avc: 0, aac: 0 };
+        assert!(hevc_dims_ok("720p", &i(1920, 1080)));
+        assert!(hevc_dims_ok("1440p", &i(3840, 2160)));
+        assert!(!hevc_dims_ok("720p", &i(1920, 800)), "1280x533");
+        assert!(!HEVC_RUNGS.contains(&"1080p"));
     }
 }

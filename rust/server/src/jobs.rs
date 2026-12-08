@@ -725,7 +725,7 @@ fn start_hevc_warmer(app: &AppRef) {
                     let info = video::source_info(&app, id, &item).await;
                     let seed = video::digest_seed(id, &item);
                     for base in video::HEVC_RUNGS {
-                        if info.is_some_and(|i| video::upscale_or_same(base, &i)) {
+                        if !info.is_some_and(|i| !video::upscale_or_same(base, &i) && video::hevc_dims_ok(base, &i)) {
                             continue;
                         }
                         let q = format!("{base}-hevc");
@@ -1192,8 +1192,14 @@ pub fn start(app: &AppRef) {
     app.telemetry.start_pruner(s.telemetry_retention_days);
     spawn_loop(app, "weekly_digest", 30, 21600, digest);
     spawn_loop(app, "external_comments", 90, 900, crate::external_comments::sweep);
+    // yt-dlp on the newest nightly; the YouTube cookies tested every 6 h.
+    crate::ytdlp::init(&s.uploads_dir);
+    spawn_loop(app, "ytdlp_update", 45, crate::ytdlp::CHECK_EVERY_SECS, crate::ytdlp::sweep);
+    spawn_loop(app, "youtube_cookie_check", 900, 21600, crate::ytdlp::cookie_check);
     spawn_loop(app, "end_cards", 300, 600, crate::endcards::sweep);
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
+    // Imported videos re-encoded to ~2/3 of their size when they look the same (2026-12-08).
+    spawn_loop(app, "squeeze", 600, 600, crate::squeeze::sweep);
     // Puts series (playlist imports, "Part 1/2/3" posts) back in order.
     spawn_loop(app, "order_keeper", 45, 600, crate::tidy::sweep);
     // Nocturne: colour palettes from cached thumbnails; old clip files.

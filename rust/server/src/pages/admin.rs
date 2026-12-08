@@ -29,7 +29,7 @@ pub async fn admin(req: Req) -> R<Reply> {
     let tel = api(&req, adm::telemetry, &[], &[("limit", "1".into())]).await;
     let status = api(&req, acc::public_status, &[], &[]).await;
     let ann = api(&req, site::announcement, &[], &[]).await;
-    let tabs = [("overview", "Overview", "chart"), ("users", "Users", "users"), ("reports", "Reports", "shield"), ("flagged", "Flagged", "eye"), ("site", "Site", "gear"), ("music", "Music", "play"), ("tags", "Tags", "grid"), ("storage", "Storage", "folder"), ("speed", "Speed", "clock"), ("audit", "Audit log", "library")];
+    let tabs = [("overview", "Overview", "chart"), ("users", "Users", "users"), ("reports", "Reports", "shield"), ("flagged", "Flagged", "eye"), ("site", "Site", "gear"), ("music", "Music", "play"), ("youtube", "YouTube", "key"), ("tags", "Tags", "grid"), ("storage", "Storage", "folder"), ("speed", "Speed", "clock"), ("audit", "Audit log", "library")];
     let body = html! {
         main.page data-page="admin" {
             div.page-head { div.grow { div.kicker { "Admin" } h1 { "Console" } } }
@@ -95,7 +95,7 @@ pub async fn admin(req: Req) -> R<Reply> {
                         }
                     }
                     section data-panel="music" hidden {
-                        p.dim { "Background music plays on the site, the iPhone app and the Apple TV: crossfaded, levelled, by station." }
+                        p.dim { "Nyxframe Radio: one soundtrack for the whole site. The website, the iPhone app and the Apple TV all play the same track at the same moment: crossfaded, levelled, by station." }
                         div.row-actions {
                             label.btn { (icon("upload")) "Upload track" input type="file" accept="audio/*" #music-file hidden; }
                             form data-form="music-import" .inline {
@@ -106,6 +106,20 @@ pub async fn admin(req: Req) -> R<Reply> {
                             }
                         }
                         div #admin-music {}
+                    }
+                    section data-panel="youtube" hidden {
+                        p.dim { "The site's own YouTube sign-in cookies (playlist imports, age-restricted videos, comments, end cards) and the yt-dlp nightly it runs. When YouTube invalidates the cookies, replace them here." }
+                        div #admin-youtube { p.dim { "Loading…" } }
+                        h3 { "Replace cookies" }
+                        p.dim.small { "Sign in to YouTube in a private window, export the cookies for youtube.com (cookies.txt / Netscape format, or a cookie extension's JSON export), then close that window without signing out so YouTube doesn't rotate them." }
+                        form data-form="yt-cookies" {
+                            div.field { label { "Cookies" } textarea name="text" rows="6" spellcheck="false" autocomplete="off" placeholder="# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t…" {} }
+                            div.row-actions {
+                                label.btn.sm { (icon("upload")) "Choose exported file" input type="file" accept=".txt,.json,text/plain,application/json" #yt-cookie-file hidden; }
+                                label.check { input type="checkbox" name="test" checked; " Test with YouTube before saving" }
+                            }
+                            div.form-foot { span.err {} button.btn.primary { "Replace cookies" } }
+                        }
                     }
                     section data-panel="tags" hidden {
                         form data-form="tag-rename" {

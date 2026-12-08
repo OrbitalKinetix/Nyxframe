@@ -35,7 +35,7 @@ const MAX_HOPS: usize = 6;
 
 /// Signed-in cookies (Netscape format) shared with the YouTube importer.
 fn cookie_file() -> Option<String> {
-    std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| !p.is_empty() && std::path::Path::new(p).is_file())
+    crate::ytdlp::cookies_path()
 }
 
 // ---- address checks -----------------------------------------------------------------------------------

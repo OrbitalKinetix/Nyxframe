@@ -1,5 +1,11 @@
 # Nyxframe iOS / tvOS — to do
 
+## 2026-12-08 — replace image + site radio
+- [x] Edit sheet: "Replace with another image" (PhotosPicker `.compatible`, core `replaceMediaImage`).
+- [x] Music panel: site radio (Live · listening, station read-only unless owner, Up next / Recently played, no
+      previous / radio mode / never-play); lock screen next only for the owner, previous off.
+- [ ] Release + AltStore description mention of the radio / replace image.
+
 Updated 2026-11-29 (Discord community card).
 
 

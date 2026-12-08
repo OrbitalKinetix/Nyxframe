@@ -1,5 +1,14 @@
 # rust/web — to do
 
+## 2026-12-08 — site radio, replace image, YouTube tab
+- [x] `music.rs` rewritten as a broadcast follower: `/now` + 30 s `listen`, server clock skew, hand-over at the
+      server's time (crossfade), drift > 3 s pulled back, rejoin live after mute / hidden tab; owner-only Skip;
+      panel = Live · listening · station, Up next, Recently played, volume / crossfade / sleep.
+- [x] `studio.rs`: "Replace image" in the edit drawer (image posts), thumbnail buttons now video-only.
+- [x] `admin.rs`: YouTube tab (cookies status / replace / test / remove, yt-dlp version / update) and Music
+      "On the air" (skip, station, per-track On air / Next).
+- [ ] e2e pass over the radio with two browsers (same track, same second) and the replace flow.
+
 ## 2026-12-07 — watching & browsing
 - [x] `watchx.rs`: skips + SponsorBlock auto-skip with Undo, binge, prefetch next, even volume / night mode (Web Audio; skipped on Safari native HLS), smart speed, creator prefs, notes (N), transcript + find, translated captions, caption styles, audio only, data saver, swipe volume
 - [x] `browsex.rs`: card progress + ⋮ menu, scrub previews, instant search, J/K/Q/H, profiles page, premieres, channels, series, queue, hidden, saved-search pins

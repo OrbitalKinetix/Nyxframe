@@ -31,7 +31,7 @@ fn path(app: &App, media_id: i64) -> String {
 
 /// `Cookie:` header for youtube.com from the Netscape cookie jar.
 fn cookie_header() -> Option<String> {
-    let p = std::env::var("GALLERY_YTDLP_COOKIES").ok().filter(|p| !p.trim().is_empty())?;
+    let p = crate::ytdlp::cookies_path()?;
     let text = std::fs::read_to_string(p.trim()).ok()?;
     let now = chrono::Utc::now().timestamp();
     let pairs: Vec<String> = text
