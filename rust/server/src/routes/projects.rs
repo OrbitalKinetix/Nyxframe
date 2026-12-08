@@ -33,7 +33,7 @@ pub async fn list(req: Req) -> R<Reply> {
                 })
             })
             .collect();
-        let mut item = serde_json::json!({ "id": id, "name": name, "blurb": blurb, "website": website, "icon_url": format!("{origin}/site/img/{id}.png"), "builds": builds });
+        let mut item = serde_json::json!({ "id": id, "name": name, "blurb": blurb, "website": website, "icon_url": format!("{origin}{}", crate::pages::info::img_url(id)), "builds": builds });
         if *id == "lumisound" {
             item["desktop"] = rpc_builds()
                 .await
@@ -313,7 +313,7 @@ pub async fn altstore(req: Req) -> R<Reply> {
         }
         out.push(serde_json::json!({
             "name": name, "bundleIdentifier": bundle, "developerName": DEVELOPER, "subtitle": subtitle,
-            "localizedDescription": description, "iconURL": format!("{origin}/site/img/{app}.png"), "tintColor": tint,
+            "localizedDescription": description, "iconURL": format!("{origin}{}", crate::pages::info::img_url(app)), "tintColor": tint,
             "category": if app == "lumisound" { "entertainment" } else if app == "pixelboost" { "photo-video" } else { "utilities" },
             "screenshotURLs": [],
             // Legacy (AltStore 1.x / Signulous) fields alongside `versions`.
@@ -325,7 +325,7 @@ pub async fn altstore(req: Req) -> R<Reply> {
         "name": "Xenus Apps", "identifier": "studio.xenusanimations.apps", "subtitle": "Lumisound, Nyxframe, PixelBoost and SwarmPanel",
         "description": "Apps by Voxellic for iPhone and Apple TV: Lumisound (music player), Nyxframe (video and art gallery), PixelBoost (AI upscaler and photo editor) and SwarmPanel (Discord music bot control). Each build lands here within a minute of passing CI.",
         "sourceURL": format!("{origin}/altstore.json"), "website": format!("{origin}/other-projects"),
-        "iconURL": format!("{origin}/site/img/nyxframe.png"), "tintColor": "7C5CFF", "apps": out, "news": [],
+        "iconURL": format!("{origin}{}", crate::pages::info::img_url("nyxframe")), "tintColor": "7C5CFF", "apps": out, "news": [],
     });
     Ok(Reply::ok(src).header("Cache-Control", "public, max-age=60"))
 }

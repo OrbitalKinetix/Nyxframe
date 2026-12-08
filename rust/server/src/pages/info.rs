@@ -114,7 +114,7 @@ pub async fn other_projects(req: Req) -> R<Reply> {
             div.apps {
                 @for (id, name, tag, link, builds) in &cards {
                     div.app-card {
-                        img src=(format!("/site/img/{id}.png")) alt="" loading="lazy";
+                        img src=(img_url(id)) alt="" loading="lazy";
                         div {
                             h3 { (name) }
                             p { (tag) }
@@ -134,7 +134,7 @@ pub async fn other_projects(req: Req) -> R<Reply> {
                     }
                     @if *id == "lumisound" && !rpc.is_empty() {
                         div.app-card.app-card-sub {
-                            img src="/site/img/lumisound.png" alt="" loading="lazy";
+                            img src=(img_url("lumisound")) alt="" loading="lazy";
                             div {
                                 h3 { "Lumisound on Discord" }
                                 p { "Desktop companion for Windows, macOS and Linux: shows what you're playing in Lumisound on your Discord profile. Run it with Discord open, then enter the setup code from Lumisound → Settings → Discord on your computer." }
@@ -218,6 +218,21 @@ fn file(name: &str) -> Option<(&'static [u8], &'static str)> {
         "lumimusic.png" => (asset!("lumimusic.png"), "image/png"),
         _ => return None,
     })
+}
+
+/// `/site/img/<name>.png?v=<content hash>`: the hash changes whenever the icon does, so AltStore/SideStore
+/// and browsers fetch the new image instead of showing a cached old one. Hashed once per name.
+pub fn img_url(name: &str) -> String {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static REV: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    let file_name = format!("{name}.png");
+    let mut cache = REV.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let rev = *cache.entry(file_name.clone()).or_insert_with(|| {
+        // FNV-1a (32-bit) of the embedded bytes; 0 for an unknown name.
+        file(&file_name).map_or(0, |(data, _)| data.iter().fold(0x811c_9dc5u32, |h, b| (h ^ *b as u32).wrapping_mul(0x0100_0193)))
+    });
+    format!("/site/img/{file_name}?v={rev:08x}")
 }
 
 /// /favicon.ico, /manifest.webmanifest, /service-worker.js, /site/img/<name>.

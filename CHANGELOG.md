@@ -34,6 +34,7 @@ back to the commit titles, so write them here.
 - Frees about 11 GB of video cache: old lower-quality versions that took as much space as the original video are made again, smaller, only when someone watches them.
 
 ### Fixed
+- The AltStore/SideStore source and the Apps page showed an old logo for Lumisound; they now show its real app icon, and changed icons appear right away.
 - Some qualities of a video stopped before the end, started part-way in, or skipped a moment: a quality now only counts as ready when the whole video is there, and the broken ones are repaired or made again.
 - Opening a video right after another one could answer "the server is busy" for half a minute; it now starts within a few seconds.
 - 360p and HEVC videos declared the wrong compatibility level, which strict players could refuse.
