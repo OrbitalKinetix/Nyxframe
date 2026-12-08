@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Browse, redesigned as the Atlas (2026-12-08): a category rail on the
-/// left (A to Z with a letter index, or biggest first) whose categories open
+/// left (A to Z with a "jump to letter" menu, or biggest first) whose categories open
 /// into their subcategories, and the chosen place on the right -- its
 /// subcategories as cover tiles, then everything in it. One compact filter
 /// bar replaces the rows of pills. Requests, ordering and wording come from
@@ -19,7 +19,8 @@ struct DiscoverScreen: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             rail
-                .frame(width: 500)
+                .frame(width: 520)
+                .clipped()
                 .background(TVTheme.panel.opacity(0.55))
             ScrollView {
                 VStack(alignment: .leading, spacing: 40) {
@@ -45,41 +46,42 @@ struct DiscoverScreen: View {
 
     // MARK: Rail
 
+    /// The letter picked from "Jump to"; the rail scrolls there.
+    @State private var jump: String?
+
     private var rail: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("ATLAS").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
-                Text("Browse").font(.system(size: 52, weight: .heavy))
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Browse").font(.system(size: 48, weight: .heavy))
                 TVNowPlayingBadge()
             }
             HStack(spacing: 12) {
                 TVPill(title: "A–Z", isSelected: order == .alphabetical) { orderRaw = "az" }
                 TVPill(title: "Biggest", isSelected: order == .popular) { orderRaw = "big" }
-            }
-            ScrollViewReader { proxy in
                 if order == .alphabetical, sections.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(sections, id: \.title) { s in
-                                Button(s.title) { withAnimation { proxy.scrollTo("sec-\(s.title)", anchor: .top) } }
-                                    .font(.caption.weight(.bold))
-                            }
-                        }
-                        .padding(.vertical, 8)
+                    // One button instead of a row of 27 letters (which ran
+                    // out of the rail and over the filters on a real TV).
+                    Menu {
+                        ForEach(sections, id: \.title) { s in Button(s.title) { jump = s.title } }
+                    } label: {
+                        Image(systemName: "textformat.abc").accessibilityLabel("Jump to a letter")
                     }
-                    .scrollClipDisabled()
-                    .focusSection()
                 }
+            }
+            .fixedSize()
+            .focusSection()
+            ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 4) {
                         railRow(title: "Everything", count: nil, symbol: "sparkles", selected: model.filter.categoryId == nil) {
                             model.choose(category: nil, subcategory: nil)
                         }
                         ForEach(sections, id: \.title) { section in
                             Text(section.title)
                                 .font(TVTheme.kicker)
-                                .foregroundStyle(TVTheme.mist)
-                                .padding(.top, 14)
+                                .foregroundStyle(TVTheme.ember.opacity(0.8))
+                                .padding(.top, 16)
+                                .padding(.leading, 4)
                                 .id("sec-\(section.title)")
                             ForEach(section.categories, id: \.id) { cat in
                                 railRow(title: cat.name, count: cat.count, symbol: cat.subcategories.isEmpty ? nil : (model.filter.categoryId == cat.id ? "chevron.down" : "chevron.right"), selected: model.filter.categoryId == cat.id && model.subcategoryId == nil) {
@@ -95,30 +97,49 @@ struct DiscoverScreen: View {
                             }
                         }
                     }
-                    .padding(.vertical, 10)
+                    // Room for the focus lift, inside the rail's own edges.
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
                 }
-                .scrollClipDisabled()
+                .onChange(of: jump) { _, letter in
+                    guard let letter else { return }
+                    withAnimation { proxy.scrollTo("sec-\(letter)", anchor: .top) }
+                    jump = nil
+                }
             }
+            .focusSection()
         }
-        .padding(.horizontal, 36)
+        .padding(.leading, 40)
+        .padding(.trailing, 18)
         .padding(.top, 40)
-        .focusSection()
     }
 
     private var sections: [AtlasSection] { atlasSections(categories: model.categories, order: order) }
 
     private func railRow(title: String, count: Int64?, symbol: String?, selected: Bool, indent: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                if indent { Rectangle().fill(TVTheme.violet.opacity(0.6)).frame(width: 3, height: 34) }
-                Text(title).font(indent ? .callout : .headline).lineLimit(1)
-                Spacer(minLength: 8)
-                if let count { Text(count.compactString).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-                if let symbol { Image(systemName: symbol).font(.caption.weight(.bold)).foregroundStyle(.secondary) }
+            HStack(spacing: 12) {
+                if indent { Capsule().fill(TVTheme.violet.opacity(0.7)).frame(width: 4, height: 30) }
+                Text(title)
+                    .font(indent ? .callout : .headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let count {
+                    Text(count.compactString)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                if let symbol {
+                    Image(systemName: symbol).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 24)
+                }
             }
-            .padding(.leading, indent ? 18 : 0)
+            .padding(.leading, indent ? 20 : 0)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .foregroundStyle(selected ? TVTheme.ember : .primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? TVTheme.ember.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
     }
@@ -126,57 +147,64 @@ struct DiscoverScreen: View {
     // MARK: Header + filters
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(breadcrumb.uppercased()).font(TVTheme.kicker).tracking(3).foregroundStyle(TVTheme.cyan)
-            Text(browseHeading(filter: model.filter, category: model.category?.name, subcategory: model.subcategory?.name))
-                .font(.system(size: 56, weight: .bold))
-                .lineLimit(2)
-            HStack(spacing: 18) {
-                Menu {
-                    Picker("Show", selection: kindBinding) {
-                        Text("Everything").tag("all")
-                        Text("Videos").tag("video")
-                        Text("Images").tag("image")
-                    }
-                } label: { Label(kindLabel, systemImage: "square.grid.2x2") }
-                Menu {
-                    ForEach(browseLengths(), id: \.self) { l in
-                        Button { model.update { $0.length = l } } label: {
-                            if model.filter.length == l { Label(lengthLabel(length: l), systemImage: "checkmark") } else { Text(lengthLabel(length: l)) }
-                        }
-                    }
-                } label: { Label(lengthLabel(length: model.filter.length), systemImage: "timer") }
-                Menu {
-                    ForEach(browseSorts(), id: \.key) { s in
-                        Button { model.update { $0.sort = s.key } } label: {
-                            if model.filter.sort == s.key { Label(s.label, systemImage: "checkmark") } else { Text(s.label) }
-                        }
-                    }
-                } label: { Label(browseSorts().first { $0.key == model.filter.sort }?.label ?? "Newest", systemImage: "arrow.up.arrow.down") }
-                Menu {
-                    ForEach(["show", "hide", "only"], id: \.self) { mode in
-                        Button {
-                            adultMode = mode
-                            model.update { $0.adult = mode }
-                        } label: {
-                            if model.filter.adult == mode { Label(adultLabel(mode: mode), systemImage: "checkmark") } else { Text(adultLabel(mode: mode)) }
-                        }
-                    }
-                } label: { Label(adultLabel(mode: model.filter.adult), systemImage: "eye") }
-                if session.currentUser != nil {
-                    TVPill(title: "Hide watched", isSelected: model.filter.hideWatched) { model.update { $0.hideWatched.toggle() } }
-                }
-                Spacer()
-                Button {
-                    if let pick = model.items.filter({ $0.locked != true }).randomElement() { navigator.openMedia(pick, in: model.items) }
-                } label: { Image(systemName: "sparkles") }
-                .disabled(model.items.isEmpty)
-                NavigationLink(value: TVRoute.slideshow(items: model.items.filter { !$0.isVideo && $0.locked != true })) {
-                    Image(systemName: "play.rectangle.on.rectangle")
-                }
-                .disabled(model.items.allSatisfy { $0.isVideo || $0.locked == true })
-                NavigationLink(value: TVRoute.nightGallery(query: "")) { Image(systemName: "moon.stars") }
+        VStack(alignment: .leading, spacing: 14) {
+            if model.category != nil {
+                Text(breadcrumb.uppercased()).font(TVTheme.kicker).tracking(3).foregroundStyle(TVTheme.cyan).lineLimit(1)
             }
+            HStack(alignment: .center, spacing: 24) {
+                Text(browseHeading(filter: model.filter, category: model.category?.name, subcategory: model.subcategory?.name))
+                    .font(.system(size: 52, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                tools.fixedSize()
+            }
+            // The filters scroll sideways if they ever need more room than
+            // the screen has, instead of squeezing their words letter by letter.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    filterMenu("Type", value: kindLabel, symbol: "square.grid.2x2") {
+                        Picker("Show", selection: kindBinding) {
+                            Text("Everything").tag("all")
+                            Text("Videos").tag("video")
+                            Text("Images").tag("image")
+                        }
+                    }
+                    filterMenu("Length", value: lengthLabel(length: model.filter.length), symbol: "timer") {
+                        ForEach(browseLengths(), id: \.self) { l in
+                            Button { model.update { $0.length = l } } label: {
+                                if model.filter.length == l { Label(lengthLabel(length: l), systemImage: "checkmark") } else { Text(lengthLabel(length: l)) }
+                            }
+                        }
+                    }
+                    filterMenu("Sort", value: browseSorts().first { $0.key == model.filter.sort }?.label ?? "Newest", symbol: "arrow.up.arrow.down") {
+                        ForEach(browseSorts(), id: \.key) { s in
+                            Button { model.update { $0.sort = s.key } } label: {
+                                if model.filter.sort == s.key { Label(s.label, systemImage: "checkmark") } else { Text(s.label) }
+                            }
+                        }
+                    }
+                    filterMenu("18+", value: adultLabel(mode: model.filter.adult), symbol: "eye") {
+                        ForEach(["show", "hide", "only"], id: \.self) { mode in
+                            Button {
+                                adultMode = mode
+                                model.update { $0.adult = mode }
+                            } label: {
+                                if model.filter.adult == mode { Label(adultLabel(mode: mode), systemImage: "checkmark") } else { Text(adultLabel(mode: mode)) }
+                            }
+                        }
+                    }
+                    if session.currentUser != nil {
+                        Button { model.update { $0.hideWatched.toggle() } } label: {
+                            chip("Watched", value: model.filter.hideWatched ? "Hidden" : "Shown", symbol: model.filter.hideWatched ? "eye.slash" : "checkmark.circle")
+                        }
+                    }
+                }
+                .padding(.vertical, 18)
+                .padding(.horizontal, 12)
+            }
+            .padding(.horizontal, -12)
+            .focusSection()
             if model.filter.adult == "only", session.currentUser?.ageVerifiedAt == nil {
                 Label(session.currentUser == nil
                       ? "18+ posts stay locked until you sign in with an age-verified account."
@@ -186,7 +214,39 @@ struct DiscoverScreen: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Surprise me, slideshow and Night Gallery, beside the title.
+    private var tools: some View {
+        HStack(spacing: 14) {
+            Button {
+                if let pick = model.items.filter({ $0.locked != true }).randomElement() { navigator.openMedia(pick, in: model.items) }
+            } label: { Image(systemName: "sparkles").accessibilityLabel("Surprise me") }
+            .disabled(model.items.isEmpty)
+            NavigationLink(value: TVRoute.slideshow(items: model.items.filter { !$0.isVideo && $0.locked != true })) {
+                Image(systemName: "play.rectangle.on.rectangle").accessibilityLabel("Slideshow")
+            }
+            .disabled(model.items.allSatisfy { $0.isVideo || $0.locked == true })
+            NavigationLink(value: TVRoute.nightGallery(query: "")) { Image(systemName: "moon.stars").accessibilityLabel("Night Gallery") }
+        }
         .focusSection()
+    }
+
+    private func filterMenu<Content: View>(_ title: String, value: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu { content() } label: { chip(title, value: value, symbol: symbol) }
+    }
+
+    /// A filter's name over its current value, never wrapped.
+    private func chip(_ title: String, value: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.callout)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title.uppercased()).font(.caption2.weight(.heavy)).tracking(2).foregroundStyle(.secondary)
+                Text(value).font(.callout.weight(.semibold))
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 
     private var breadcrumb: String {
@@ -250,8 +310,10 @@ struct DiscoverScreen: View {
                     }
                 }
                 .padding(.vertical, 24)
+                .padding(.horizontal, 24)
             }
-            .scrollClipDisabled()
+            // Clipped to the content side so the row never slides over the rail.
+            .padding(.horizontal, -24)
         }
         .focusSection()
     }

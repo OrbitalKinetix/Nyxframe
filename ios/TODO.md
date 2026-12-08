@@ -11,6 +11,8 @@ Logic in `rust/core/src/tv_browse.rs`; server `GET /api/tv/atlas` + Home's queue
 - [x] Watch → Projector: six moods, reel counter
 - [x] Trending → The Chart: top ten with movement since last look (6 h snapshot), focus spotlight, Climbing grid, creator podium; window list fixed (server has no "This year")
 - [x] Library → Your Shelf: sidebar (Continue with progress bars, Queue, Notes → play at the moment, Liked, Following, Collections), Who's watching (profiles, PIN)
+- [x] Atlas overlap fix (owner photo 2026-12-08): letter row ran out of the rail over the filters, filter menus wrapped letter-by-letter -> "Jump to a letter" menu, two-line filter chips in a sideways scroll, clipped rail and tile row
+- [x] Atlas overlap fix (owner photo 2026-12-08): letter row ran out of the rail over the filters, filter menus wrapped letter by letter -> "Jump to a letter" menu, two-line filter chips in a sideways scroll, clipped rail and tile row
 - [ ] CI screenshots of the five screens on tvOS
 - [ ] Apple TV HD check: the backdrop crossfade + focus probes should stay smooth (watch for frame drops)
 
