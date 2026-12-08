@@ -72,6 +72,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/auth/device/poll", post(tv::device_poll))
         .route("/api/auth/device/approve", post(tv::device_approve))
         .route("/api/tv/home", get(tv::home))
+        .route("/api/tv/atlas", get(tv::atlas))
         .route("/api/me/unread", get(tv::unread))
         .route("/link", get(tv::link_get).post(tv::link_post))
         .route("/api/me", get(acc::me))

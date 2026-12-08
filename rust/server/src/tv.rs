@@ -264,6 +264,22 @@ pub async fn home(req: Req) -> R<Reply> {
             }
         }
     );
+    // Watching (2026-12-07): the profile's queue, pinned searches, premieres.
+    let (queue, pinned, premieres) = tokio::join!(
+        async {
+            match viewer {
+                Some(_) => api(&req, crate::watch::queue::list, &[], &[]).await,
+                None => Value::Null,
+            }
+        },
+        async {
+            match viewer {
+                Some(v) => pages::pinned_rows(&req, v).await,
+                None => Vec::new(),
+            }
+        },
+        crate::watch::premieres::upcoming(&req.app, 12)
+    );
     let cats: Vec<(i64, String)> = cats["categories"].as_array().into_iter().flatten().take(10).filter_map(|c| Some((c.i("id")?, c.s("name")?))).collect();
     let rows = futures_util::future::join_all(cats.iter().map(|(id, _)| {
         let id = id.to_string();
@@ -280,6 +296,7 @@ pub async fn home(req: Req) -> R<Reply> {
         }
     };
     push("resume", "Continue watching", media_of(&resume));
+    push("queue", "Your queue", media_of(&queue));
     push("trending", "Trending now", trending);
     push("new", "New arrivals", fresh);
     push("videos", "Videos", media_of(&videos));
@@ -292,11 +309,62 @@ pub async fn home(req: Req) -> R<Reply> {
         }
     }
     push("popular", "Most viewed", media_of(&popular));
-    let out = json!({ "hero": hero, "shelves": shelves });
+    // Pinned saved searches go right after the personal rows.
+    let at = shelves.iter().take_while(|s| matches!(s["key"].as_str(), Some("resume" | "queue"))).count();
+    for (k, (name, _, rows)) in pinned.into_iter().enumerate().rev() {
+        if !rows.is_empty() {
+            shelves.insert(at, json!({ "key": format!("pinned-{k}"), "title": name, "media": rows }));
+        }
+    }
+    let out = json!({ "hero": hero, "shelves": shelves, "premieres": premieres });
     if viewer.is_none() {
         *ANON_HOME.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), out.clone()));
     }
     Ok(Reply::ok(out).header("Cache-Control", "private, max-age=30"))
+}
+
+// ---- atlas (Browse) -------------------------------------------------------------------------------
+/// `GET /api/tv/atlas`: the category tree for Browse on Apple TV:
+/// `{categories: [{id, name, count, cover, subcategories: [{id, name, count, cover}]}]}`.
+/// Counts and covers are public, all-ages posts only (the cover is the most
+/// viewed one), so the answer is the same for everyone and cached 10 minutes.
+pub async fn atlas(req: Req) -> R<Reply> {
+    static CACHE: LazyLock<Mutex<Option<(Instant, Value)>>> = LazyLock::new(Default::default);
+    if let Some((at, v)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < Duration::from_secs(600) {
+            return Ok(Reply::ok(v.clone()).header("Cache-Control", "public, max-age=300"));
+        }
+    }
+    let db = &req.app.db;
+    let visible = "m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false";
+    let cats_sql = format!(
+        "SELECT c.id, c.name, c.media_kind, COUNT(m.id) AS n, \
+                (array_agg(m.id ORDER BY m.views DESC NULLS LAST, m.id DESC))[1] AS cover \
+         FROM categories c JOIN {} cl ON cl.category_id=c.id JOIN media_items m ON m.id=cl.media_id AND {visible} \
+         GROUP BY c.id HAVING COUNT(m.id) > 0 ORDER BY lower(c.name)",
+        crate::media::CATEGORY_LINKS
+    );
+    let subs_sql = format!(
+        "SELECT s.id, s.category_id, s.name, COUNT(m.id) AS n, (array_agg(m.id ORDER BY m.views DESC NULLS LAST, m.id DESC))[1] AS cover \
+         FROM subcategories s JOIN media_item_subcategories ms ON ms.subcategory_id=s.id JOIN media_items m ON m.id=ms.media_id AND {visible} \
+         GROUP BY s.id HAVING COUNT(m.id) > 0 ORDER BY lower(s.name)"
+    );
+    let (cats, subs) = tokio::join!(db.all(&cats_sql, &[]), db.all(&subs_sql, &[]));
+    let thumb = |id: Option<i64>| id.map(|i| format!("/api/media/{i}/thumb.webp?w=640"));
+    let mut grouped: HashMap<i64, Vec<Value>> = HashMap::new();
+    for r in &subs {
+        grouped.entry(r.i("category_id").unwrap_or(0)).or_default().push(json!({ "id": r.i("id"), "name": r.s("name"), "count": r.i("n").unwrap_or(0), "cover": thumb(r.i("cover")) }));
+    }
+    let out: Vec<Value> = cats
+        .iter()
+        .map(|c| {
+            let id = c.i("id").unwrap_or(0);
+            json!({ "id": id, "name": c.s("name"), "kind": c.s("media_kind"), "count": c.i("n").unwrap_or(0), "cover": thumb(c.i("cover")), "subcategories": grouped.remove(&id).unwrap_or_default() })
+        })
+        .collect();
+    let v = json!({ "categories": out });
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone()));
+    Ok(Reply::ok(v).header("Cache-Control", "public, max-age=300"))
 }
 
 // ---- unread -----------------------------------------------------------------------------------------

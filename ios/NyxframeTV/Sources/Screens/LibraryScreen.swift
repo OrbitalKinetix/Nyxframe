@@ -1,88 +1,200 @@
 import SwiftUI
 
-/// Following feed, liked posts and collections -- the web app's
-/// Following / Liked / Collections pages under one tab.
+/// Library, redesigned as Your Shelf (2026-12-08): a sidebar of shelves --
+/// continue watching (with how far you got), your queue, notes you left at
+/// a moment, liked, following, collections -- and the chosen one beside
+/// it, plus who's watching (viewer profiles) in the corner. The shelves,
+/// their wording and every request are the Rust core's (`shelf_sections`,
+/// `tv_shelf_page`, `shelf_notes`, `tv_collections`, `profiles`).
 struct LibraryScreen: View {
-    enum Section: String, CaseIterable, Identifiable {
-        case following = "Following"
-        case liked = "Liked"
-        case collections = "Collections"
-        var id: String { rawValue }
-    }
-
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
-    @State private var section: Section = .following
+    @State private var section: ShelfSection = .resume
     @State private var items: [MediaItem] = []
+    @State private var progress: [Int64: Double] = [:]
+    @State private var notes: [ShelfNote] = []
     @State private var myCollections: [CollectionSummary] = []
     @State private var publicCollections: [CollectionSummary] = []
+    @State private var profiles: ProfileList?
+    @State private var pinFor: ViewerProfile?
+    @State private var pin = ""
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var reachedEnd = false
     @State private var errorMessage: String?
     @State private var generation = 0
+    @State private var playing: ChannelsScreen.Tuned?
 
-    private let pageSize = 48
+    private let pageSize: UInt32 = 48
+    private let entries = shelfSections()
+    private var entry: ShelfEntry { entries.first { $0.section == section } ?? entries[0] }
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: 3)
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 40) {
-                HStack(alignment: .bottom) {
-                    Text("Library").font(.system(size: 64, weight: .heavy))
-                    Spacer()
-                    HStack(spacing: 16) {
-                        ForEach(Section.allCases) { option in
-                            TVPill(title: option.rawValue, isSelected: section == option) { section = option }
+        HStack(alignment: .top, spacing: 0) {
+            sidebar
+                .frame(width: 460)
+                .background(TVTheme.panel.opacity(0.55))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 36) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(entry.title, systemImage: entry.symbol).font(.system(size: 52, weight: .heavy))
+                        if !items.isEmpty, section != .notes, section != .collections {
+                            Text("\(items.count)\(reachedEnd ? "" : "+")").font(TVTheme.kicker).foregroundStyle(TVTheme.mist)
                         }
                     }
+                    content
                 }
-                .focusSection()
-
-                if session.currentUser == nil && section != .collections {
-                    TVSignInPrompt(reason: section == .following
-                                   ? "Follow creators to build a feed of their latest uploads."
-                                   : "Everything you like while browsing collects here.")
-                } else if section == .collections {
-                    collectionsView
-                } else {
-                    feedView
-                }
+                .padding(.horizontal, 60)
+                .padding(.vertical, 40)
             }
-            .padding(.horizontal, 80)
-            .padding(.vertical, 40)
         }
         .tvScreenBackground()
-        .task(id: "\(section.rawValue)|\(session.currentUser?.id ?? 0)") { await load() }
+        .task(id: "\(String(describing: section))|\(session.currentUser?.id ?? 0)") { await load() }
+        .task(id: session.currentUser?.id) {
+            profiles = session.currentUser == nil ? nil : try? await NyxCoreBridge.shared.profiles()
+        }
+        .fullScreenCover(item: $playing) { t in TVMediaPlayerLoader(mediaId: t.id, startAt: max(1, t.offset)) }
+        .alert("Enter PIN", isPresented: Binding(get: { pinFor != nil }, set: { if !$0 { pinFor = nil } })) {
+            SecureField("PIN", text: $pin)
+            Button("Switch") { if let p = pinFor { switchTo(p, pin: pin) }; pin = "" }
+            Button("Cancel", role: .cancel) { pin = "" }
+        }
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("YOUR SHELF").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+            Text("Library").font(.system(size: 52, weight: .heavy)).padding(.bottom, 12)
+            ForEach(entries, id: \.section) { e in
+                Button { section = e.section } label: {
+                    HStack(spacing: 16) {
+                        Image(systemName: e.symbol).frame(width: 36)
+                        Text(e.title).font(.headline).lineLimit(1)
+                        Spacer()
+                        if e.needsSignIn, session.currentUser == nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    .foregroundStyle(section == e.section ? TVTheme.ember : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+            if let profiles, profiles.profiles.count > 1 {
+                Text("WHO'S WATCHING").font(TVTheme.kicker).foregroundStyle(TVTheme.mist)
+                ForEach(profiles.profiles, id: \.id) { p in
+                    Button { switchTo(p, pin: nil) } label: {
+                        HStack(spacing: 14) {
+                            Text(String(p.name.prefix(1)).uppercased())
+                                .font(.headline.weight(.heavy))
+                                .frame(width: 52, height: 52)
+                                .background(Color(hex: p.color), in: RoundedRectangle(cornerRadius: 12))
+                            Text(p.name).font(.callout).lineLimit(1)
+                            if p.kids { Text("Kids").font(.caption2.bold()).foregroundStyle(.secondary) }
+                            Spacer()
+                            if p.current { Image(systemName: "checkmark").foregroundStyle(TVTheme.ember) }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 36)
+        .padding(.vertical, 40)
+        .focusSection()
+    }
+
+    private func switchTo(_ p: ViewerProfile, pin: String?) {
+        Task {
+            guard let result = try? await NyxCoreBridge.shared.switchProfile(profileId: p.id, pin: pin) else { return }
+            switch result {
+            case .needsPin:
+                pinFor = p
+            case .switched:
+                WatchingPreferences.profileId = p.id
+                if p.id == 0 { NyxCoreBridge.shared.setProfile(profileId: nil) }
+                profiles = try? await NyxCoreBridge.shared.profiles()
+                await load()
+            }
+        }
+    }
+
+    // MARK: Content
+
+    @ViewBuilder
+    private var content: some View {
+        if entry.needsSignIn && session.currentUser == nil {
+            TVSignInPrompt(reason: entry.empty)
+        } else if isLoading && items.isEmpty && notes.isEmpty && myCollections.isEmpty && publicCollections.isEmpty {
+            TVLoadingView()
+        } else if let errorMessage, items.isEmpty {
+            TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load \(entry.title.lowercased())", message: errorMessage) { Task { await load() } }
+        } else {
+            switch section {
+            case .notes: notesView
+            case .collections: collectionsView
+            default: gridView
+            }
+        }
     }
 
     @ViewBuilder
-    private var feedView: some View {
-        if isLoading && items.isEmpty {
-            TVLoadingView()
-        } else if let errorMessage, items.isEmpty {
-            TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load \(section.rawValue.lowercased())", message: errorMessage) {
-                Task { await load() }
-            }
-        } else if items.isEmpty {
-            TVMessageView(
-                systemImage: section == .following ? "person.2" : "heart",
-                title: section == .following ? "No posts from people you follow yet" : "You haven't liked anything yet",
-                message: section == .following ? "Find creators in Search or Trending and follow them." : "Press Like on any post to save it here."
-            )
+    private var gridView: some View {
+        if items.isEmpty {
+            TVMessageView(systemImage: entry.symbol, title: "Nothing here yet", message: entry.empty)
         } else {
-            TVMediaGrid(items: items, onReachEnd: { item in
-                Task { await loadMore(after: item) }
-            }) { item, all in navigator.openMedia(item, in: all) }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
+                ForEach(items) { item in
+                    TVMediaCard(item: item, progress: progress[Int64(item.id)]) { navigator.openMedia(item, in: items) }
+                        .onAppear { Task { await loadMore(after: item) } }
+                }
+            }
+            .focusSection()
             if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
         }
     }
 
     @ViewBuilder
+    private var notesView: some View {
+        if notes.isEmpty {
+            TVMessageView(systemImage: entry.symbol, title: "No notes yet", message: entry.empty)
+        } else {
+            VStack(spacing: 18) {
+                ForEach(notes, id: \.id) { n in
+                    Button { playing = ChannelsScreen.Tuned(id: Int(n.mediaId), offset: n.at) } label: {
+                        HStack(spacing: 24) {
+                            CachedAsyncImage(url: URL(string: n.thumbUrl)) { phase in
+                                if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
+                            }
+                            .frame(width: 240, height: 135)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(alignment: .bottomTrailing) {
+                                Text(playerFormatTime(seconds: n.at)).font(.caption.monospacedDigit().bold())
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6)).padding(8)
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(n.label.isEmpty ? "Note at \(playerFormatTime(seconds: n.at))" : n.label).font(.headline).lineLimit(2)
+                                Text(n.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "play.fill").foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                    }
+                    .buttonStyle(.card)
+                }
+            }
+            .focusSection()
+        }
+    }
+
+    @ViewBuilder
     private var collectionsView: some View {
-        if isLoading && myCollections.isEmpty && publicCollections.isEmpty {
-            TVLoadingView()
-        } else if myCollections.isEmpty && publicCollections.isEmpty {
-            TVMessageView(systemImage: "folder", title: "No collections yet", message: "Collections made on the website or iPhone app show up here.")
+        if myCollections.isEmpty && publicCollections.isEmpty {
+            TVMessageView(systemImage: "folder", title: "No collections yet", message: entry.empty)
         } else {
             if !myCollections.isEmpty { collectionRow("Your collections", myCollections) }
             if !publicCollections.isEmpty { collectionRow("Community collections", publicCollections) }
@@ -91,9 +203,8 @@ struct LibraryScreen: View {
 
     private func collectionRow(_ title: String, _ rows: [CollectionSummary]) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title3.bold())
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: TVTheme.gridSpacing, alignment: .top), count: TVTheme.gridColumns),
-                      alignment: .leading, spacing: TVTheme.gridSpacing) {
+            TVSectionHeader(title: title)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
                 ForEach(rows) { collection in
                     TVCollectionCard(collection: collection, width: nil) { navigator.push(.collection(collection.id)) }
                 }
@@ -102,57 +213,71 @@ struct LibraryScreen: View {
         .focusSection()
     }
 
-    // MARK: Loading
-
-    private func fetch(offset: Int) async throws -> [MediaItem] {
-        switch section {
-        case .following: return try await GalleryAPIClient.shared.followingFeed(limit: pageSize, offset: offset)
-        case .liked: return try await GalleryAPIClient.shared.likedFeed(limit: pageSize, offset: offset)
-        case .collections: return []
-        }
-    }
+    // MARK: Loading (every request goes through the core)
 
     private func load() async {
         generation += 1
-        let requestGeneration = generation
+        let gen = generation
         errorMessage = nil
         isLoading = true
-        defer { if requestGeneration == generation { isLoading = false } }
-        if section == .collections {
-            let signedIn = session.currentUser != nil
-            async let everyone = GalleryAPIClient.shared.collections(mine: false)
-            let mineRows: [CollectionSummary] = signedIn ? ((try? await GalleryAPIClient.shared.collections(mine: true)) ?? []) : []
-            let allRows: [CollectionSummary] = (try? await everyone) ?? []
-            guard requestGeneration == generation else { return }
-            myCollections = mineRows
-            let mineIds = Set(mineRows.map(\.id))
-            publicCollections = allRows.filter { !mineIds.contains($0.id) }
-            return
-        }
-        guard session.currentUser != nil else { items = []; return }
+        defer { if gen == generation { isLoading = false } }
         items = []
+        notes = []
         reachedEnd = false
-        do {
-            let page = try await fetch(offset: 0)
-            guard requestGeneration == generation else { return }
-            items = page
-            reachedEnd = page.count < pageSize
-        } catch {
-            guard requestGeneration == generation else { return }
-            if !error.isCancellation { errorMessage = error.localizedDescription }
+        let core = NyxCoreBridge.shared
+        switch section {
+        case .collections:
+            let signedIn = session.currentUser != nil
+            async let everyone = try? core.tvCollections(mine: false)
+            let mine: [CollectionSummary] = signedIn ? ((try? await core.tvCollections(mine: true)).map(TVDecode.collections) ?? []) : []
+            let all = (await everyone).map(TVDecode.collections) ?? []
+            guard gen == generation else { return }
+            myCollections = mine
+            let mineIds = Set(mine.map(\.id))
+            publicCollections = all.filter { !mineIds.contains($0.id) }
+        case .notes:
+            guard session.currentUser != nil else { return }
+            do {
+                let n = try await core.shelfNotes()
+                guard gen == generation else { return }
+                notes = n
+            } catch {
+                guard gen == generation else { return }
+                errorMessage = error.coreMessage
+            }
+        default:
+            guard session.currentUser != nil else { return }
+            do {
+                let page = TVDecode.media(try await core.tvShelfPage(section: section, offset: 0, limit: pageSize))
+                guard gen == generation else { return }
+                items = page
+                reachedEnd = page.count < Int(pageSize) || section == .resume || section == .queue
+                await loadProgress(page)
+            } catch {
+                guard gen == generation else { return }
+                errorMessage = error.coreMessage
+            }
         }
     }
 
     private func loadMore(after item: MediaItem) async {
-        guard let index = items.firstIndex(where: { $0.id == item.id }), index >= items.count - 6,
-              !reachedEnd, !isLoadingMore, !isLoading else { return }
-        let requestGeneration = generation
+        guard !reachedEnd, !isLoadingMore, !isLoading, items.suffix(6).contains(where: { $0.id == item.id }) else { return }
+        let gen = generation
         isLoadingMore = true
         defer { isLoadingMore = false }
-        guard let page = try? await fetch(offset: items.count), requestGeneration == generation else { return }
+        guard let bytes = try? await NyxCoreBridge.shared.tvShelfPage(section: section, offset: UInt32(items.count), limit: pageSize), gen == generation else { return }
+        let page = TVDecode.media(bytes)
         let known = Set(items.map(\.id))
         items.append(contentsOf: page.filter { !known.contains($0.id) })
-        reachedEnd = page.count < pageSize
+        reachedEnd = page.count < Int(pageSize)
+        await loadProgress(page)
+    }
+
+    /// How far into each card's video this profile got (one request a page).
+    private func loadProgress(_ page: [MediaItem]) async {
+        let ids = page.filter(\.isVideo).map { Int64($0.id) }
+        guard !ids.isEmpty else { return }
+        for p in await NyxCoreBridge.shared.cardProgress(ids: ids) { progress[p.id] = p.fraction }
     }
 }
 

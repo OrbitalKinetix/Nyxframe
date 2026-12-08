@@ -1,135 +1,183 @@
 import SwiftUI
 
-/// Browse -- every post as an endlessly scrolling grid with category,
-/// media-type, 18+ and sort filters, plus an "On this day" shelf for
-/// signed-in viewers. Like the website's Browse page.
+/// Browse, redesigned as the Atlas (2026-12-08): a category rail on the
+/// left (A to Z with a letter index, or biggest first) whose categories open
+/// into their subcategories, and the chosen place on the right -- its
+/// subcategories as cover tiles, then everything in it. One compact filter
+/// bar replaces the rows of pills. Requests, ordering and wording come from
+/// the Rust core (`tv_browse.rs`); this view only lays them out.
 struct DiscoverScreen: View {
     @EnvironmentObject private var session: SessionStore
-    @StateObject private var feed = FeedViewModel()
-    @State private var categories: [CategorySummary] = []
-    @State private var memories: [MediaItem] = []
     @EnvironmentObject private var navigator: TVNavigator
-    @State private var loadedOnce = false
-
-    private static let sorts: [(String, String)] = [
-        ("new", "Newest"), ("trending", "Trending"), ("popular", "Most liked"),
-        ("views", "Most viewed"), ("downloads", "Most downloaded"), ("old", "Oldest"),
-    ]
-    private static let kinds: [(String?, String)] = [(nil, "All"), ("image", "Images"), ("video", "Videos")]
-    /// The web app's 18+ filter ("18+ posts" in Discover's filter panel).
-    private static let adultModes: [(String, String)] = [("show", "Show 18+"), ("hide", "Hide 18+"), ("only", "Only 18+")]
+    @StateObject private var model = AtlasModel()
     /// Remembered on this TV, like the web app keeps it for the session.
     @AppStorage("nyxframe_tv_adult_filter") private var adultMode = "show"
+    @AppStorage("nyxframe_tv_atlas_order") private var orderRaw = "az"
+
+    private var order: AtlasOrder { orderRaw == "big" ? .popular : .alphabetical }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 44) {
-                hero
-                filters
-                if !memories.isEmpty {
-                    TVMediaShelf(title: "On this day", items: memories) { item, all in open(item, in: all) }
+        HStack(alignment: .top, spacing: 0) {
+            rail
+                .frame(width: 500)
+                .background(TVTheme.panel.opacity(0.55))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 40) {
+                    header
+                    if let cat = model.category, model.subcategoryId == nil, !cat.subcategories.isEmpty {
+                        subcategoryTiles(cat)
+                    }
+                    results
                 }
-                results
+                .padding(.horizontal, 60)
+                .padding(.vertical, 40)
             }
-            .padding(.horizontal, 80)
-            .padding(.vertical, 40)
+            .background(alignment: .top) { backdrop }
         }
         .tvScreenBackground()
         .task {
-            guard !loadedOnce else { return }
-            loadedOnce = true
-            feed.adult = adultMode == "show" ? nil : adultMode
-            if let sort = session.currentUser?.userSettings?.defaultSort, !sort.isEmpty { feed.sort = sort }
-            Task { await loadLookups() }
-            await feed.loadInitial()
-        }
-        .onChange(of: session.currentUser?.id) { _, _ in
-            Task { await loadMemories() }
+            guard !model.started else { return }
+            model.filter.adult = adultMode
+            if let sort = session.currentUser?.userSettings?.defaultSort, !sort.isEmpty { model.filter.sort = sort }
+            await model.start()
         }
     }
 
-    // MARK: Sections
+    // MARK: Rail
 
-    private var hero: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Browse").font(.system(size: 64, weight: .bold))
-                Text("Everything, newest first.").font(.headline).foregroundStyle(.secondary)
+    private var rail: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("ATLAS").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+                Text("Browse").font(.system(size: 52, weight: .heavy))
                 TVNowPlayingBadge()
             }
-            Spacer()
-            HStack(spacing: 24) {
-                NavigationLink(value: TVRoute.slideshow(items: feed.items.filter { !$0.isVideo && $0.locked != true })) {
-                    Label("Slideshow", systemImage: "play.rectangle.on.rectangle")
+            HStack(spacing: 12) {
+                TVPill(title: "A–Z", isSelected: order == .alphabetical) { orderRaw = "az" }
+                TVPill(title: "Biggest", isSelected: order == .popular) { orderRaw = "big" }
+            }
+            ScrollViewReader { proxy in
+                if order == .alphabetical, sections.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(sections, id: \.title) { s in
+                                Button(s.title) { withAnimation { proxy.scrollTo("sec-\(s.title)", anchor: .top) } }
+                                    .font(.caption.weight(.bold))
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    .scrollClipDisabled()
+                    .focusSection()
                 }
-                .disabled(feed.items.allSatisfy { $0.isVideo || $0.locked == true })
-                NavigationLink(value: TVRoute.nightGallery(query: "")) {
-                    Label("Night Gallery", systemImage: "moon.stars")
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        railRow(title: "Everything", count: nil, symbol: "sparkles", selected: model.filter.categoryId == nil) {
+                            model.choose(category: nil, subcategory: nil)
+                        }
+                        ForEach(sections, id: \.title) { section in
+                            Text(section.title)
+                                .font(TVTheme.kicker)
+                                .foregroundStyle(TVTheme.mist)
+                                .padding(.top, 14)
+                                .id("sec-\(section.title)")
+                            ForEach(section.categories, id: \.id) { cat in
+                                railRow(title: cat.name, count: cat.count, symbol: cat.subcategories.isEmpty ? nil : (model.filter.categoryId == cat.id ? "chevron.down" : "chevron.right"), selected: model.filter.categoryId == cat.id && model.subcategoryId == nil) {
+                                    model.choose(category: cat, subcategory: nil)
+                                }
+                                if model.filter.categoryId == cat.id {
+                                    ForEach(cat.subcategories, id: \.id) { sub in
+                                        railRow(title: sub.name, count: sub.count, symbol: nil, selected: model.subcategoryId == sub.id, indent: true) {
+                                            model.choose(category: cat, subcategory: sub)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 10)
                 }
-                Button {
-                    if let pick = feed.items.filter({ $0.locked != true }).randomElement() { open(pick, in: feed.items) }
-                } label: {
-                    Label("Surprise Me", systemImage: "sparkles")
-                }
-                .disabled(feed.items.isEmpty)
-                Button {
-                    Task { await feed.loadInitial() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
+                .scrollClipDisabled()
             }
         }
+        .padding(.horizontal, 36)
+        .padding(.top, 40)
         .focusSection()
     }
 
-    private var filters: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    TVPill(title: "All categories", isSelected: feed.categoryId == nil) { setCategory(nil) }
-                    ForEach(categories) { category in
-                        TVPill(title: category.name, isSelected: feed.categoryId == category.id) { setCategory(category.id) }
-                    }
-                }
-                .padding(.vertical, 12)
+    private var sections: [AtlasSection] { atlasSections(categories: model.categories, order: order) }
+
+    private func railRow(title: String, count: Int64?, symbol: String?, selected: Bool, indent: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                if indent { Rectangle().fill(TVTheme.violet.opacity(0.6)).frame(width: 3, height: 34) }
+                Text(title).font(indent ? .callout : .headline).lineLimit(1)
+                Spacer(minLength: 8)
+                if let count { Text(count.compactString).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                if let symbol { Image(systemName: symbol).font(.caption.weight(.bold)).foregroundStyle(.secondary) }
             }
-            .scrollClipDisabled()
-            // Scrolls sideways instead of squeezing: media type, 18+ and
-            // sort together are wider than the screen at TV text sizes.
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
-                ForEach(Self.kinds, id: \.1) { kind in
-                    TVPill(title: kind.1, isSelected: feed.mediaKind == kind.0) {
-                        feed.mediaKind = kind.0
-                        reload()
-                    }
-                }
-                Divider().frame(height: 40).padding(.horizontal, 12)
-                ForEach(Self.adultModes, id: \.0) { mode in
-                    TVPill(title: mode.1, isSelected: adultMode == mode.0) {
-                        adultMode = mode.0
-                        feed.adult = mode.0 == "show" ? nil : mode.0
-                        reload()
-                    }
-                }
-                Divider().frame(height: 40).padding(.horizontal, 12)
+            .padding(.leading, indent ? 18 : 0)
+            .foregroundStyle(selected ? TVTheme.ember : .primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Header + filters
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(breadcrumb.uppercased()).font(TVTheme.kicker).tracking(3).foregroundStyle(TVTheme.cyan)
+            Text(browseHeading(filter: model.filter, category: model.category?.name, subcategory: model.subcategory?.name))
+                .font(.system(size: 56, weight: .bold))
+                .lineLimit(2)
+            HStack(spacing: 18) {
                 Menu {
-                    ForEach(Self.sorts, id: \.0) { sort in
-                        Button {
-                            feed.sort = sort.0
-                            reload()
-                        } label: {
-                            if feed.sort == sort.0 { Label(sort.1, systemImage: "checkmark") } else { Text(sort.1) }
+                    Picker("Show", selection: kindBinding) {
+                        Text("Everything").tag("all")
+                        Text("Videos").tag("video")
+                        Text("Images").tag("image")
+                    }
+                } label: { Label(kindLabel, systemImage: "square.grid.2x2") }
+                Menu {
+                    ForEach(browseLengths(), id: \.self) { l in
+                        Button { model.update { $0.length = l } } label: {
+                            if model.filter.length == l { Label(lengthLabel(length: l), systemImage: "checkmark") } else { Text(lengthLabel(length: l)) }
                         }
                     }
-                } label: {
-                    Label("Sort: \(Self.sorts.first { $0.0 == feed.sort }?.1 ?? "Newest")", systemImage: "arrow.up.arrow.down")
+                } label: { Label(lengthLabel(length: model.filter.length), systemImage: "timer") }
+                Menu {
+                    ForEach(browseSorts(), id: \.key) { s in
+                        Button { model.update { $0.sort = s.key } } label: {
+                            if model.filter.sort == s.key { Label(s.label, systemImage: "checkmark") } else { Text(s.label) }
+                        }
+                    }
+                } label: { Label(browseSorts().first { $0.key == model.filter.sort }?.label ?? "Newest", systemImage: "arrow.up.arrow.down") }
+                Menu {
+                    ForEach(["show", "hide", "only"], id: \.self) { mode in
+                        Button {
+                            adultMode = mode
+                            model.update { $0.adult = mode }
+                        } label: {
+                            if model.filter.adult == mode { Label(adultLabel(mode: mode), systemImage: "checkmark") } else { Text(adultLabel(mode: mode)) }
+                        }
+                    }
+                } label: { Label(adultLabel(mode: model.filter.adult), systemImage: "eye") }
+                if session.currentUser != nil {
+                    TVPill(title: "Hide watched", isSelected: model.filter.hideWatched) { model.update { $0.hideWatched.toggle() } }
                 }
+                Spacer()
+                Button {
+                    if let pick = model.items.filter({ $0.locked != true }).randomElement() { navigator.openMedia(pick, in: model.items) }
+                } label: { Image(systemName: "sparkles") }
+                .disabled(model.items.isEmpty)
+                NavigationLink(value: TVRoute.slideshow(items: model.items.filter { !$0.isVideo && $0.locked != true })) {
+                    Image(systemName: "play.rectangle.on.rectangle")
+                }
+                .disabled(model.items.allSatisfy { $0.isVideo || $0.locked == true })
+                NavigationLink(value: TVRoute.nightGallery(query: "")) { Image(systemName: "moon.stars") }
             }
-            .padding(.vertical, 12)
-            }
-            .scrollClipDisabled()
-            if adultMode == "only", session.currentUser?.ageVerifiedAt == nil {
+            if model.filter.adult == "only", session.currentUser?.ageVerifiedAt == nil {
                 Label(session.currentUser == nil
                       ? "18+ posts stay locked until you sign in with an age-verified account."
                       : "18+ posts stay locked until your age is verified on the Nyxframe website.",
@@ -141,56 +189,177 @@ struct DiscoverScreen: View {
         .focusSection()
     }
 
+    private var breadcrumb: String {
+        var parts = ["Atlas"]
+        if let c = model.category { parts.append(c.name) }
+        if let s = model.subcategory { parts.append(s.name) }
+        let count = model.subcategory?.count ?? model.category?.count
+        return parts.joined(separator: " › ") + (count.map { " · \($0.compactString) posts" } ?? "")
+    }
+
+    private var kindLabel: String {
+        switch model.filter.kind { case "video": return "Videos"; case "image": return "Images"; default: return "Everything" }
+    }
+
+    private var kindBinding: Binding<String> {
+        Binding(get: { model.filter.kind ?? "all" }, set: { v in model.update { $0.kind = v == "all" ? nil : v } })
+    }
+
+    /// The chosen place's cover, softly lit behind the header.
+    @ViewBuilder
+    private var backdrop: some View {
+        if let url = (model.subcategory?.coverUrl ?? model.category?.coverUrl).flatMap(URL.init(string:)) {
+            CachedAsyncImage(url: url) { phase in
+                if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+            }
+            .frame(height: 520)
+            .clipped()
+            .opacity(0.28)
+            .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+            .allowsHitTesting(false)
+            .id(url)
+            .transition(.opacity)
+        }
+    }
+
+    // MARK: Subcategories
+
+    private func subcategoryTiles(_ cat: AtlasCategory) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TVSectionHeader(title: "Inside \(cat.name)")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 36) {
+                    ForEach(cat.subcategories, id: \.id) { sub in
+                        Button { model.choose(category: cat, subcategory: sub) } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                CachedAsyncImage(url: sub.coverUrl.flatMap(URL.init(string:))) { phase in
+                                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
+                                }
+                                .frame(width: 330, height: 186)
+                                .clipped()
+                                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(sub.name).font(.headline).lineLimit(1)
+                                    Text("\(sub.count.compactString) posts").font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(14)
+                            }
+                            .frame(width: 330, height: 186)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.vertical, 24)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+
+    // MARK: Results
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: 3)
+
     @ViewBuilder
     private var results: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text(resultsHeading).font(.title3.bold())
-            if feed.isLoading && feed.items.isEmpty {
-                TVLoadingView(label: "Loading the gallery…")
-            } else if let error = feed.errorMessage, feed.items.isEmpty {
-                TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load posts", message: error) { reload() }
-            } else if feed.items.isEmpty {
-                TVMessageView(systemImage: "sparkles", title: "Nothing here yet", message: "Try another category or media type.")
-            } else {
-                TVMediaGrid(items: feed.items, onReachEnd: { item in
-                    Task { await feed.loadMoreIfNeeded(currentItem: item) }
-                }) { item, all in open(item, in: all) }
-                if feed.isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+        if model.isLoading && model.items.isEmpty {
+            TVLoadingView(label: "Charting the gallery…")
+        } else if let error = model.errorMessage, model.items.isEmpty {
+            TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load posts", message: error) { Task { await model.reload() } }
+        } else if model.items.isEmpty {
+            TVMessageView(systemImage: "sparkles", title: "Nothing here yet", message: "Try another place on the rail, or loosen the filters.")
+        } else {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
+                ForEach(model.items) { item in
+                    TVMediaCard(item: item) { navigator.openMedia(item, in: model.items) }
+                        .onAppear { Task { await model.loadMore(after: item) } }
+                }
             }
+            .focusSection()
+            if model.isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+        }
+    }
+}
+
+/// Atlas state: the tree, the filter and the result pages (fetched by the core).
+@MainActor
+final class AtlasModel: ObservableObject {
+    @Published var categories: [AtlasCategory] = []
+    @Published var filter = BrowseFilter(categoryId: nil, subcategoryId: nil, kind: nil, length: .any, adult: "show", sort: "new", hideWatched: false)
+    @Published var items: [MediaItem] = []
+    @Published var isLoading = false
+    @Published var isLoadingMore = false
+    @Published var errorMessage: String?
+    private(set) var started = false
+    private var reachedEnd = false
+    private var generation = 0
+    private let pageSize: UInt32 = 48
+
+    var category: AtlasCategory? { filter.categoryId.flatMap { id in categories.first { $0.id == id } } }
+    var subcategoryId: Int64? { filter.subcategoryId }
+    var subcategory: AtlasSubcategory? { filter.subcategoryId.flatMap { id in category?.subcategories.first { $0.id == id } } }
+
+    func start() async {
+        started = true
+        async let tree = try? NyxCoreBridge.shared.tvAtlas()
+        await reload()
+        categories = await tree ?? []
+    }
+
+    func choose(category: AtlasCategory?, subcategory: AtlasSubcategory?) {
+        update {
+            $0.categoryId = category?.id
+            $0.subcategoryId = subcategory?.id
         }
     }
 
-    // MARK: Helpers
+    func update(_ change: (inout BrowseFilter) -> Void) {
+        var f = filter
+        change(&f)
+        guard f != filter else { return }
+        filter = f
+        Task { await reload() }
+    }
 
-    private var resultsHeading: String {
-        let base = Self.sorts.first { $0.0 == feed.sort }?.1 ?? "Newest"
-        if let id = feed.categoryId, let name = categories.first(where: { $0.id == id })?.name {
-            return "\(base) in \(name)"
+    func reload() async {
+        generation += 1
+        let gen = generation
+        isLoading = true
+        errorMessage = nil
+        reachedEnd = false
+        defer { if gen == generation { isLoading = false } }
+        do {
+            let page = TVDecode.media(try await NyxCoreBridge.shared.tvBrowsePage(filter: filter, offset: 0, limit: pageSize))
+            guard gen == generation else { return }
+            items = page
+            reachedEnd = page.count < Int(pageSize)
+        } catch {
+            guard gen == generation else { return }
+            errorMessage = error.coreMessage
+            items = []
         }
-        return base == "Newest" ? "Latest uploads" : base
     }
 
-    private func setCategory(_ id: Int?) {
-        feed.categoryId = id
-        feed.subcategoryId = nil
-        reload()
+    func loadMore(after item: MediaItem) async {
+        guard !reachedEnd, !isLoadingMore, !isLoading, items.suffix(6).contains(where: { $0.id == item.id }) else { return }
+        let gen = generation
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        guard let bytes = try? await NyxCoreBridge.shared.tvBrowsePage(filter: filter, offset: UInt32(items.count), limit: pageSize), gen == generation else { return }
+        let page = TVDecode.media(bytes)
+        let known = Set(items.map(\.id))
+        items.append(contentsOf: page.filter { !known.contains($0.id) })
+        reachedEnd = page.count < Int(pageSize)
+    }
+}
+
+/// The server's `{media: [...]}` answers (passed through by the core) as posts.
+enum TVDecode {
+    static func media(_ bytes: Data) -> [MediaItem] {
+        (try? TVHomeBundle.decoder.decode(MediaListResponse.self, from: bytes))?.media ?? []
     }
 
-    private func reload() {
-        Task { await feed.loadInitial() }
-    }
-
-    private func open(_ item: MediaItem, in list: [MediaItem]) {
-        navigator.openMedia(item, in: list)
-    }
-
-    private func loadLookups() async {
-        if let fetched = try? await GalleryAPIClient.shared.categories() { categories = fetched }
-        await loadMemories()
-    }
-
-    private func loadMemories() async {
-        guard session.currentUser != nil else { memories = []; return }
-        memories = (try? await GalleryAPIClient.shared.memories()) ?? []
+    static func collections(_ bytes: Data) -> [CollectionSummary] {
+        (try? TVHomeBundle.decoder.decode(CollectionsResponse.self, from: bytes))?.collections ?? []
     }
 }

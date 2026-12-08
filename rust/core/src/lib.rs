@@ -16,6 +16,7 @@ mod widget;
 mod tv;
 mod music;
 mod watching;
+mod tv_browse;
 mod player;
 mod playlists;
 mod transport;
@@ -25,6 +26,7 @@ pub use offline::*;
 pub use links::*;
 pub use music::*;
 pub use watching::*;
+pub use tv_browse::*;
 pub use tv::*;
 pub use signin::*;
 

@@ -2,8 +2,11 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-/// Apple TV's version of the immersive feed: the focused video previews
-/// full-screen (muted) behind an "Up next" row. Select opens it in the real
+/// Watch, redesigned as the Projector (2026-12-08): the focused video
+/// previews full-screen (muted) behind a reel, and a row of moods picks
+/// what the reel holds -- fresh uploads, quick bites, a coffee break, one
+/// episode, feature night, crowd favourites (the moods and their queries
+/// are the Rust core's `projector_moods` / `projector_reel`). Select opens it in the real
 /// player (quality, captions, resume, heatmap, Up Next, Picture in Picture).
 ///
 /// Previews only start once focus settles (`previewSettleMillis`), so
@@ -16,6 +19,9 @@ struct TVWatchScreen: View {
     @State private var focused: FeedItem?
     @State private var error: String?
     @State private var fullScreen: FeedItem?
+    @State private var moods: [ProjectorMood] = projectorMoods()
+    @AppStorage("nyxframe_tv_projector_mood") private var moodKey = "fresh"
+    @State private var loading = false
     @State private var player: AVPlayer = {
         let p = AVPlayer()
         p.isMuted = true
@@ -60,8 +66,12 @@ struct TVWatchScreen: View {
                 } else {
                     ProgressView()
                 }
-                TVSectionHeader(index: 1, title: "Up next")
-                    .padding(.top, 8)
+                moodRow.padding(.top, 8)
+                HStack(alignment: .firstTextBaseline) {
+                    TVSectionHeader(index: 1, title: moods.first { $0.key == moodKey }?.title ?? "Up next")
+                    Text(reelCounter).font(TVTheme.kicker).foregroundStyle(TVTheme.mist)
+                    if loading { ProgressView().padding(.leading, 12) }
+                }
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 28) {
                         ForEach(items) { item in
@@ -92,6 +102,10 @@ struct TVWatchScreen: View {
             .padding(.bottom, 40)
         }
         .task { await load() }
+        .onChange(of: moodKey) { _, _ in
+            items = []
+            Task { await load() }
+        }
         // Focus settled on one card for a moment: preview it.
         .task(id: focused?.id) {
             guard let item = focused else { return }
@@ -110,10 +124,41 @@ struct TVWatchScreen: View {
         }
     }
 
+    /// The moods, as a row of chips above the reel.
+    private var moodRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18) {
+                ForEach(moods, id: \.key) { m in
+                    Button { moodKey = m.key } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(m.title, systemImage: m.symbol).font(.callout.weight(m.key == moodKey ? .bold : .regular))
+                            Text(m.subtitle).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 6)
+                    }
+                    .tint(m.key == moodKey ? TVTheme.accent : nil)
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .scrollClipDisabled()
+        .focusSection()
+    }
+
+    /// "03 / 30": where the focused video sits on the reel.
+    private var reelCounter: String {
+        guard let f = focused ?? current, let i = items.firstIndex(where: { $0.id == f.id }) else { return "" }
+        return String(format: "%02d / %02d", i + 1, items.count)
+    }
+
     private func load() async {
         guard items.isEmpty else { return }
+        loading = true
+        defer { loading = false }
         do {
-            items = try await NyxCoreBridge.shared.feed(kind: .videos, offset: 0, limit: 30).filter { !$0.locked }
+            items = try await NyxCoreBridge.shared.projectorReel(moodKey: moodKey, offset: 0, limit: 30)
+            error = items.isEmpty ? "Nothing in this mood yet. Try another." : nil
             if let first = items.first { play(first) }
         } catch {
             self.error = error.coreMessage

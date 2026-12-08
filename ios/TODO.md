@@ -3,6 +3,17 @@
 Updated 2026-11-29 (Discord community card).
 
 
+
+## 2026-12-08 — Apple TV redesign (owner: "Redesign and revamp the browsing section … categories subcategories too … home page, watch page, trending and library")
+Logic in `rust/core/src/tv_browse.rs`; server `GET /api/tv/atlas` + Home's queue/pinned/premieres (`rust/server/src/tv.rs`).
+- [x] Browse → Atlas: category rail (A–Z with letter index / Biggest), categories open into subcategories, subcategory cover tiles, one-line filter menus, Hide watched, cover backdrop
+- [x] Home → Tonight: spotlight follows focus, time-of-day line, Premiering soon (countdowns), On air now (Channels), queue + pinned search shelves
+- [x] Watch → Projector: six moods, reel counter
+- [x] Trending → The Chart: top ten with movement since last look (6 h snapshot), focus spotlight, Climbing grid, creator podium; window list fixed (server has no "This year")
+- [x] Library → Your Shelf: sidebar (Continue with progress bars, Queue, Notes → play at the moment, Liked, Following, Collections), Who's watching (profiles, PIN)
+- [ ] CI screenshots of the five screens on tvOS
+- [ ] Apple TV HD check: the backdrop crossfade + focus probes should stay smooth (watch for frame drops)
+
 ## 2026-12-07 — watching features (core `watching.rs`, thin Swift)
 - [x] Player: Skip intro/credits/sponsor button + auto sponsor skip with Undo, binge to next episode, smart speed, even volume, audio only, notes markers, transcript sheet with find
 - [x] Card long-press menu: Play next, Add to queue, Mark as watched, Not interested, Don't show this creator

@@ -1,37 +1,52 @@
 import SwiftUI
 
-/// Home on Apple TV: the website's front page at ten feet. A full-bleed
-/// featured post with Play and Details, then shelves -- continue watching,
-/// trending, new arrivals, videos, the busiest categories and most viewed.
+/// Home on Apple TV, redesigned as "Tonight" (2026-12-08). The top of the
+/// screen is a spotlight that follows focus: move along any row and the
+/// backdrop, title and details become that post's, so the whole screen
+/// previews what you're about to pick. Above the rows, a line written for
+/// the time of day and what's waiting (from the Rust core), then premieres
+/// counting down and what's on air on Nyx Channels right now, then the
+/// shelves -- continue watching, your queue, pinned searches, trending...
 struct TVHomeScreen: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
+    @EnvironmentObject private var tabs: TVTabRouter
     @State private var hero: MediaItem?
     @State private var shelves: [TVHomeShelf] = []
+    @State private var premieres: [TonightPremiere] = []
+    @State private var onAir: [ChannelNow] = []
     @State private var loaded = false
     @State private var errorMessage: String?
     @State private var joiningParty = false
-    @State private var featuredIndex = 0
-    @FocusState private var marqueeFocus: TVMarquee.Focus?
-    private var marqueeFocused: Bool { marqueeFocus != nil }
+    /// What focus is on (set at once), and what the spotlight shows (a
+    /// beat later, so sweeping along a row doesn't load every backdrop).
+    @State private var focused: MediaItem?
+    @State private var shown: MediaItem?
+    @State private var tuned: ChannelsScreen.Tuned?
+    @State private var now = Date()
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 50) {
-                if let hero { heroView(hero) }
-                if let errorMessage, shelves.isEmpty {
-                    TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load Nyxframe", message: errorMessage) { Task { await load() } }
-                }
-                ForEach(Array(shelves.enumerated()), id: \.element.key) { n, shelf in
-                    TVMediaShelf(title: shelf.title, items: shelf.media, index: n + 1, onSelect: open)
-                    if n == min(1, shelves.count - 1) {
-                        TVCommunityCard().focusSection()
+        ZStack(alignment: .top) {
+            backdrop
+            ScrollView {
+                VStack(alignment: .leading, spacing: 46) {
+                    spotlight
+                    if let errorMessage, shelves.isEmpty {
+                        TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load Nyxframe", message: errorMessage) { Task { await load() } }
                     }
+                    if !premieres.isEmpty { premiereRow }
+                    if !onAir.isEmpty { onAirRow }
+                    ForEach(Array(shelves.enumerated()), id: \.element.key) { n, shelf in
+                        TVMediaShelf(title: shelf.title, items: shelf.media, index: n + 1, onFocus: { focused = $0 }, onSelect: open)
+                        if n == min(1, shelves.count - 1) {
+                            TVCommunityCard().focusSection()
+                        }
+                    }
+                    if !loaded { TVLoadingView(label: "Loading…").frame(maxWidth: .infinity) }
                 }
                 .padding(.horizontal, 80)
-                if !loaded { TVLoadingView(label: "Loading…").frame(maxWidth: .infinity) }
+                .padding(.bottom, 60)
             }
-            .padding(.bottom, 60)
         }
         .ignoresSafeArea(edges: .top)
         .tvScreenBackground()
@@ -39,44 +54,179 @@ struct TVHomeScreen: View {
             guard !loaded else { return }
             await load()
         }
-        // Signing in or out changes Continue watching.
+        .task(id: focused?.id) {
+            // Settle before swapping the spotlight.
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled, let focused else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { shown = focused }
+        }
+        .task {
+            // Countdowns tick once a minute.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                now = Date()
+            }
+        }
         .onChange(of: session.currentUser?.id) { _, _ in Task { await load() } }
         .sheet(isPresented: $joiningParty) {
             TVJoinPartySheet(name: session.currentUser?.displayName ?? session.currentUser?.username ?? "Apple TV")
         }
+        .fullScreenCover(item: $tuned) { t in
+            TVMediaPlayerLoader(mediaId: t.id, startAt: max(1, t.offset))
+        }
     }
 
-    // MARK: Marquee (the featured strip)
+    // MARK: Spotlight
 
-    /// The hero plus the next few from the first shelf: the marquee turns
-    /// through them every 12 s while focus is elsewhere.
-    private var featured: [MediaItem] {
-        guard let hero else { return [] }
-        let rest = (shelves.first?.media ?? []).filter { $0.id != hero.id && $0.locked != true }
-        return [hero] + rest.prefix(4)
-    }
+    private var spot: MediaItem? { shown ?? hero }
 
-    private func heroView(_ item: MediaItem) -> some View {
-        let list = featured
-        let current = list.indices.contains(featuredIndex) ? list[featuredIndex] : item
-        return TVMarquee(
-            item: current,
-            position: featuredIndex,
-            count: list.count,
-            onPlay: { open(current, in: shelves.first?.media ?? [current]) },
-            onChannel: { navigator.push(.user(current.username ?? "")) },
-            onParty: { joiningParty = true },
-            focus: $marqueeFocus
-        )
-        .task(id: marqueeFocused) {
-            // Turn while nobody is looking at it; hold still while focused.
-            while !marqueeFocused, list.count > 1, !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 12_000_000_000)
-                guard !Task.isCancelled, !marqueeFocused else { return }
-                withAnimation(.easeInOut(duration: 0.6)) { featuredIndex = (featuredIndex + 1) % list.count }
-                if let next = list.dropFirst(featuredIndex + 1).first { TVImagePrefetch.ahead(of: next, in: list, count: 1) }
+    /// The spotlit post, full width behind the top of the screen.
+    private var backdrop: some View {
+        ZStack {
+            if let url = spot?.thumbUrl.flatMap(URL.init(string:)), spot?.locked != true {
+                CachedAsyncImage(url: url) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
+                }
+                .id(url)
+                .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: 760)
+        .clipped()
+        .overlay(LinearGradient(colors: [TVTheme.skyTop.opacity(0.2), TVTheme.skyTop.opacity(0.75), TVTheme.skyTop], startPoint: .top, endPoint: .bottom))
+        .overlay(LinearGradient(colors: [TVTheme.skyTop.opacity(0.85), .clear], startPoint: .leading, endPoint: .center))
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private var line: TonightLine {
+        let hour = UInt32(Calendar.current.component(.hour, from: now))
+        let name = session.currentUser.map { $0.displayName ?? $0.username }
+        let count = { (key: String) in UInt32(shelves.first { $0.key == key }?.media.count ?? 0) }
+        let today = UInt32(premieres.filter { $0.at - now.timeIntervalSince1970 < 86_400 }.count)
+        return tonightLine(hour: hour, name: name, resumeCount: count("resume"), queueCount: count("queue"), premieresToday: today)
+    }
+
+    private var spotlight: some View {
+        let l = line
+        return VStack(alignment: .leading, spacing: 18) {
+            Text(l.title.uppercased()).font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+            Text(l.subtitle).font(.title3).foregroundStyle(TVTheme.mist)
+            Spacer(minLength: 40)
+            if let item = spot {
+                Text(kicker(item).uppercased()).font(.caption.weight(.heavy)).tracking(3).foregroundStyle(TVTheme.cyan)
+                Text(item.title?.nilIfEmpty ?? "Untitled")
+                    .font(.system(size: 66, weight: .heavy))
+                    .lineLimit(2)
+                    .frame(maxWidth: 1300, alignment: .leading)
+                if let d = item.description?.nilIfEmpty {
+                    Text(d).font(.callout).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                }
+                HStack(spacing: 24) {
+                    Button { open(item, in: shelfOf(item)) } label: { Label(item.isVideo ? "Play" : "Open", systemImage: item.isVideo ? "play.fill" : "photo") }
+                    if let user = item.username {
+                        Button { navigator.push(.user(user)) } label: { Label(item.displayName ?? user, systemImage: "person.crop.circle") }
+                    }
+                    Button { joiningParty = true } label: { Label("Join a party", systemImage: "person.3.fill") }
+                    Button { tabs.selection = .channels } label: { Label("Channels", systemImage: "tv") }
+                }
+                .padding(.top, 8)
+                .focusSection()
+            } else {
+                Text("Nyxframe").font(.system(size: 66, weight: .heavy))
+            }
+        }
+        .frame(height: 640, alignment: .bottomLeading)
+        .padding(.top, 70)
+    }
+
+    private func kicker(_ item: MediaItem) -> String {
+        [item.categoryName, item.displayName ?? item.username, item.views.map { "\($0.compactString) views" }].compactMap { $0?.nilIfEmpty }.joined(separator: " · ")
+    }
+
+    // MARK: Premieres + on air
+
+    private var premiereRow: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TVSectionHeader(title: "Premiering soon")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 36) {
+                    ForEach(premieres, id: \.id) { p in
+                        Button { navigator.push(.media(id: Int(p.id), siblings: [])) } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                CachedAsyncImage(url: p.thumbUrl.flatMap(URL.init(string:))) { phase in
+                                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
+                                }
+                                .frame(width: 420, height: 236)
+                                .clipped()
+                                LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .center, endPoint: .bottom)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(countdownText(seconds: p.at - now.timeIntervalSince1970).uppercased())
+                                        .font(.caption.weight(.heavy)).tracking(2).foregroundStyle(TVTheme.ember)
+                                    Text(p.title).font(.headline).lineLimit(1)
+                                    Text(p.creator).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(16)
+                            }
+                            .frame(width: 420, height: 236)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.vertical, 24)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+
+    private var onAirRow: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TVSectionHeader(title: "On air now")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 36) {
+                    ForEach(onAir, id: \.slug) { ch in
+                        Button { tune(ch.slug) } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ZStack(alignment: .topLeading) {
+                                    CachedAsyncImage(url: URL(string: ch.current.thumbUrl)) { phase in
+                                        if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
+                                    }
+                                    .frame(width: 340, height: 191)
+                                    .clipped()
+                                    Text("LIVE").font(.caption2.weight(.heavy)).padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(Color.red, in: RoundedRectangle(cornerRadius: 5)).padding(10)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ch.title).font(.callout.weight(.bold)).lineLimit(1)
+                                    Text(ch.current.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                .padding(.horizontal, 14).padding(.bottom, 12)
+                            }
+                            .frame(width: 340)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.vertical, 24)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+
+    private func tune(_ slug: String) {
+        Task {
+            guard let now = try? await NyxCoreBridge.shared.channelNow(slug: slug) else { return }
+            tuned = ChannelsScreen.Tuned(id: Int(now.current.id), offset: now.current.offset)
+        }
+    }
+
+    // MARK: Data
+
+    private func shelfOf(_ item: MediaItem) -> [MediaItem] {
+        shelves.first { $0.media.contains { $0.id == item.id } }?.media ?? [item]
     }
 
     private func open(_ item: MediaItem, in list: [MediaItem]) {
@@ -84,18 +234,22 @@ struct TVHomeScreen: View {
     }
 
     /// Every shelf in one request (`/api/tv/home`, built in parallel on the
-    /// server; the core keeps the last good copy for a dropped connection).
+    /// server; the core keeps the last good copy for a dropped connection),
+    /// and the channels alongside.
     private func load() async {
         errorMessage = nil
+        async let channels = try? NyxCoreBridge.shared.channels()
         do {
             let data = try await NyxCoreBridge.shared.tvHome()
-            let bundle = try TVHomeBundle.decoder.decode(TVHomeBundle.self, from: Data(data))
+            let bundle = try TVHomeBundle.decoder.decode(TVHomeBundle.self, from: data)
             hero = bundle.hero ?? bundle.shelves.first?.media.first
             shelves = bundle.shelves
+            premieres = tonightPremieres(homeJson: data, baseUrl: LiveConfigService.shared.currentOrigin)
             if let hero { await TVPlaybackPlans.shared.prefetch(hero) }
         } catch {
             errorMessage = error.coreMessage
         }
+        onAir = Array((await channels ?? []).prefix(8))
         loaded = true
     }
 }
@@ -116,141 +270,4 @@ struct TVHomeShelf: Decodable {
     var key: String
     var title: String
     var media: [MediaItem]
-}
-
-/// "Marquee": the featured post as a lit screen on the right, framed and
-/// tilted toward the viewer with its own colours glowing around it, and an
-/// editorial column on the left -- kicker, title, credits, actions -- on a
-/// clean dark field, so the title never sits on top of the thumbnail's own
-/// lettering. The backdrop is the same picture, dimmed far back.
-struct TVMarquee: View {
-    let item: MediaItem
-    let position: Int
-    let count: Int
-    let onPlay: () -> Void
-    let onChannel: () -> Void
-    let onParty: () -> Void
-    /// Which button has focus (the marquee holds still while one does).
-    var focus: FocusState<Focus?>.Binding
-
-    enum Focus: Hashable { case play, channel, party }
-
-    var body: some View {
-        GeometryReader { geo in
-            let screenW = min(geo.size.width * 0.52, 1040)
-            ZStack(alignment: .leading) {
-                // Backdrop: the picture far back, then night over it.
-                TVMediaThumbnail(item: item)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                    .opacity(0.28)
-                LinearGradient(stops: [
-                    .init(color: TVTheme.base, location: 0.0),
-                    .init(color: TVTheme.base.opacity(0.92), location: 0.42),
-                    .init(color: TVTheme.base.opacity(0.55), location: 0.75),
-                    .init(color: TVTheme.base.opacity(0.75), location: 1.0),
-                ], startPoint: .leading, endPoint: .trailing)
-                LinearGradient(colors: [.clear, TVTheme.base], startPoint: .center, endPoint: .bottom)
-
-                HStack(alignment: .center, spacing: 70) {
-                    credits
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    screen(width: screenW)
-                }
-                .padding(.leading, 80)
-                .padding(.trailing, 70)
-                .padding(.top, 90)
-                .padding(.bottom, 40)
-            }
-        }
-        .frame(height: 780)
-        .focusSection()
-        .id(item.id)
-        .transition(.opacity)
-    }
-
-    private var credits: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 14) {
-                Text("FEATURED").foregroundStyle(TVTheme.ember)
-                if count > 1 {
-                    Text("\(TVTheme.index(position + 1)) / \(TVTheme.index(count))").foregroundStyle(TVTheme.mist)
-                }
-            }
-            .font(TVTheme.kicker)
-            .tracking(4)
-            Text(item.title?.nilIfEmpty ?? "Untitled")
-                .font(.system(size: 64, weight: .heavy))
-                .lineLimit(3)
-                .minimumScaleFactor(0.7)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 18) {
-                if let name = item.displayName ?? item.username {
-                    Text(name).foregroundStyle(TVTheme.star)
-                }
-                Text("·").foregroundStyle(TVTheme.mist)
-                Text("\((item.views ?? 0).compactString) views")
-                if let c = item.categoryName {
-                    Text("·")
-                    Text(c.uppercased()).tracking(2)
-                }
-            }
-            .font(.system(size: 26, weight: .semibold, design: .monospaced))
-            .foregroundStyle(TVTheme.mist)
-            .lineLimit(1)
-            if let d = item.description?.nilIfEmpty {
-                Text(d).font(.callout).foregroundStyle(TVTheme.mist).lineLimit(2)
-            }
-            HStack(spacing: 22) {
-                Button(action: onPlay) {
-                    Label(item.isVideo ? "Play" : "View", systemImage: "play.fill").padding(.horizontal, 10)
-                }
-                .tint(TVTheme.accent)
-                .focused(focus, equals: .play)
-                Button(action: onChannel) { Label("Channel", systemImage: "person.crop.circle") }
-                    .disabled(item.username == nil)
-                    .focused(focus, equals: .channel)
-                Button(action: onParty) { Label("Join a Party", systemImage: "person.3.fill") }
-                    .focused(focus, equals: .party)
-            }
-            .padding(.top, 6)
-            if count > 1 {
-                HStack(spacing: 10) {
-                    ForEach(0..<count, id: \.self) { i in
-                        Capsule()
-                            .fill(i == position ? TVTheme.ember : TVTheme.mist.opacity(0.35))
-                            .frame(width: i == position ? 44 : 14, height: 6)
-                    }
-                }
-                .padding(.top, 8)
-                .accessibilityHidden(true)
-            }
-        }
-    }
-
-    /// The lit screen: framed, tilted a few degrees, glowing in the
-    /// picture's own colours (a blurred copy behind it -- drawn once,
-    /// nothing animates per frame).
-    private func screen(width: CGFloat) -> some View {
-        let height = width * 9 / 16
-        return ZStack {
-            TVMediaThumbnail(item: item)
-                .frame(width: width, height: height)
-                .clipped()
-                .blur(radius: 50)
-                .opacity(0.75)
-                .scaleEffect(1.08)
-            TVMediaThumbnail(item: item)
-                .frame(width: width, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .strokeBorder(LinearGradient(colors: [TVTheme.star.opacity(0.55), TVTheme.violet.opacity(0.4), TVTheme.ember.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 3)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 30, y: 24)
-        }
-        .frame(width: width, height: height)
-        .rotation3DEffect(.degrees(-7), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
-        .accessibilityHidden(true)
-    }
 }

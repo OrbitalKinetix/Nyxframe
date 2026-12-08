@@ -502,7 +502,7 @@ pub(crate) async fn continue_rows(req: &Req, uid_: i64) -> Vec<Value> {
 }
 
 /// The viewer's saved searches pinned to Home, each as a row (one query each, run together).
-async fn pinned_rows(req: &Req, v: i64) -> Vec<(String, String, Vec<Value>)> {
+pub(crate) async fn pinned_rows(req: &Req, v: i64) -> Vec<(String, String, Vec<Value>)> {
     let pins = crate::routes::notify::pinned_searches(&req.app, v).await;
     if pins.is_empty() {
         return Vec::new();

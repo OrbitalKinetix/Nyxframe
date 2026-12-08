@@ -16,6 +16,11 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- [tvOS] Browse is now the Atlas: every category in a rail (A to Z with a letter index, or biggest first), and each one opens into its subcategories, shown as cover tiles you can jump into.
+- [tvOS] Home is now Tonight: the picture at the top follows whatever you move to, with a greeting for the time of day, premieres counting down, what's on air on Channels, your queue and your pinned searches.
+- [tvOS] Watch has moods: Fresh, Quick bites, Coffee break, One episode, Feature night and Crowd favourites, each filling the reel with the right videos.
+- [tvOS] Trending is now The Chart: the top ten numbered with how each one moved since you last looked, a large preview of the one you're on, and the top creators on a podium.
+- [tvOS] Library is now Your Shelf: Continue watching with how far you got, your queue, notes, liked, following and collections in a sidebar, and switching who's watching right there.
 - Profiles: up to five people can share one account, each with their own Continue watching, queue, notes and recommendations. Kids profiles only show all-ages posts, and any profile can be locked with a PIN.
 - Play queue: "Play next" and "Add to queue" on any video card; your queue plays before the usual recommendations.
 - Skip intro, recap and credits: episodes of a series learn where their shared intro and credits are, and a Skip button appears there. With "Play next episode when credits start" on, the next one begins right away.
@@ -43,6 +48,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- [tvOS] Browse's filters fit on one line: type, length, sort and 18+ are each one menu, and "Hide watched" leaves out what you've seen.
 - Your speed, quality and caption choice are remembered per creator.
 - The next video starts faster: it is fetched ahead while the current one is three quarters done.
 - Going back keeps your place in long lists.

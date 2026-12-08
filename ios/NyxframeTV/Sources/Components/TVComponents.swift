@@ -192,6 +192,10 @@ struct TVMediaCard: View {
     let item: MediaItem
     /// Fixed width for shelves; nil fills the grid column it sits in.
     var width: CGFloat? = nil
+    /// Called when the card gains focus (Home's spotlight follows it).
+    var onFocus: (() -> Void)? = nil
+    /// Watched so far (0...1), drawn as a bar under the picture.
+    var progress: Double? = nil
     let action: () -> Void
 
     var body: some View {
@@ -203,6 +207,14 @@ struct TVMediaCard: View {
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { TVMediaThumbnail(item: item) }
+                    .overlay(alignment: .bottomLeading) {
+                        if let progress, progress > 0 {
+                            GeometryReader { g in
+                                Rectangle().fill(TVTheme.ember).frame(width: g.size.width * min(1, progress), height: 6)
+                                    .frame(maxHeight: .infinity, alignment: .bottom)
+                            }
+                        }
+                    }
                     .clipped()
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.title?.nilIfEmpty ?? "Untitled")
@@ -219,8 +231,19 @@ struct TVMediaCard: View {
             }
             .frame(width: width)
             .modifier(TVFocusGlow())
+            .background { if let onFocus { TVFocusProbe(onFocus: onFocus) } }
         }
         .buttonStyle(.card)
+    }
+}
+
+/// Tells its owner when the button it sits in gains focus.
+struct TVFocusProbe: View {
+    @Environment(\.isFocused) private var focused
+    let onFocus: () -> Void
+
+    var body: some View {
+        Color.clear.onChange(of: focused) { _, now in if now { onFocus() } }
     }
 }
 
@@ -322,6 +345,7 @@ struct TVMediaShelf: View {
     let items: [MediaItem]
     /// The editorial number in the head ("01"), if any.
     var index: Int?
+    var onFocus: ((MediaItem) -> Void)? = nil
     let onSelect: (MediaItem, [MediaItem]) -> Void
 
     var body: some View {
@@ -331,7 +355,7 @@ struct TVMediaShelf: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: TVTheme.gridSpacing) {
                         ForEach(items) { item in
-                            TVMediaCard(item: item, width: 340) { onSelect(item, items) }
+                            TVMediaCard(item: item, width: 340, onFocus: onFocus.map { f -> () -> Void in { f(item) } }) { onSelect(item, items) }
                                 .onAppear { TVImagePrefetch.ahead(of: item, in: items) }
                         }
                     }
@@ -466,6 +490,10 @@ extension Int {
         default: return String(self)
         }
     }
+}
+
+extension Int64 {
+    var compactString: String { Int(clamping: self).compactString }
 }
 
 /// A card for a core `FeedItem` (search by meaning, Watch), same look as

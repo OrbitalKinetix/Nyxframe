@@ -214,7 +214,10 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
     ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
      "Nyxframe for Apple TV: the whole gallery on the big screen, driven by the Siri Remote.\n\n\
 • A new look: Home's featured Marquee (the picture lit up in its own frame, turning through this week's picks), a liner-notes video page with big numbers and notes, and a soundtrack control room in Account\n\
-• Home, Watch, Discover, Trending and Search (including search by what a picture shows), with your library and profile\n\
+• Tonight: a Home whose picture follows whatever you move to, with premieres counting down and what's on air on Channels\n\
+• The Atlas: browse every category and open it into its subcategories, with one-line filters for type, length, sort and 18+\n\
+• Watch moods (Quick bites to Feature night), The Chart (Trending with how each video moved since you last looked) and Your Shelf (continue watching, queue, notes, profiles)\n\
+• Search (including search by what a picture shows), with your library and profile\n\
 • Full-screen player that matches your TV's frame rate, with thumbnails while scrubbing, chapters, Skip, Repeat A-B, every speed from 0.25x to 3x and Picture in Picture\n\
 • Up Next: the next video starts on its own, with a countdown\n\
 • Channels: always-on themed channels you tune in to, like live TV\n\
