@@ -53,6 +53,7 @@ back to the commit titles, so write them here.
 
 ### Changed
 - Imported YouTube videos take about a third less space: each one is re-encoded once in the background and only swapped in when it looks the same as the download, so the site can hold more videos.
+- New videos nobody has opened yet are prepared in one light quality instead of all five; the others are made the moment someone asks for them, which roughly halves the space each new video takes.
 - YouTube imports now use the nightly build of yt-dlp, updated automatically within about 20 minutes of each new nightly, so fixes for YouTube changes arrive sooner.
 - [iOS] [tvOS] The music player shows the site radio: no per-person stations, radio mode or "never play this", and Skip is for the site owner only.
 - [tvOS] Browse's filters fit on one line: type, length, sort and 18+ are each one menu, and "Hide watched" leaves out what you've seen.

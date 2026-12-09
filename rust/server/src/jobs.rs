@@ -201,6 +201,8 @@ fn start_media_warmer(app: &AppRef) {
         let watch_idle = env_num("GALLERY_WARMER_WATCH_IDLE_SECONDS", 120.0) as i64;
         let revalidate = env_num("GALLERY_WARMER_REVALIDATE_SECONDS", 1800.0) as u64;
         let recent = env_num("GALLERY_WARM_RECENT_DAYS", 30.0).max(1.0) as i64;
+        // The warmer's query reads the squeeze table.
+        crate::squeeze::ensure_table(&app).await;
         let mut ready: HashSet<String> = HashSet::new();
         let mut ready_since = Instant::now();
         let mut cursor = 0i64;
@@ -222,7 +224,9 @@ fn start_media_warmer(app: &AppRef) {
                         // 2,279 videos' five rungs would take the cache to the
                         // trim floor on every drive (2026-12-06: 107 GB and growing).
                         &format!(
-                            "SELECT id, user_id, storage_path, mime_type, original_filename, file_size, media_kind, updated_at, created_at, content_sha256, video_codecs \
+                            "SELECT id, user_id, storage_path, mime_type, original_filename, file_size, media_kind, updated_at, created_at, content_sha256, video_codecs, \
+                             EXISTS (SELECT 1 FROM media_views v WHERE v.media_id = media_items.id) AS viewed, \
+                             (youtube_video_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id = media_items.id)) AS unsqueezed \
                              FROM media_items WHERE media_kind='video' AND deleted_at IS NULL AND id > $1 \
                              AND (created_at > now() - interval '{recent} days' OR EXISTS (SELECT 1 FROM media_views v WHERE v.media_id = media_items.id AND v.created_at > now() - interval '{recent} days')) \
                              ORDER BY id ASC LIMIT 25"
@@ -237,6 +241,11 @@ fn start_media_warmer(app: &AppRef) {
                 for item in rows {
                     let id = item.i("id").unwrap_or(0);
                     cursor = id;
+                    // An import waiting for its squeeze: warming it now would
+                    // be thrown away when the smaller copy replaces the file.
+                    if crate::squeeze::enabled() && item["unsqueezed"].as_bool() == Some(true) {
+                        continue;
+                    }
                     let size = item.i("file_size").unwrap_or(0);
                     let seed = video::digest_seed(id, &item);
                     // "original" only when the file can't play as is: a stream
@@ -252,7 +261,13 @@ fn start_media_warmer(app: &AppRef) {
                     if size > 0 && size <= video::transcode_limit(&app) {
                         // Only rungs smaller than the source; the rest are served by "original".
                         // 1440p (4K uploads only) is made when someone asks for it.
-                        todo.extend(["480p", "720p", "1080p", "360p", "144p"].into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
+                        // Nobody has opened it yet: one light rung so a slow
+                        // connection starts at once; the rest are made when
+                        // asked for. Every rung of every new video was ~2x the
+                        // original's size (2026-12-08: 720p+480p+360p+144p of a
+                        // 10-min 1080p import ~340 MB vs a 176 MB original).
+                        let rungs: &[&str] = if item["viewed"].as_bool() == Some(false) { &["480p"] } else { &["480p", "720p", "1080p", "360p", "144p"] };
+                        todo.extend(rungs.iter().copied().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
                     }
                     for q in todo {
                         let dir = video::variant_dir(&app, id, q, &seed);

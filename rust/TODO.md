@@ -34,6 +34,9 @@ MODDED WARFARE (deleted), and background music as ONE site-wide broadcast.
       frame numbers differ between the files). Results in table `media_squeeze` (created by the job). Sample
       2026-12-08: 262 MB → 176 MB (−33%), SSIM 0.985. Direct uploads untouched. `GALLERY_SQUEEZE=0` off,
       `GALLERY_SQUEEZE_RATIO`, `GALLERY_SQUEEZE_MIN_SSIM`.
+- [x] Warmer: a video with no views gets only 480p ahead of time (all rungs of a new 10-min 1080p import were
+      ~340 MB, twice the squeezed original); imports wait for their squeeze before any warming. Squeeze skips
+      videos with a viewer request (`.last_watched`) or a view in the last 3 h.
 - [x] Apple 1080p HEVC rung removed: Mesa hevc_vaapi + FFmpeg 6.1 code 1080-line keyframes as 1088 lines with
       no crop (sample entry says 1080). HEVC rungs now need both sides in multiples of 16 (`hevc_dims_ok`).
       Alpine 3.22 (Mesa 25.1) has the same bug; alpine:edge (FFmpeg 9.1) wrote a corrupt stream.

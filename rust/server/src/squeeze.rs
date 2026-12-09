@@ -46,7 +46,7 @@ const QUIET_SECS: i64 = 3 * 3600;
 const PASS_BUDGET: Duration = Duration::from_secs(25 * 60);
 const SMALLEST_BYTES: i64 = 20 * 1024 * 1024;
 
-fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var("GALLERY_SQUEEZE").map(|v| v != "0").unwrap_or(true)
 }
 
@@ -84,7 +84,7 @@ pub fn ssim_average(stats: &str) -> Option<f64> {
     (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
 }
 
-async fn ensure_table(app: &App) {
+pub async fn ensure_table(app: &App) {
     let _ = app
         .db
         .exec(
@@ -106,7 +106,8 @@ async fn record(app: &App, id: i64, state: &str, before: i64, after: i64, ssim: 
         .await;
 }
 
-/// Someone watched it in the last QUIET_SECS (or an encode is writing).
+/// A viewer asked for it in the last QUIET_SECS (`.last_watched`, written
+/// for viewers' requests only; the warmer's own encodes don't count).
 fn recently_watched(id: i64) -> bool {
     let now = crate::util::now();
     let prefix = format!("{id}_");
@@ -116,9 +117,7 @@ fn recently_watched(id: i64) -> bool {
                 return false;
             }
             let p = e.path();
-            let watched = std::fs::read_to_string(p.join(".last_watched")).ok().and_then(|t| t.trim().get(..10).and_then(|s| s.parse::<i64>().ok()));
-            let modified = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok()).and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-            watched.or(modified).is_some_and(|t| now - t < QUIET_SECS)
+            std::fs::read_to_string(p.join(".last_watched")).ok().and_then(|t| t.trim().get(..10).and_then(|s| s.parse::<i64>().ok())).is_some_and(|t| now - t < QUIET_SECS)
         })
     })
 }
@@ -310,7 +309,8 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             .db
             .all(
                 "SELECT m.* FROM media_items m WHERE m.media_kind='video' AND m.deleted_at IS NULL AND m.youtube_video_id IS NOT NULL AND m.file_size > $1 \
-                 AND m.storage_path LIKE 'media/%' AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id) ORDER BY m.file_size DESC LIMIT 20",
+                 AND m.storage_path LIKE 'media/%' AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id) \
+                 AND NOT EXISTS (SELECT 1 FROM media_views v WHERE v.media_id=m.id AND v.created_at > now() - interval '3 hours') ORDER BY m.file_size DESC LIMIT 20",
                 &[SMALLEST_BYTES.into()],
             )
             .await;
