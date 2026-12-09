@@ -74,6 +74,7 @@ back to the commit titles, so write them here.
 - Frees about 11 GB of video cache: old lower-quality versions that took as much space as the original video are made again, smaller, only when someone watches them.
 
 ### Fixed
+- The site stays up if the server's graphics chip freezes: video encoding now runs separately, stuck encodes are stopped, and encoding pauses and resumes by itself after a graphics driver fault while finished videos keep playing.
 - [iOS] [tvOS] 1080p videos no longer play in the HEVC version that could show garbled or stray lines at the bottom; they play in H.264 instead.
 - [tvOS] Browse (Atlas) no longer piles its letters and filters on top of each other: A to Z jumps are one "Jump to a letter" button, and each filter shows its name over its value without squeezing.
 - The AltStore/SideStore source and the Apps page showed an old logo for Lumisound; they now show its real app icon, and changed icons appear right away.

@@ -32,6 +32,7 @@ mod ramcache;
 mod ytdlp;
 mod replace;
 mod squeeze;
+mod gpu;
 mod ratelimit;
 mod routes;
 mod nocturne;
@@ -384,8 +385,23 @@ async fn fallback(req: http::Req) -> http::R<http::Reply> {
     pages::not_found(&req).await
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    // `nyxframe gpu-exec -- <ffmpeg argv>`: the relay to the GPU worker
+    // (gpu.rs). Tiny and synchronous: no runtime, no settings, no database.
+    if args.get(1).map(String::as_str) == Some("gpu-exec") {
+        let argv: Vec<String> = args.iter().skip(2).skip_while(|a| *a == "--").cloned().collect();
+        std::process::exit(gpu::exec_main(argv));
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    // `nyxframe gpu-worker`: the container that owns the GPU (gpu.rs).
+    if args.get(1).map(String::as_str) == Some("gpu-worker") {
+        return rt.block_on(gpu::worker_main());
+    }
+    rt.block_on(serve_main())
+}
+
+async fn serve_main() -> anyhow::Result<()> {
     let settings = config::Settings::load();
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
     let app = app::App::new(settings);
@@ -417,6 +433,7 @@ async fn main() -> anyhow::Result<()> {
     if std::env::var("GALLERY_DISABLE_JOBS").is_err() {
         jobs::start(&app);
     }
+    gpu::start(&app);
     match app.db.one("SELECT now()::text AS now", &[]).await {
         Ok(Some(r)) => println!("[nyxframe] Postgres reachable (server time: {})", r["now"].as_str().unwrap_or("?")),
         other => println!("[nyxframe] WARNING: Postgres not reachable at startup: {:?}", other.err()),

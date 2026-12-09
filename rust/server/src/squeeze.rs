@@ -153,7 +153,9 @@ async fn ssim(app: &App, src: &str, copy: &str, duration: f64, fps: f64) -> Opti
         c.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-vaapi_device"]).arg(&app.settings.vaapi_device).arg("-i").arg(f);
     }
     c.arg("-lavfi").arg(format!("[0:v]select={sel},hwdownload,format=nv12[a];[1:v]select={sel},hwdownload,format=nv12[b];[a][b]ssim=stats_file=-"));
-    c.args(["-an", "-f", "null", "-"]).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    c.args(["-an", "-f", "null", "-"]);
+    let mut c = crate::gpu::route(c);
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs((duration / 2.0) as u64 + 600), c.output()).await.ok()?.ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let frames = text.lines().filter(|l| l.contains("All:")).count() as f64;
@@ -207,6 +209,7 @@ async fn squeeze_one(app: &AppRef, item: &Value) -> Outcome {
     c.arg("-b:v").arg(target.to_string()).arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
     c.arg("-force_key_frames").arg(format!("expr:gte(t,n_forced*{})", video::HLS_SEGMENT_SECONDS));
     c.args(["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
+    let mut c = crate::gpu::route(c);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
     // The GPU runs ~3-4x playback speed at 1080p; a stuck encoder is killed.
     let limit = Duration::from_secs((duration * 1.5) as u64 + 300);

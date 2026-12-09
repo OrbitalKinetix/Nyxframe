@@ -682,6 +682,7 @@ pub async fn speed(req: Req) -> R<Reply> {
         "pg_stat_statements": pg_rows,
         "pg_stat_statements_available": pg_available,
         "uptime_seconds": req.app.started.elapsed().as_secs(),
+        "gpu": crate::gpu::status(),
     })))
 }
 

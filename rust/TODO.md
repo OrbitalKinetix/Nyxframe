@@ -40,6 +40,25 @@ MODDED WARFARE (deleted), and background music as ONE site-wide broadcast.
 - [x] Apple 1080p HEVC rung removed: Mesa hevc_vaapi + FFmpeg 6.1 code 1080-line keyframes as 1088 lines with
       no crop (sample entry says 1080). HEVC rungs now need both sides in multiples of 16 (`hevc_dims_ok`).
       Alpine 3.22 (Mesa 25.1) has the same bug; alpine:edge (FFmpeg 9.1) wrote a corrupt stream.
+- [x] **GPU hang guardrails** (`server/src/gpu.rs`, 2026-12-08). Incident: 18:44 VCN page fault under a niced
+      ffmpeg; it stuck in the kernel (state D), the container's init waited on it forever, Docker couldn't stop
+      the container and the deploy left the site down until a reboot. Now:
+      - every GPU ffmpeg (HLS rungs, MP4 downloads, squeeze encode + SSIM, clips) runs in container
+        `nyxframe-gpu` (`nyxframe gpu-worker`, socket `/run/nyxframe-gpu/worker.sock`, `GALLERY_GPU_WORKER`);
+        the site container has no /dev/dri. The server starts `nyxframe gpu-exec -- <argv>` (`gpu::route`), a relay
+        that behaves like the ffmpeg (stdout/stderr/exit code; killing it kills the job within ms; heartbeats make
+        its /proc rchar move with the ffmpeg's I/O so `wait_supervised` still works).
+      - worker kills: a thread in the GPU driver (wchan dma_fence/drm_/amdgpu/ttm_) 60 s, no I/O stall+30 s, disk
+        wait 15 min. Not dead 30 s after SIGKILL → **wedged** (final until reboot). Driver crash dump
+        (`/sys/class/drm/renderD128/device/devcoredump`) → paused 2 min, then a 1 s test encode → ok / paused /
+        wedged. Probe failing → broken, retried every 10 min.
+      - not ok → jobs refused (exit 255 = "stopped on purpose"), `vaapi_available` false, finished renditions still
+        play; server polls health every 15 s, owner gets a Discord DM + audit `gpu_alert` on each change; Admin >
+        Speed shows it. Without `GALLERY_GPU_WORKER` ffmpeg runs in-process with the same wedge check.
+      - Deploy: `docker compose build nyxframe && docker compose up -d nyxframe nyxframe-gpu`. If nyxframe-gpu is
+        wedged, `docker compose up -d --no-deps nyxframe` only (it can't be stopped until a reboot).
+      - Don't test experimental Mesa/FFmpeg builds against the live GPU: the 16:56 hung kworkers started with
+        such tests, before the 18:44 fault.
 
 ### Open
 - [ ] HEVC originals (~20% smaller again at the same SSIM) once the encoder headers are right; needs HEVC in

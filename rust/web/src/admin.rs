@@ -522,8 +522,23 @@ async fn load_speed() -> Result<(), ApiErr> {
         r#"<h3>Postgres</h3><p class="dim">pg_stat_statements isn't installed in this database yet (run scripts/pg_add_speed.sql).</p>"#.to_string()
     };
     let up = n(&d, "uptime_seconds");
+    let g = &d["gpu"];
+    let gpu = {
+        let state = s(g, "state");
+        let what = match state {
+            "ok" => "Healthy".to_string(),
+            "paused" => format!("Paused: {}", s(g, "reason")),
+            "wedged" => format!("Stuck: {}. Restart the computer to clear it; the site keeps running.", s(g, "reason")),
+            "broken" => format!("Test encode failing: {}", s(g, "reason")),
+            "unreachable" => "The GPU worker (nyxframe-gpu) isn't answering".to_string(),
+            "" => "Unknown".to_string(),
+            _ => "Starting".to_string(),
+        };
+        let counts = if g["done"].is_number() { format!(" · {} running · {} done · {} stopped · {} faults", n(g, "jobs"), compact(n(g, "done")), n(g, "killed"), n(g, "faults")) } else { String::new() };
+        format!(r#"<h3>GPU encoder</h3><p class="{}">{}<span class="dim"> ({}){}</span></p>"#, if state == "ok" { "" } else { "warn" }, esc(&what), esc(s(g, "mode")), counts)
+    };
     bx.set_inner_html(&format!(
-        r#"<div class="row"><span class="dim">Counting for {}</span><span class="grow"></span><button class="btn sm" id="speed-refresh">Refresh</button><button class="btn sm" id="speed-reset">Reset</button></div><h3>Slow requests (over 250 ms)</h3>{}<h3>Heaviest statements</h3>{}{pg}"#,
+        r#"<div class="row"><span class="dim">Counting for {}</span><span class="grow"></span><button class="btn sm" id="speed-refresh">Refresh</button><button class="btn sm" id="speed-reset">Reset</button></div>{gpu}<h3>Slow requests (over 250 ms)</h3>{}<h3>Heaviest statements</h3>{}{pg}"#,
         if up >= 3600.0 { format!("{:.1} h", up / 3600.0) } else { format!("{:.0} min", up / 60.0) },
         table(&["When", "Request", "Status", "Time", "Database", "Queries"], slow),
         table(&["Statement", "Calls", "Total", "Mean", "Max"], queries)

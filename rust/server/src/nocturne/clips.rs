@@ -115,7 +115,11 @@ async fn cut(app: &App, src: &str, out: &str, start: f64, len: f64, gpu: bool) -
         c.args(["-vf", SCALE, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "4"]);
     }
     c.args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4", "-y"]).arg(out);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // GPU cuts run in the GPU worker's container (gpu.rs).
+    if gpu {
+        c = crate::gpu::route(c);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     tokio::time::timeout(std::time::Duration::from_secs(240), run_ok(c)).await.unwrap_or(false)
 }
 

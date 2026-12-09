@@ -511,6 +511,7 @@ code.sql { display: block; white-space: pre-wrap; word-break: break-word; font-s
 .check-tile span { color: var(--muted); font-size: 13px; }
 .check-tile b { display: block; font-size: 18px; margin-top: 2px; }
 .check-tile b.warn { color: #ffbe5a; }
+#admin-speed p.warn { color: #ffbe5a; }
 .check-tile b.bad { color: #ff6b6b; }
 .small { font-size: 13px; }
 .timeline { display: grid; gap: 10px; }

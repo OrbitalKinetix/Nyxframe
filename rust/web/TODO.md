@@ -1,6 +1,8 @@
 # rust/web — to do
 
 ## 2026-12-08 — site radio, replace image, YouTube tab
+- [x] Admin > Speed: "GPU encoder" line from `gpu` in /api/admin/speed (healthy / paused / stuck / test failing /
+      worker not answering, with job counters); see server/src/gpu.rs.
 - [x] `music.rs` rewritten as a broadcast follower: `/now` + 30 s `listen`, server clock skew, hand-over at the
       server's time (crossfade), drift > 3 s pulled back, rejoin live after mute / hidden tab; owner-only Skip;
       panel = Live · listening · station, Up next, Recently played, volume / crossfade / sleep.

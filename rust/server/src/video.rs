@@ -91,7 +91,15 @@ async fn wait_supervised(child: &mut tokio::process::Child, markers: &[String], 
                 } else if since.elapsed().as_secs() >= limit {
                     println!("[nyxframe] ffmpeg {pid} read and wrote nothing for {} s; stopping it as hung", since.elapsed().as_secs());
                     let _ = child.start_kill();
-                    return (child.wait().await, true);
+                    // One that won't die is stuck in the kernel (GPU driver):
+                    // no more GPU work in this process (gpu.rs).
+                    return match tokio::time::timeout(std::time::Duration::from_secs(crate::gpu::REAP_SECS), child.wait()).await {
+                        Ok(s) => (s, true),
+                        Err(_) => {
+                            crate::gpu::note_local_wedge(pid);
+                            (Err(std::io::Error::other("ffmpeg stuck in the kernel")), true)
+                        }
+                    };
                 }
             }
         }
@@ -1248,8 +1256,10 @@ pub fn warmer_jobs_max() -> usize {
     std::env::var("GALLERY_WARMER_MAX_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
 }
 
+/// GPU work may start: the GPU worker is healthy (or, without one, the
+/// device exists and nothing got stuck in it). See gpu.rs.
 pub fn vaapi_available(app: &App) -> bool {
-    Path::new(&app.settings.vaapi_device).exists()
+    crate::gpu::usable(app)
 }
 
 // ---- probes ---------------------------------------------------------------------------------------
@@ -2030,6 +2040,11 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     }
     }
     let pid_file = format!("{dir}/.pid");
+    // GPU encodes run in the GPU worker's container (gpu.rs); stream copies stay here.
+    if !segmux && quality != "original" {
+        c = crate::gpu::route(c);
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    }
     match c.spawn() {
         Ok(mut child) => {
             if let Some(pid) = child.id() {
@@ -2132,6 +2147,8 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
     c.args(["-c:v", "h264_vaapi", "-bf", "0", "-rc_mode", "VBR"]).arg("-b:v").arg(target.to_string());
     c.arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
     c.args(["-profile:v", vprof, "-level"]).arg(level_idc(&p).to_string()).args(["-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
+    let mut c = crate::gpu::route(c);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     match c.spawn() {
         Ok(mut child) => {
             tokio::spawn(async move {
