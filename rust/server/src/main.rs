@@ -45,6 +45,7 @@ mod tidy;
 mod totp;
 mod upload;
 mod user_settings;
+mod uplink;
 mod util;
 mod video;
 mod tv;

@@ -166,6 +166,19 @@ fn ram_reply(data: bytes::Bytes, ctype: &str, headers: &[(&str, String)]) -> Rep
     r
 }
 
+/// Count a body's bytes toward `uplink` (when `on`) as they are sent.
+fn meter<S>(s: S, on: bool) -> impl futures_util::Stream<Item = std::io::Result<bytes::Bytes>>
+where
+    S: futures_util::Stream<Item = std::io::Result<bytes::Bytes>>,
+{
+    use futures_util::StreamExt;
+    s.inspect(move |r| {
+        if let (true, Ok(b)) = (on, r) {
+            crate::uplink::add(b.len() as u64);
+        }
+    })
+}
+
 pub async fn file_reply(req: &Req, path: &str, ctype: &str, headers: &[(&str, String)], ranges: bool) -> R<Reply> {
     file_reply_patched(req, path, ctype, headers, ranges, None).await
 }
@@ -213,8 +226,10 @@ pub async fn file_reply_patched(req: &Req, path: &str, ctype: &str, headers: &[(
             256 * 1024
         };
         let split = if total == 0 { None } else { patch.and_then(|p| crate::mp4sync::split(start, end, p).map(|sp| (sp, p.bytes.clone()))) };
+        // Video/audio bytes count toward the uplink governor as the socket takes them.
+        let metered = ctype.starts_with("video/") || ctype.starts_with("audio/");
         let body = match split {
-            None => Body::from_stream(tokio_util::io::ReaderStream::with_capacity(f.take(len), chunk)),
+            None => Body::from_stream(meter(tokio_util::io::ReaderStream::with_capacity(f.take(len), chunk), metered)),
             Some((sp, bytes)) => {
                 use futures_util::StreamExt;
                 // `f` sits at `start`, which is where `before` begins (or
@@ -230,7 +245,7 @@ pub async fn file_reply_patched(req: &Req, path: &str, ctype: &str, headers: &[(
                     }
                     None => futures_util::stream::empty().right_stream(),
                 };
-                Body::from_stream(before.chain(mid).chain(after))
+                Body::from_stream(meter(before.chain(mid).chain(after), metered))
             }
         };
         let mut r = Reply::stream(status, body, ctype).header("Content-Length", len.to_string());
@@ -806,16 +821,18 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     // only way AVPlayer shows WebVTT captions. The website adds its own
     // <track>, so its master stays the same.
     let subs = req.q("subs").as_deref() == Some("1") && crate::extras::captions_ready(&req.app, id, &item);
+    // Upload nearly full: new viewers top out at a smaller rung (uplink.rs).
+    let cap = crate::uplink::current_cap();
     let mut lines = vec!["#EXTM3U".to_string(), "#EXT-X-VERSION:6".into()];
     if subs {
         lines.push(crate::extras::subtitles_media(&req.app, id, &item, &qs));
         orig.push_str(",SUBTITLES=\"subs\"");
     }
-    lines.push(orig);
-    lines.push(variant_url(id, "original", &qs));
+    let orig_lines = [orig, variant_url(id, "original", &qs)];
+    let head = lines.len();
     let mut prev_bw = src_bps.unwrap_or(8_000_000).max(64_000);
     for q in video::QUALITIES {
-        if info.is_some_and(|i| video::upscale_or_same(q, &i)) {
+        if info.is_some_and(|i| video::upscale_or_same(q, &i)) || !crate::uplink::allows(q, cap) {
             continue;
         }
         // A thin source's rungs are thinner still (by pixels), so Auto can
@@ -834,7 +851,7 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     }
     let mut hevc_lines = false;
     {
-        for base in hevc_ready.iter().copied() {
+        for base in hevc_ready.iter().copied().filter(|b| crate::uplink::allows(b, cap)) {
             let q = format!("{base}-hevc");
             let Some(p) = video::profile(&q) else { continue };
             let ratio = info.map(|i| video::px_ratio(i.width, i.height, &p)).unwrap_or(1.0);
@@ -847,10 +864,18 @@ pub async fn hls_master(req: Req) -> R<Reply> {
             hevc_lines = true;
         }
     }
+    // The untouched original goes first, unless the cap leaves it out (it is
+    // still kept when nothing else would be left to play).
+    let orig_bw = src_bps.unwrap_or(8_000_000);
+    if crate::uplink::allows_bps(orig_bw, cap) || lines.len() == head {
+        lines.splice(head..head, orig_lines);
+    }
     // With subs=1 the captions can turn up later: keep it short. A master
     // with HEVC rungs is Apple-only: no shared caches (Cloudflare ignores
     // Vary: User-Agent and would hand it to Chrome).
     let cache = match (public, req.q("subs").is_some()) {
+        // A capped master is for this moment only: no cache may keep it.
+        _ if cap.is_some() => "private, max-age=30",
         _ if hevc_lines => "private, max-age=300",
         (false, _) => "no-cache",
         (true, true) => "public, max-age=60",

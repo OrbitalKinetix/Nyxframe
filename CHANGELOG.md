@@ -52,6 +52,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Busy evenings play smoother: when many people watch at once and the site's connection fills up, new viewers start at a slightly lower top quality instead of everyone's video stopping to buffer. People already watching are not affected.
 - Imported YouTube videos take about a third less space: each one is re-encoded once in the background and only swapped in when it looks the same as the download, so the site can hold more videos.
 - New videos nobody has opened yet are prepared in one light quality instead of all five; the others are made the moment someone asks for them, which roughly halves the space each new video takes.
 - YouTube imports now use the nightly build of yt-dlp, updated automatically within about 20 minutes of each new nightly, so fixes for YouTube changes arrive sooner.
