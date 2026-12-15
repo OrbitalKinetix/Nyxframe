@@ -73,6 +73,7 @@ back to the commit titles, so write them here.
 - The video player's extras (preview strip, captions, chapters) load a little sooner: their lookups now run at the same time.
 - Frees about 9 GB on the media drive: leftover copies of originals that were byte-for-byte the same as the original are removed (checked byte by byte first; originals are never touched).
 - Frees about 11 GB of video cache: old lower-quality versions that took as much space as the original video are made again, smaller, only when someone watches them.
+- Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
 - The site stays up if the server's graphics chip freezes: video encoding now runs separately, stuck encodes are stopped, and encoding pauses and resumes by itself after a graphics driver fault while finished videos keep playing.

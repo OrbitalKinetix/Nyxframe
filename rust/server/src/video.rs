@@ -1288,6 +1288,48 @@ fn parse_fps_line(line: &str) -> Option<f64> {
     })
 }
 
+/// The source's first audio stream as ffprobe reports it: codec, profile,
+/// channels and bits per second (0 when the container doesn't say).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AudioProbe {
+    pub codec: String,
+    pub profile: String,
+    pub channels: i64,
+    pub bitrate: i64,
+}
+
+pub async fn probe_audio(path: &str) -> Option<AudioProbe> {
+    let mut c = Command::new(ffprobe_bin());
+    c.args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,profile,channels,bit_rate", "-of", "json"]).arg(path);
+    let v: Value = serde_json::from_str(&run_out(c).await?).ok()?;
+    parse_audio_probe(&v)
+}
+
+fn parse_audio_probe(v: &Value) -> Option<AudioProbe> {
+    let s = v["streams"].as_array()?.first()?;
+    let num = |k: &str| s[k].as_i64().or_else(|| s[k].as_str().and_then(|t| t.parse().ok())).unwrap_or(0);
+    Some(AudioProbe {
+        codec: s["codec_name"].as_str().unwrap_or("").to_string(),
+        profile: s["profile"].as_str().unwrap_or("").to_string(),
+        channels: num("channels"),
+        bitrate: num("bit_rate"),
+    })
+}
+
+/// ffmpeg's audio arguments for a rung. AAC is a quarter of a rendition's
+/// CPU (2026-12-15: 24.5 s to encode 16 min of audio vs 0.24 s to copy it),
+/// and it was encoded again for every rung. When the source is already what
+/// the rung declares (AAC-LC, mono or stereo, at or under the rung's audio
+/// bitrate, so BANDWIDTH and CODECS `mp4a.40.2` stay true) it is copied;
+/// anything else (HE-AAC, 5.1, Opus, a bitrate above the rung's, or a
+/// container that doesn't state one) is encoded as before.
+pub fn audio_args(audio: Option<&AudioProbe>, rung_bitrate: &'static str) -> Vec<&'static str> {
+    let fits = audio.is_some_and(|a| {
+        a.codec == "aac" && a.profile == "LC" && (1..=2).contains(&a.channels) && a.bitrate > 0 && a.bitrate <= audio_bps(rung_bitrate)
+    });
+    if fits { vec!["-c:a", "copy"] } else { vec!["-c:a", "aac", "-b:a", rung_bitrate, "-ac", "2"] }
+}
+
 /// The source's codecs as [`SourceInfo::avc`] / [`SourceInfo::aac`].
 pub async fn probe_source_codecs(path: &str) -> (i64, i8) {
     let mut c = Command::new(ffprobe_bin());
@@ -1976,8 +2018,7 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
             c.arg("-ss").arg(format!("{seg_offset:.3}"));
         }
         c.arg("-i").arg(&src);
-        let dims = probe_dims(&src).await;
-        let fps = probe_fps(&src).await;
+        let (dims, fps, audio) = tokio::join!(probe_dims(&src), probe_fps(&src), probe_audio(&src));
         // Small rungs drop to 30 fps (fps works on GPU frames: it only
         // drops them).
         let cap = if p.lines <= FPS_CAP_LINES && fps.is_some_and(|f| f > 34.0) { "fps=30," } else { "" };
@@ -2014,7 +2055,7 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
             // Apple players need the hvc1 sample entry (not hev1).
             c.args(["-tag:v", "hvc1"]);
         }
-        c.args(["-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2"]);
+        c.args(audio_args(audio.as_ref(), p.audio_bitrate));
     }
     let fmp4 = profile(quality).is_some_and(|p| p.hevc);
     if segmux {
@@ -2146,7 +2187,7 @@ pub async fn ensure_quality_cache(app: &App, id: i64, item: &Value, quality: &st
     // No B-frames (see the HLS encode: Mesa VAAPI hangs on some sources with them).
     c.args(["-c:v", "h264_vaapi", "-bf", "0", "-rc_mode", "VBR"]).arg("-b:v").arg(target.to_string());
     c.arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
-    c.args(["-profile:v", vprof, "-level"]).arg(level_idc(&p).to_string()).args(["-c:a", "aac", "-b:a", p.audio_bitrate, "-ac", "2", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
+    c.args(["-profile:v", vprof, "-level"]).arg(level_idc(&p).to_string()).args(audio_args(probe_audio(source).await.as_ref(), p.audio_bitrate)).args(["-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
     let mut c = crate::gpu::route(c);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     match c.spawn() {
@@ -2248,6 +2289,36 @@ fn forget_heartbeat(dir: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn aud(codec: &str, profile: &str, channels: i64, bitrate: i64) -> AudioProbe {
+        AudioProbe { codec: codec.into(), profile: profile.into(), channels, bitrate }
+    }
+
+    #[test]
+    fn audio_is_copied_only_when_it_fits_the_rung() {
+        let copy = vec!["-c:a", "copy"];
+        // Typical import: 128k AAC-LC stereo fits 1080p (192k), 720p (160k), 480p (128k).
+        for q in ["192k", "160k", "128k"] {
+            assert_eq!(audio_args(Some(&aud("aac", "LC", 2, 128_000)), q), copy, "{q}");
+        }
+        // ...but 360p (96k) and 144p (48k) are made smaller for slow connections.
+        assert_eq!(audio_args(Some(&aud("aac", "LC", 2, 128_000)), "96k"), vec!["-c:a", "aac", "-b:a", "96k", "-ac", "2"]);
+        assert_eq!(audio_args(Some(&aud("aac", "LC", 2, 128_000)), "48k")[1], "aac");
+        assert_eq!(audio_args(Some(&aud("aac", "LC", 1, 64_000)), "128k"), copy);
+        // Anything the master's CODECS (mp4a.40.2, stereo) wouldn't describe is encoded.
+        assert_eq!(audio_args(Some(&aud("aac", "HE-AAC", 2, 64_000)), "160k")[1], "aac");
+        assert_eq!(audio_args(Some(&aud("aac", "LC", 6, 128_000)), "192k")[1], "aac");
+        assert_eq!(audio_args(Some(&aud("opus", "", 2, 128_000)), "192k")[1], "aac");
+        assert_eq!(audio_args(Some(&aud("aac", "LC", 2, 0)), "192k")[1], "aac");
+        assert_eq!(audio_args(None, "192k")[1], "aac");
+    }
+
+    #[test]
+    fn audio_probe_reads_ffprobe_json() {
+        let v: Value = serde_json::from_str(r#"{"streams":[{"codec_name":"aac","profile":"LC","channels":2,"bit_rate":"128002"}]}"#).unwrap();
+        assert_eq!(parse_audio_probe(&v), Some(aud("aac", "LC", 2, 128_002)));
+        assert_eq!(parse_audio_probe(&serde_json::from_str(r#"{"streams":[]}"#).unwrap()), None);
+    }
 
     /// A source.bin left behind (hard link to the original, or a stale
     /// file) must never cost the original its bytes (post 5953).

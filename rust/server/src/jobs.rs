@@ -194,6 +194,13 @@ fn start_image_warmer(app: &AppRef) {
 }
 
 // ---- GPU warmer ---------------------------------------------------------------------------------------
+/// The rungs warmed ahead for watched videos: a comma list of known
+/// qualities (unknown names dropped), default 480p + 720p.
+fn warm_rungs(v: Option<&str>) -> Vec<String> {
+    let picked: Vec<String> = v.unwrap_or("").split(',').map(|q| q.trim().to_string()).filter(|q| matches!(q.as_str(), "1440p" | "1080p" | "720p" | "480p" | "360p" | "144p")).collect();
+    if picked.is_empty() { vec!["480p".into(), "720p".into()] } else { picked }
+}
+
 fn start_media_warmer(app: &AppRef) {
     let app = app.clone();
     tokio::spawn(async move {
@@ -201,6 +208,7 @@ fn start_media_warmer(app: &AppRef) {
         let watch_idle = env_num("GALLERY_WARMER_WATCH_IDLE_SECONDS", 120.0) as i64;
         let revalidate = env_num("GALLERY_WARMER_REVALIDATE_SECONDS", 1800.0) as u64;
         let recent = env_num("GALLERY_WARM_RECENT_DAYS", 30.0).max(1.0) as i64;
+        let warm_rungs = warm_rungs(std::env::var("GALLERY_WARM_RUNGS").ok().as_deref());
         // The warmer's query reads the squeeze table.
         crate::squeeze::ensure_table(&app).await;
         let mut ready: HashSet<String> = HashSet::new();
@@ -266,8 +274,14 @@ fn start_media_warmer(app: &AppRef) {
                         // asked for. Every rung of every new video was ~2x the
                         // original's size (2026-12-08: 720p+480p+360p+144p of a
                         // 10-min 1080p import ~340 MB vs a 176 MB original).
-                        let rungs: &[&str] = if item["viewed"].as_bool() == Some(false) { &["480p"] } else { &["480p", "720p", "1080p", "360p", "144p"] };
-                        todo.extend(rungs.iter().copied().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
+                        //
+                        // Watched videos: the rungs players start on
+                        // (`GALLERY_WARM_RUNGS`, default 480p + 720p). The
+                        // others (1080p, 360p, 144p) used to be made too, for
+                        // every watched video, and most were never played;
+                        // they are still made the moment someone picks them.
+                        let rungs: Vec<&str> = if item["viewed"].as_bool() == Some(false) { vec!["480p"] } else { warm_rungs.iter().map(String::as_str).collect() };
+                        todo.extend(rungs.into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
                     }
                     for q in todo {
                         let dir = video::variant_dir(&app, id, q, &seed);
@@ -1299,6 +1313,14 @@ pub fn start(app: &AppRef) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warm_rungs_default_and_override() {
+        assert_eq!(warm_rungs(None), vec!["480p", "720p"]);
+        assert_eq!(warm_rungs(Some("")), vec!["480p", "720p"]);
+        assert_eq!(warm_rungs(Some("1080p, 720p,bogus")), vec!["1080p", "720p"]);
+        assert_eq!(warm_rungs(Some("bogus")), vec!["480p", "720p"]);
+    }
 
     #[test]
     fn low_drives_shed_when_nothing_can_take_it() {

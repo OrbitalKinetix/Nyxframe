@@ -58,13 +58,47 @@ pub fn file_size(p: &str) -> u64 {
     crate::util::blocking(|| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
 }
 
+/// A file as it is on disk right now: device, inode, size and modification
+/// time to the nanosecond. Any write or replacement changes it.
+type FileId = (u64, u64, u64, i64, i64);
+
+fn file_id(m: &std::fs::Metadata) -> FileId {
+    use std::os::unix::fs::MetadataExt;
+    (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec())
+}
+
+/// The last few hashes, by file identity. A playlist import hashed each
+/// video for its duplicate check and `upload::finalize` then read and hashed
+/// the same unchanged file again (100+ MB from the USB drive per video).
+static RECENT_SHA: std::sync::LazyLock<std::sync::Mutex<std::collections::VecDeque<(FileId, String)>>> = std::sync::LazyLock::new(Default::default);
+const RECENT_SHA_KEEP: usize = 32;
+
+fn recent_sha(id: &FileId) -> Option<String> {
+    RECENT_SHA.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == id).map(|(_, v)| v.clone())
+}
+
+fn remember_sha(id: FileId, sha: &str) {
+    let mut q = RECENT_SHA.lock().unwrap_or_else(|e| e.into_inner());
+    q.retain(|(k, _)| *k != id);
+    if q.len() >= RECENT_SHA_KEEP {
+        q.pop_front();
+    }
+    q.push_back((id, sha.to_string()));
+}
+
 /// SHA-256 of a file, streamed (SHA-NI accelerated), off the async threads.
+/// The same unchanged file hashed again (same [`FileId`] before and after
+/// the read) is answered from memory.
 pub async fn sha256_file(path: &str) -> Option<String> {
     let path = path.to_string();
     tokio::task::spawn_blocking(move || {
         use sha2::{Digest, Sha256};
         use std::io::Read;
         let mut f = std::fs::File::open(&path).ok()?;
+        let before = f.metadata().ok().map(|m| file_id(&m));
+        if let Some(hit) = before.as_ref().and_then(recent_sha) {
+            return Some(hit);
+        }
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 4 * 1024 * 1024];
         loop {
@@ -74,7 +108,14 @@ pub async fn sha256_file(path: &str) -> Option<String> {
             }
             h.update(&buf[..n]);
         }
-        Some(hex::encode(h.finalize()))
+        let sha = hex::encode(h.finalize());
+        // Only kept when nothing wrote to the file while it was read.
+        if let (Some(b), Some(a)) = (before, f.metadata().ok().map(|m| file_id(&m)))
+            && a == b
+        {
+            remember_sha(a, &sha);
+        }
+        Some(sha)
     })
     .await
     .ok()
@@ -457,3 +498,25 @@ pub async fn jpeg_preview_base64_from_path(src: &str) -> Option<String> {
     bytes.filter(|b| !b.is_empty()).map(|b| base64::engine::general_purpose::STANDARD.encode(b))
 }
 
+
+#[cfg(test)]
+mod sha_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sha_is_reused_only_for_the_unchanged_file() {
+        let dir = std::env::temp_dir().join(format!("nyx-sha-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.bin");
+        let ps = p.to_str().unwrap().to_string();
+        std::fs::write(&p, b"hello").unwrap();
+        let first = sha256_file(&ps).await.unwrap();
+        assert_eq!(first, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+        assert_eq!(sha256_file(&ps).await.unwrap(), first);
+        // Rewritten (new size and time): hashed again, not the remembered one.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(&p, b"hello!").unwrap();
+        assert_eq!(sha256_file(&ps).await.unwrap(), "ce06092fb948d9ffac7d1a376e404b26b7575bcc11ee05a4615fef4fec3a308b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
