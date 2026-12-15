@@ -80,9 +80,119 @@ pub fn skip_amount(repeats: u32) -> f64 {
     (10.0 * (repeats.min(5) as f64 + 1.0)).min(60.0)
 }
 
+/// What a player should do about a stall (apps that play one fixed quality,
+/// like the Apple TV's per-quality master, have no adaptive step-down of
+/// their own: a link slower than the stream just stalls again and again).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StallAction {
+    /// Give the player time; it usually recovers on its own.
+    Wait,
+    /// Reload the same quality at the same position (a stuck segment
+    /// request or a dead connection, not a slow link).
+    Reload,
+    /// Switch to the next smaller quality at the same position.
+    StepDown,
+}
+
+/// The player's recent history, as `stall_action` reads it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StallState {
+    /// How long the current stall has lasted (0 = playing).
+    pub stalled_for: f64,
+    /// Stalls that began in the last 60 s, this one included.
+    pub stalls_last_minute: u32,
+    /// Measured download speed (bits/s), 0 when unknown.
+    pub observed_bps: f64,
+    /// What the current quality needs (bits/s), 0 when unknown.
+    pub needed_bps: f64,
+    /// Seconds since the quality last changed (or the video started).
+    pub since_switch: f64,
+    /// Reloads already made during this stall streak.
+    pub reloads: u32,
+    /// Whether a smaller quality exists.
+    pub can_step_down: bool,
+}
+
+/// Seconds a stall may last before the player is reloaded.
+pub const STALL_RELOAD_AFTER: f64 = 15.0;
+/// Short stalls in a minute that mean the link can't carry this quality.
+pub const STALLS_PER_MINUTE_LIMIT: u32 = 3;
+
+/// Decide what to do about a stall. Stepping down needs a reason (the link
+/// measured too slow, or stalls keep coming), and waits a little after the
+/// last switch so one slow start after a change doesn't cascade to 144p.
+/// A long stall on a link that is fast enough is a stuck request: reload,
+/// twice at most, then step down anyway.
+pub fn stall_action(s: StallState) -> StallAction {
+    if s.stalled_for <= 0.0 {
+        return StallAction::Wait;
+    }
+    let settled = s.since_switch >= 12.0;
+    let too_slow = s.observed_bps > 0.0 && s.needed_bps > 0.0 && s.observed_bps < s.needed_bps * 1.15;
+    let choppy = s.stalls_last_minute >= STALLS_PER_MINUTE_LIMIT;
+    if s.can_step_down && settled && (choppy || (too_slow && s.stalled_for >= 4.0)) {
+        return StallAction::StepDown;
+    }
+    if s.stalled_for >= STALL_RELOAD_AFTER {
+        if s.reloads >= 2 && s.can_step_down {
+            return StallAction::StepDown;
+        }
+        return StallAction::Reload;
+    }
+    StallAction::Wait
+}
+
+/// Named sizes, largest first.
+pub const QUALITY_LADDER: &[&str] = &["2160p", "1440p", "1080p", "720p", "480p", "360p", "144p"];
+
+/// The next smaller quality among `available` (names like "720p"; "original"
+/// and anything unnamed count as the largest), or None at the bottom.
+pub fn step_down_quality(current: &str, available: &[String]) -> Option<String> {
+    let rank = |q: &str| QUALITY_LADDER.iter().position(|l| *l == q);
+    let cur = rank(current).unwrap_or(0);
+    let mut lower: Vec<(usize, &String)> = available.iter().filter_map(|q| rank(q).map(|r| (r, q))).filter(|(r, _)| *r > cur).collect();
+    lower.sort_by_key(|(r, _)| *r);
+    lower.first().map(|(_, q)| (*q).clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn st(stalled_for: f64, stalls: u32, obs: f64, need: f64, since: f64, reloads: u32, down: bool) -> StallState {
+        StallState { stalled_for, stalls_last_minute: stalls, observed_bps: obs, needed_bps: need, since_switch: since, reloads, can_step_down: down }
+    }
+
+    #[test]
+    fn stalls_wait_reload_or_step_down() {
+        use StallAction::*;
+        // Playing, or a short stall on a fast link: wait.
+        assert_eq!(stall_action(st(0.0, 0, 0.0, 0.0, 60.0, 0, true)), Wait);
+        assert_eq!(stall_action(st(3.0, 1, 20e6, 5e6, 60.0, 0, true)), Wait);
+        // The link measures slower than the stream: step down after 4 s.
+        assert_eq!(stall_action(st(2.0, 1, 3e6, 5e6, 60.0, 0, true)), Wait);
+        assert_eq!(stall_action(st(4.0, 1, 3e6, 5e6, 60.0, 0, true)), StepDown);
+        // ...but not right after a switch.
+        assert_eq!(stall_action(st(6.0, 1, 3e6, 5e6, 5.0, 0, true)), Wait);
+        // Stalls keep coming: step down.
+        assert_eq!(stall_action(st(1.0, 3, 0.0, 0.0, 60.0, 0, true)), StepDown);
+        // Long stall on a fast link: reload, twice, then step down.
+        assert_eq!(stall_action(st(15.0, 1, 20e6, 5e6, 60.0, 0, true)), Reload);
+        assert_eq!(stall_action(st(15.0, 1, 20e6, 5e6, 60.0, 2, true)), StepDown);
+        // Nothing smaller: only reloads.
+        assert_eq!(stall_action(st(15.0, 4, 1e6, 5e6, 60.0, 5, false)), Reload);
+        assert_eq!(stall_action(st(5.0, 4, 1e6, 5e6, 60.0, 0, false)), Wait);
+    }
+
+    #[test]
+    fn steps_down_one_size_among_what_exists() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(step_down_quality("1080p", &v(&["1080p", "720p", "480p"])).as_deref(), Some("720p"));
+        assert_eq!(step_down_quality("1080p", &v(&["1080p", "480p"])).as_deref(), Some("480p"));
+        assert_eq!(step_down_quality("original", &v(&["720p", "360p"])).as_deref(), Some("720p"));
+        assert_eq!(step_down_quality("144p", &v(&["720p", "144p"])), None);
+        assert_eq!(step_down_quality("480p", &v(&[])), None);
+    }
 
     #[test]
     fn rules() {

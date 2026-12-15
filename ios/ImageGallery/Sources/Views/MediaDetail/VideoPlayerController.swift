@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import Network
 
 /// Owns a single `AVPlayer` for one media item so the inline viewer
 /// (`MediaDetailView`) and the fullscreen viewer (`FullScreenMediaView`) can
@@ -101,6 +102,20 @@ final class VideoPlayerController: ObservableObject {
     private var stallTotalMs = 0
     private var hasPlayedOnce = false
     private var stallObserver: NSObjectProtocol?
+
+    // ─── Stall watchdog (decisions: rust/core player.rs playerStallAction) ──
+    /// Qualities the watchdog may step down to (set by the screen from the
+    /// server's list). Empty: it only reloads in place.
+    var availableQualities: [String] = []
+    /// Switches to a smaller quality for this video (the screen builds the
+    /// URL and calls `setURL`; the saved preference stays). Nil: reload only.
+    var onAutoQuality: ((String) -> Void)?
+    private var stallWatchdog: Task<Void, Never>?
+    private var recentStallStarts: [CFAbsoluteTime] = []
+    private var stallReloads = 0
+    private var lastSwitchAt = CFAbsoluteTimeGetCurrent()
+    /// After a network failure ended playback: retries once the network is back.
+    private var pathMonitor: NWPathMonitor?
     /// Plain (non-`@Published`) mirror of "did `errorMessage` end up set" --
     /// `deinit` can't read `errorMessage` itself: it's `@Published`, and a
     /// property wrapper's accessor is MainActor-isolated even though
@@ -131,6 +146,7 @@ final class VideoPlayerController: ObservableObject {
     func setURL(_ newURL: URL, quality newQuality: String? = nil, preflightURL newPreflightURL: URL? = nil) {
         if let newQuality { quality = newQuality }
         preflightURL = newPreflightURL
+        lastSwitchAt = CFAbsoluteTimeGetCurrent()
         guard newURL != url else { return }
         let wasPlaying = player?.timeControlStatus == .playing
         // Carry the position across the switch. Without this, picking a
@@ -163,6 +179,8 @@ final class VideoPlayerController: ObservableObject {
     /// Call before replacing a controller with another one.
     func shutdown() {
         isShutDown = true
+        pathMonitor?.cancel()
+        pathMonitor = nil
         preflightTask?.cancel()
         preflightTask = nil
         if player != nil { saveServerProgress(force: true) }
@@ -180,6 +198,8 @@ final class VideoPlayerController: ObservableObject {
     }
 
     func retry() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
         retryAttempt = 0
         usedLastChance = false
         errorMessage = nil
@@ -466,6 +486,9 @@ final class VideoPlayerController: ObservableObject {
                 guard let self, let startedAt = self.stallStartedAt else { return }
                 self.stallTotalMs += Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
                 self.stallStartedAt = nil
+                self.stallReloads = 0
+                self.stallWatchdog?.cancel()
+                self.stallWatchdog = nil
             }
         }
         stallObserver = NotificationCenter.default.addObserver(
@@ -478,7 +501,10 @@ final class VideoPlayerController: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.stallCount += 1
-                if self.stallStartedAt == nil { self.stallStartedAt = CFAbsoluteTimeGetCurrent() }
+                let now = CFAbsoluteTimeGetCurrent()
+                if self.stallStartedAt == nil { self.stallStartedAt = now }
+                self.recentStallStarts = self.recentStallStarts.filter { now - $0 < 60 } + [now]
+                self.startStallWatchdog()
             }
         }
         player = newPlayer
@@ -548,6 +574,8 @@ final class VideoPlayerController: ObservableObject {
     }
 
     private func teardownPlayerObservers() {
+        stallWatchdog?.cancel()
+        stallWatchdog = nil
         statusObservation?.invalidate()
         rateObservation?.invalidate()
         likelyToKeepUpObservation?.invalidate()
@@ -556,6 +584,106 @@ final class VideoPlayerController: ObservableObject {
         stallObserver = nil
         endObserver = nil
         detachTimeObserver()
+    }
+
+    // MARK: Stall watchdog
+
+    /// While a stall lasts, asks the core every couple of seconds whether to
+    /// wait, reload in place or step down a size (a TV plays one fixed size,
+    /// so without this a link slower than the stream stalls again and again).
+    private func startStallWatchdog() {
+        guard stallWatchdog == nil else { return }
+        stallWatchdog = Task { [weak self] in
+            let every = UInt64(playerStallCheckSeconds() * 1_000_000_000)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: every)
+                guard !Task.isCancelled, let self, self.checkStall() else { return }
+            }
+        }
+    }
+
+    /// One check. False once the stall is over or handled.
+    private func checkStall() -> Bool {
+        guard let startedAt = stallStartedAt, player != nil else {
+            stallWatchdog = nil
+            return false
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        let event = player?.currentItem?.accessLog()?.events.last
+        let canStepDown = onAutoQuality != nil && playerStepDownQuality(current: quality, available: availableQualities) != nil
+        let action = playerStallAction(
+            stalledFor: now - startedAt,
+            stallsLastMinute: UInt32(recentStallStarts.filter { now - $0 < 60 }.count),
+            observedBps: max(0, event?.observedBitrate ?? 0),
+            neededBps: max(0, event?.indicatedBitrate ?? 0),
+            sinceSwitch: now - lastSwitchAt,
+            reloads: UInt32(stallReloads),
+            canStepDown: canStepDown
+        )
+        switch action {
+        case .wait:
+            return true
+        case .reload:
+            stallReloads += 1
+            reloadInPlace()
+        case .stepDown:
+            guard let next = playerStepDownQuality(current: quality, available: availableQualities), let onAutoQuality else {
+                stallReloads += 1
+                reloadInPlace()
+                return false
+            }
+            recentStallStarts.removeAll()
+            stallReloads = 0
+            endStall()
+            onAutoQuality(next)
+        }
+        stallWatchdog = nil
+        return false
+    }
+
+    /// Closes the running stall in the telemetry before the item is replaced.
+    private func endStall() {
+        if let s = stallStartedAt {
+            stallTotalMs += Int((CFAbsoluteTimeGetCurrent() - s) * 1000)
+            stallStartedAt = nil
+        }
+    }
+
+    /// Same quality, same position, fresh item (a stuck segment request or a
+    /// dead connection).
+    private func reloadInPlace() {
+        endStall()
+        let position = player?.currentTime().seconds ?? lastKnownTime
+        let wasPlaying = (player?.rate ?? 0) > 0 || player?.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        player?.pause()
+        teardownPlayerObservers()
+        player = nil
+        if position.isFinite && position > 1 { pendingSeek = position }
+        startPlayback(autoplay: wasPlaying)
+    }
+
+    /// After playback gave up on a network error: try again by itself as soon
+    /// as the network is back, instead of waiting for "Try Again".
+    private func retryWhenNetworkReturns() {
+        guard pathMonitor == nil, !isShutDown else { return }
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        // Only a return: the first report says "online" when the network was
+        // fine and the server was the trouble, and retrying then would loop.
+        let seen = PathSeen()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else {
+                seen.offline = true
+                return
+            }
+            guard seen.offline else { return }
+            seen.offline = false
+            DispatchQueue.main.async {
+                guard let self, self.hadFatalError, !self.isShutDown else { return }
+                self.retry()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "nyxframe.player.path"))
     }
 
     private func handleFailure(_ error: Error?) {
@@ -575,6 +703,7 @@ final class VideoPlayerController: ObservableObject {
         guard (transient && retryAttempt < Self.maxRetries) || !usedLastChance else {
             errorMessage = error?.localizedDescription ?? "Unknown error."
             hadFatalError = true
+            if transient { retryWhenNetworkReturns() }
             return
         }
         if transient { retryAttempt += 1 } else { usedLastChance = true }
@@ -655,4 +784,10 @@ final class VideoPlayerController: ObservableObject {
             stallCount: stallCount, stallTotalMs: stallTotalMs, retryCount: retryAttempt
         )
     }
+}
+
+/// Whether the network went away since the monitor started (touched only on
+/// the monitor's own serial queue).
+private final class PathSeen: @unchecked Sendable {
+    var offline = false
 }

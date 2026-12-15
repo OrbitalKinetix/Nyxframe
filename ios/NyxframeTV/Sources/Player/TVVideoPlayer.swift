@@ -212,6 +212,7 @@ private struct TVPlayerSession: View {
             chapters = plan.chapters
             endCards = plan.endCards
             serverQualities = plan.qualities.map { ($0.key, $0.name) }
+            if !serverQualities.isEmpty { controller?.availableQualities = serverQualities.map(\.0) }
             // Cross-device resume (website, iPhone): unless a link asked for
             // a time, or this is a party (the room sets the time).
             if (startAt ?? 0) <= 0, party == nil, restored == nil, plan.startAt > 0 {
@@ -247,6 +248,8 @@ private struct TVPlayerSession: View {
             preflightURL: TVVideoURLs.preflight(media, quality: quality)
         )
         if media.directPlay == true { newController.fallbackURL = media.url.flatMap(URL.init(string:)) }
+        newController.availableQualities = TVVideoURLs.qualities.map(\.0)
+        newController.onAutoQuality = { smaller in autoQuality(smaller) }
         // A link's start time ("play from here"); 0 means "play", which
         // still resumes where the viewer left off.
         if let startAt, startAt > 0 { newController.seek(to: startAt) }
@@ -382,6 +385,14 @@ private struct TVPlayerSession: View {
             guard let next = try? await GalleryAPIClient.shared.mediaDetail(id: id).media else { return }
             onNext(next)
         }
+    }
+
+    /// The stall watchdog's step down: this video only (the saved quality
+    /// stays), shown in the Quality menu like a manual pick.
+    private func autoQuality(_ smaller: String) {
+        guard smaller != quality, let url = TVVideoURLs.playback(media, quality: smaller) else { return }
+        quality = smaller
+        controller?.setURL(url, quality: smaller, preflightURL: TVVideoURLs.preflight(media, quality: smaller))
     }
 
     private func changeQuality(_ newQuality: String) {

@@ -86,6 +86,30 @@ fn transient(e: &reqwest::Error) -> bool {
     e.is_connect() || e.is_timeout() || e.is_request()
 }
 
+/// Whether a failed send may be tried again. A request that changes
+/// something (POST, PATCH, DELETE...) only when the connection never
+/// opened: after a timeout the server may already have done it, and a
+/// second send would post the comment, like or party action twice.
+fn may_resend(e: &reqwest::Error, idempotent: bool) -> bool {
+    if idempotent { transient(e) } else { e.is_connect() }
+}
+
+/// Retry wait: `base_ms * attempt`, plus up to 250 ms of jitter so many
+/// apps (or many requests of one app) don't retry in lockstep.
+fn backoff(base_ms: u64, attempt: u32) -> Duration {
+    let jitter = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64 % 250).unwrap_or(0);
+    Duration::from_millis(base_ms * attempt as u64 + jitter)
+}
+
+/// How long to wait before retrying a 429/503: the server's Retry-After
+/// (capped at 15 s), else a short backoff.
+fn retry_after_wait(retry_after: Option<f64>, attempt: u32) -> Duration {
+    match retry_after {
+        Some(s) if s.is_finite() => Duration::from_secs_f64(s.clamp(0.0, 15.0)),
+        _ => backoff(1000, attempt),
+    }
+}
+
 /// Replies that mean "the server (or Cloudflare in front of it) had a
 /// moment": worth one more try for a request that changes nothing.
 pub(crate) fn retryable_status(status: u16) -> bool {
@@ -149,6 +173,7 @@ impl Inner {
     /// again" answer). Returns the body of a 2xx reply.
     pub(crate) async fn exchange(&self, method: &str, path: &str, query: &HashMap<String, String>, payload: Payload, timeout: Option<Duration>) -> Result<Vec<u8>, CoreError> {
         let method = reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|_| CoreError::Network { message: "Bad request method.".into() })?;
+        let idempotent = method == reqwest::Method::GET || method == reqwest::Method::HEAD;
         let mut attempt = 0u32;
         loop {
             let url = self.url(path, query)?;
@@ -171,28 +196,36 @@ impl Inner {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
                     let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok());
-                    let body = resp.bytes().await.map_err(|e| CoreError::Network { message: e.to_string() })?.to_vec();
+                    let body = match resp.bytes().await {
+                        Ok(b) => b.to_vec(),
+                        // The reply was cut off mid-body: a read is safe to ask again.
+                        Err(_) if idempotent && attempt < 2 => {
+                            attempt += 1;
+                            tokio::time::sleep(backoff(300, attempt)).await;
+                            continue;
+                        }
+                        Err(e) => return Err(CoreError::Network { message: e.to_string() }),
+                    };
                     if (200..300).contains(&status) {
                         return Ok(body);
                     }
-                    if status == 503 && attempt < 2 {
-                        if let Some(s) = retry_after {
-                            attempt += 1;
-                            tokio::time::sleep(Duration::from_secs_f64(s.clamp(0.0, 15.0))).await;
-                            continue;
-                        }
+                    // "Nothing happened, try again": 503 with Retry-After for
+                    // anything, 429 (rate limited) for reads.
+                    if attempt < 2 && ((status == 503 && retry_after.is_some()) || (status == 429 && idempotent)) {
+                        attempt += 1;
+                        tokio::time::sleep(retry_after_wait(retry_after, attempt)).await;
+                        continue;
                     }
-                    let idempotent = method == reqwest::Method::GET || method == reqwest::Method::HEAD;
                     if idempotent && retryable_status(status) && attempt < 2 {
                         attempt += 1;
-                        tokio::time::sleep(Duration::from_millis(500 * attempt as u64)).await;
+                        tokio::time::sleep(backoff(500, attempt)).await;
                         continue;
                     }
                     return Err(CoreError::Server { status_code: status, message: detail_message(&body, status) });
                 }
-                Err(e) if transient(&e) && attempt < 2 => {
+                Err(e) if may_resend(&e, idempotent) && attempt < 2 => {
                     attempt += 1;
-                    tokio::time::sleep(Duration::from_millis(300 * attempt as u64)).await;
+                    tokio::time::sleep(backoff(300, attempt)).await;
                 }
                 Err(e) if e.is_timeout() => return Err(CoreError::Network { message: "The request timed out. Check your connection and try again.".into() }),
                 Err(e) => return Err(CoreError::Network { message: e.to_string() }),
@@ -364,6 +397,16 @@ mod tests {
         assert_eq!(super::detail_message(br#"{"detail":"Nope."}"#, 400), "Nope.");
         assert_eq!(super::detail_message(br#"{"detail":[{"msg":"a"},{"msg":"b"}]}"#, 422), "a; b");
         assert_eq!(super::detail_message(b"<html>bad gateway</html>", 502), "Request failed (502).");
+    }
+
+    #[test]
+    fn retry_waits_follow_retry_after_with_a_cap() {
+        assert_eq!(super::retry_after_wait(Some(3.0), 1), std::time::Duration::from_secs(3));
+        assert_eq!(super::retry_after_wait(Some(600.0), 1), std::time::Duration::from_secs(15));
+        let w = super::retry_after_wait(None, 2);
+        assert!(w >= std::time::Duration::from_millis(2000) && w < std::time::Duration::from_millis(2250));
+        let b = super::backoff(300, 1);
+        assert!(b >= std::time::Duration::from_millis(300) && b < std::time::Duration::from_millis(550));
     }
 
     #[test]

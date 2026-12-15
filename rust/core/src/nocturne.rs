@@ -414,6 +414,11 @@ impl PartySession {
                                 for (name, data) in sse_events(&mut buf) {
                                     self.handle(&name, &data);
                                 }
+                                // A stream that never ends an event would
+                                // grow this forever: reconnect instead.
+                                if buf.len() > 256 * 1024 {
+                                    break;
+                                }
                             }
                             // Closed, failed or silent for 45 s (pings come every 20 s).
                             _ => break,

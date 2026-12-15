@@ -235,7 +235,19 @@ impl NyxCore {
     #[uniffi::constructor]
     pub fn new(base_url: String, store: Arc<dyn PlatformStore>) -> Arc<Self> {
         let token = store.load_token();
-        let http = reqwest::Client::builder().pool_idle_timeout(Duration::from_secs(90)).build().expect("http client");
+        // connect_timeout: a dead network fails in seconds, not after the
+        // whole request timeout (an Apple TV waking on a stale link sat 25 s).
+        // tcp_keepalive: idle pooled connections are checked instead of
+        // being found dead on the next request. read_timeout: a reply or
+        // download that stops sending fails after 60 s of silence instead
+        // of hanging forever (the party event stream pings every 20 s).
+        let http = reqwest::Client::builder()
+            .pool_idle_timeout(Duration::from_secs(90))
+            .connect_timeout(Duration::from_secs(10))
+            .tcp_keepalive(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(60))
+            .build()
+            .expect("http client");
         Arc::new(Self { inner: Arc::new(Inner { store, http, base: RwLock::new(base_url), token: RwLock::new(token), cache: transport::Cache::new(), profile: RwLock::new(None) }) })
     }
 

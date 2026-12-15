@@ -763,3 +763,11 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [ ] (next build slot) Apps page: "Lumisound on Discord" card under Lumisound (zips + app-only binaries from
       the hosthub mirror, `routes/projects.rs::rpc_builds`), `lumisound-rpc*` kept off the Lumisound card,
       `/api/projects` JSON gains `desktop` for Lumisound, zips served as application/zip. Deploy after hosthub.
+
+## 2026-12-15 — lighter video work (4fb3ea4, deployed on the Gentoo PC)
+- [x] Renditions/download MP4s copy AAC-LC audio that fits the rung (audio_args in video.rs); was ~25% of each rendition's CPU.
+- [x] Media warmer: 480p + 720p for watched videos (GALLERY_WARM_RUNGS); other rungs made when picked.
+- [x] sha256_file memo by file identity: imports read each video once less.
+- [x] Checked: every transcode is GPU decode+scale+encode; no `.swdecode` markers on either cache.
+- [ ] Optional: YouTube's own captions for imports (saves Whisper runs; needs caption cleanup + more YouTube requests).
+- [ ] Re-measure a busy evening (several viewers) for per-viewer CPU; tunnels are on HTTP/2 since 2026-12-15.

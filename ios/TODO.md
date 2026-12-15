@@ -204,3 +204,11 @@ Swift stays the view layer; the work is in the Rust core.
 - [x] `Utils/NyxPlayerMark.swift` (logo + NYXFRAME, 42% opacity, top centre, no touches/focus): iPhone NyxPlayerView,
       offline player, Apple TV player (inside the safe area), TV watch screens
 - [ ] Ships with the next release (with the background-music overhaul)
+
+## 2026-12-15 — playback guardrails (tvOS first)
+- [x] Stall watchdog in VideoPlayerController: every 2 s of a stall asks the core (`playerStallAction`, rust/player policy.rs) to wait, reload in place or step down; step-down only where the screen sets `onAutoQuality` (Apple TV, per-video, saved quality untouched).
+- [x] After a network failure ends playback: NWPathMonitor retries once the network comes back (only on a real offline->online change).
+- [x] Core transport: connect 10 s / read 60 s / TCP keepalive, jittered backoff, 429 + Retry-After for reads, body cut-off retried for reads, writes only resent when the connection never opened; party SSE buffer capped.
+- [ ] Watch a step-down on real Apple TV HD over weak Wi-Fi (CI screenshot can't show it).
+- [ ] Consider the iPhone player stepping down too (only reloads now; check whether its URL is already an adaptive master).
+

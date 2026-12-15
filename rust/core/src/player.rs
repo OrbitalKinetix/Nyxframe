@@ -29,6 +29,43 @@ pub fn player_format_time(seconds: f64) -> String {
     policy::format_time(seconds)
 }
 
+/// What to do about a stall (see `nyxframe_player::policy::stall_action`).
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerStallAction {
+    Wait,
+    Reload,
+    StepDown,
+}
+
+/// Called every couple of seconds while the player is stalled. `observed_bps`
+/// / `needed_bps`: the access log's measured download speed and the current
+/// quality's bitrate (0 = unknown); `since_switch`: seconds since the
+/// quality changed or the video started; `reloads`: reloads already made
+/// in this run of stalls.
+#[uniffi::export]
+pub fn player_stall_action(stalled_for: f64, stalls_last_minute: u32, observed_bps: f64, needed_bps: f64, since_switch: f64, reloads: u32, can_step_down: bool) -> PlayerStallAction {
+    use policy::StallAction as A;
+    let s = policy::StallState { stalled_for, stalls_last_minute, observed_bps, needed_bps, since_switch, reloads, can_step_down };
+    match policy::stall_action(s) {
+        A::Wait => PlayerStallAction::Wait,
+        A::Reload => PlayerStallAction::Reload,
+        A::StepDown => PlayerStallAction::StepDown,
+    }
+}
+
+/// The next smaller quality among `available` ("1080p", "720p"...), or nil
+/// at the bottom.
+#[uniffi::export]
+pub fn player_step_down_quality(current: String, available: Vec<String>) -> Option<String> {
+    policy::step_down_quality(&current, &available)
+}
+
+/// Seconds between stall checks while the player waits.
+#[uniffi::export]
+pub fn player_stall_check_seconds() -> f64 {
+    2.0
+}
+
 /// Speeds the speed menu offers, slowest first.
 #[uniffi::export]
 pub fn player_speeds() -> Vec<f64> {
