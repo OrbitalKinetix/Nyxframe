@@ -270,7 +270,7 @@ fn refresh(d: &Rc<D>) {
         let busy = v["busy"].as_bool() == Some(true);
         if busy && d.poll.get() == 0 {
             let d2 = d.clone();
-            d.poll.set(every_handle(1500, move || {
+            d.poll.set(every_handle(2000, move || {
                 if !document_hidden() {
                     refresh(&d2);
                 }

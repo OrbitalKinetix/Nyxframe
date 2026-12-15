@@ -138,9 +138,32 @@ struct Probe {
     url: String,
     title: String,
     source: Source,
+    /// What the page was shown (answered again for the same link).
+    summary: Value,
+    /// yt-dlp's full details: the download starts from them
+    /// (`--load-info-json`), so it doesn't extract the video again.
+    info: Option<Arc<Vec<u8>>>,
 }
 
 static PROBES: LazyLock<Mutex<HashMap<String, Probe>>> = LazyLock::new(Default::default);
+/// The same link looked up again within this long is answered from memory.
+const PROBE_REUSE: Duration = Duration::from_secs(600);
+/// Lookups kept per user (each holds yt-dlp's details, ~0.5–1 MB).
+const PROBES_PER_USER: usize = 6;
+/// Each lookup runs yt-dlp plus a JavaScript runtime for YouTube's player
+/// (~450 MB for a few seconds): at most two at once on the whole site.
+static LOOKUP_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// The running lookup per user: a new link stops the previous one.
+static LOOKUPS: LazyLock<Mutex<HashMap<i64, Arc<tokio::sync::Notify>>>> = LazyLock::new(Default::default);
+
+/// Stops a process and everything it started (yt-dlp's JavaScript runtime
+/// and ffmpeg run in its process group).
+fn kill_group(pid: Option<u32>) {
+    if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) {
+        // SAFETY: plain syscall; a negative pid names the process group.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+}
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn new_id(prefix: &str) -> String {
@@ -211,7 +234,11 @@ pub fn summarize(info: &Value) -> Value {
     })
 }
 
-async fn ytdlp_info(url: &str) -> Result<Value, String> {
+async fn ytdlp_info(url: &str, stop: Arc<tokio::sync::Notify>) -> Result<(Value, Vec<u8>), String> {
+    let _slot = tokio::select! {
+        s = LOOKUP_SLOTS.acquire() => s.map_err(|_| "busy".to_string())?,
+        _ = stop.notified() => return Err("superseded".into()),
+    };
     let cookies = crate::ytdlp::private_copy("dl").await;
     let mut c = crate::ytdlp::command(crate::ytdlp::Load::Interactive);
     c.args(["-J", "--skip-download", "--no-playlist", "--no-warnings", "--ignore-no-formats-error", "--socket-timeout", "20", "--write-comments"]);
@@ -220,15 +247,25 @@ async fn ytdlp_info(url: &str) -> Result<Value, String> {
     if let Some(p) = &cookies {
         c.arg("--cookies").arg(p).args(["--extractor-args", crate::playlists::SIGNED_IN_CLIENTS]);
     }
-    c.arg("--").arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    c.arg("--").arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true).process_group(0);
     let out = match c.spawn() {
-        Ok(child) => tokio::time::timeout(Duration::from_secs(90), child.wait_with_output()).await,
+        Ok(child) => {
+            let pid = child.id();
+            let r = tokio::select! {
+                r = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output()) => r.map_err(|_| "Looking up the link took too long.".to_string()),
+                _ = stop.notified() => Err("superseded".to_string()),
+            };
+            if r.is_err() {
+                kill_group(pid);
+            }
+            r
+        }
         Err(e) => Ok(Err(e)),
     };
     if let Some(p) = cookies {
         let _ = tokio::fs::remove_file(p).await;
     }
-    let out = out.map_err(|_| "Looking up the link took too long.".to_string())?.map_err(|e| format!("yt-dlp could not start: {e}"))?;
+    let out = out?.map_err(|e| format!("yt-dlp could not start: {e}"))?;
     if !out.status.success() {
         return Err(ytdlp_error(&out.stderr));
     }
@@ -236,7 +273,7 @@ async fn ytdlp_info(url: &str) -> Result<Value, String> {
     if v["_type"].as_str() == Some("playlist") {
         return Err("That's a playlist. Paste a link to one video.".into());
     }
-    Ok(v)
+    Ok((v, out.stdout))
 }
 
 fn client() -> reqwest::Client {
@@ -322,10 +359,39 @@ pub async fn probe(req: Req) -> R<Reply> {
     public_host(&u).await.map_err(|e| Reply::err(400, e))?;
     let url = u.to_string();
     let uid = user.i("id").unwrap_or(0);
-    let (summary, source, title) = match ytdlp_info(&url).await {
-        Ok(info) => {
+    // The same link again (Enter, a retry, the page reopened): no new run.
+    let again = PROBES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(_, p)| p.user == uid && p.url == url && p.at.elapsed() < PROBE_REUSE)
+        .max_by_key(|(_, p)| p.at)
+        .map(|(id, p)| (id.clone(), p.summary.clone()));
+    if let Some((id, mut out)) = again {
+        out["probe_id"] = json!(id);
+        out["url"] = json!(url);
+        return Ok(Reply::ok(out));
+    }
+    // A newer link from the same person stops this lookup (typing, pasting).
+    let stop = Arc::new(tokio::sync::Notify::new());
+    if let Some(old) = LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).insert(uid, stop.clone()) {
+        old.notify_one();
+    }
+    let looked = ytdlp_info(&url, stop.clone()).await;
+    {
+        let mut g = LOOKUPS.lock().unwrap_or_else(|e| e.into_inner());
+        if g.get(&uid).is_some_and(|s| Arc::ptr_eq(s, &stop)) {
+            g.remove(&uid);
+        }
+    }
+    let mut raw = None;
+    let (summary, source, title) = match looked {
+        Err(e) if e == "superseded" => return Err(Reply::err(409, "A newer link replaced this one.")),
+        Ok((info, bytes)) => {
             let s = summarize(&info);
             let t = s.s("title").unwrap_or_default();
+            drop(info);
+            raw = Some(Arc::new(bytes));
             (s, Source::Ytdlp, t)
         }
         Err(e) if is_youtube(&u) => return Err(Reply::err(400, e)),
@@ -341,7 +407,13 @@ pub async fn probe(req: Req) -> R<Reply> {
     {
         let mut g = PROBES.lock().unwrap_or_else(|e| e.into_inner());
         g.retain(|_, p| p.at.elapsed() < PROBE_TTL);
-        g.insert(id.clone(), Probe { user: uid, at: Instant::now(), url: url.clone(), title, source });
+        // Only the newest few per user keep their details in memory.
+        let mut mine: Vec<(String, Instant)> = g.iter().filter(|(_, p)| p.user == uid).map(|(k, p)| (k.clone(), p.at)).collect();
+        mine.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        for (k, _) in mine.into_iter().skip(PROBES_PER_USER - 1) {
+            g.remove(&k);
+        }
+        g.insert(id.clone(), Probe { user: uid, at: Instant::now(), url: url.clone(), title, source, summary: summary.clone(), info: raw });
     }
     let mut out = summary;
     out["probe_id"] = json!(id);
@@ -477,10 +549,51 @@ pub fn parse_progress(line: &str) -> Option<(f64, Option<String>, Option<String>
     Some((pct.clamp(0.0, 100.0), clean(it.next()), clean(it.next())))
 }
 
-async fn run_ytdlp(id: &str, url: &str, quality: &str, dir: &Path, cancel: Arc<tokio::sync::Notify>) -> Result<(String, u64), String> {
+/// Downloads with yt-dlp: from the lookup's saved details when there are
+/// some (no second extraction: that's the expensive part, ~450 MB and a few
+/// CPU-seconds of JavaScript for YouTube), else from the link. If the saved
+/// details went stale (YouTube's links expire), once more from the link.
+async fn run_ytdlp(id: &str, url: &str, quality: &str, dir: &Path, info: Option<Arc<Vec<u8>>>, cancel: Arc<tokio::sync::Notify>) -> Result<(String, u64), String> {
+    if let Some(bytes) = info {
+        let file = dir.join(".info.json");
+        if tokio::fs::write(&file, bytes.as_slice()).await.is_ok() {
+            let r = run_ytdlp_once(id, url, quality, dir, Some(&file), cancel.clone()).await;
+            let _ = tokio::fs::remove_file(&file).await;
+            match r {
+                Err(e) if e != "cancelled" => {
+                    println!("[nyxframe] downloader: saved details didn't work ({e}); fetching the link again");
+                    clear_partial(dir);
+                    update(id, |j| {
+                        j.stage = "Starting".into();
+                        j.percent = 0.0;
+                    });
+                }
+                r => return r,
+            }
+        }
+    }
+    run_ytdlp_once(id, url, quality, dir, None, cancel).await
+}
+
+/// Removes everything but the job record from a job's folder.
+fn clear_partial(dir: &Path) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten().filter(|e| e.file_name() != "job.json") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+async fn run_ytdlp_once(id: &str, url: &str, quality: &str, dir: &Path, info: Option<&Path>, cancel: Arc<tokio::sync::Notify>) -> Result<(String, u64), String> {
     let cookies = crate::ytdlp::private_copy("dl").await;
-    let mut c = crate::ytdlp::command(crate::ytdlp::Load::Interactive);
-    c.args(["--no-playlist", "--no-warnings", "--newline", "--no-part", "--retries", "5", "--fragment-retries", "10", "--concurrent-fragments", "2", "--socket-timeout", "30"]);
+    // Spare CPU and disk time only (SCHED_IDLE + idle I/O): the site, the
+    // bots and everything else come first; one fragment at a time and the
+    // site's download rate cap keep it steady instead of bursting.
+    let mut c = crate::ytdlp::command(crate::ytdlp::Load::Background);
+    c.args(["--no-playlist", "--no-warnings", "--newline", "--no-part", "--retries", "5", "--fragment-retries", "10", "--concurrent-fragments", "1", "--socket-timeout", "30", "--progress-delta", "1"]);
+    if let Some(rate) = crate::ytdlp::download_rate() {
+        c.args(["--limit-rate", &rate]);
+    }
     c.args(format_args(quality));
     c.arg("--max-filesize").arg(MAX_BYTES.to_string());
     if let Some(p) = &cookies {
@@ -489,14 +602,14 @@ async fn run_ytdlp(id: &str, url: &str, quality: &str, dir: &Path, cancel: Arc<t
     c.args(["--progress-template", "download:nyxprog %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"])
         .args(["--windows-filenames", "--trim-filenames", "150", "-o"])
         .arg(format!("{}/%(title)s [%(id)s].%(ext)s", dir.display()))
-        .args(["--print", "after_move:nyxpath=%(filepath)s"])
-        .arg("--")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
+        .args(["--print", "after_move:nyxpath=%(filepath)s"]);
+    match info {
+        Some(f) => c.arg("--load-info-json").arg(f),
+        None => c.arg("--").arg(url),
+    };
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true).process_group(0);
     let mut child = c.spawn().map_err(|e| format!("yt-dlp could not start: {e}"))?;
+    let pid = child.id();
     let stdout = child.stdout.take().ok_or("no output")?;
     let mut stderr = child.stderr.take().ok_or("no output")?;
     let err_task = tokio::spawn(async move {
@@ -506,15 +619,16 @@ async fn run_ytdlp(id: &str, url: &str, quality: &str, dir: &Path, cancel: Arc<t
     });
     let mut lines = tokio::io::BufReader::new(stdout).lines();
     let mut path: Option<String> = None;
-    let mut part = 0u32;
+    let (mut part, mut last) = (1u32, 0f64);
     let id2 = id.to_string();
     let read = async {
         while let Ok(Some(l)) = lines.next_line().await {
             if let Some((pct, speed, eta)) = parse_progress(&l) {
-                // A new stream (video, then audio) starts back at 0 %.
-                if pct < 1.0 {
+                // A new stream (video, then audio) starts back near 0 %.
+                if pct + 20.0 < last {
                     part += 1;
                 }
+                last = pct;
                 let stage = match (quality, part) {
                     ("audio", _) => "Downloading audio",
                     (_, 0 | 1) => "Downloading",
@@ -543,6 +657,7 @@ async fn run_ytdlp(id: &str, url: &str, quality: &str, dir: &Path, cancel: Arc<t
     tokio::select! {
         _ = read => {}
         _ = cancel.notified() => {
+            kill_group(pid);
             let _ = child.kill().await;
             if let Some(p) = &cookies { let _ = tokio::fs::remove_file(p).await; }
             return Err("cancelled".into());
@@ -657,10 +772,11 @@ pub async fn start(req: Req) -> R<Reply> {
     let cancel = Arc::new(tokio::sync::Notify::new());
     JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Running { job: job.clone(), cancel: cancel.clone() });
     let source = probe.source.clone();
+    let info = probe.info.clone();
     let reply = public_job(&job);
     tokio::spawn(async move {
         let r = match &source {
-            Source::Ytdlp => run_ytdlp(&id, &job.url, &quality, &dir, cancel).await,
+            Source::Ytdlp => run_ytdlp(&id, &job.url, &quality, &dir, info, cancel).await,
             Source::Direct { name, .. } => run_direct(&id, &job.url, name, &dir, cancel).await,
         };
         let cancelled = matches!(&r, Err(e) if e == "cancelled");
@@ -693,11 +809,7 @@ pub async fn start(req: Req) -> R<Reply> {
                 println!("[nyxframe] downloader: user {} saved {} ({})", j.user, j.file.as_deref().unwrap_or("?"), human(j.size.unwrap_or(0)));
             } else {
                 // Nothing worth keeping: drop the partial file, keep the record.
-                if let Ok(rd) = std::fs::read_dir(&dir) {
-                    for e in rd.flatten().filter(|e| e.file_name() != "job.json") {
-                        let _ = std::fs::remove_file(e.path());
-                    }
-                }
+                clear_partial(&dir);
                 save(&j);
             }
         }

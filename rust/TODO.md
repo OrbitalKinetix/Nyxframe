@@ -781,5 +781,7 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] Playlist downloads: 1 fragment at a time + `--limit-rate` (`GALLERY_YTDLP_RATE`, default 8M, "0" = off).
 - [x] CPU-heavy sweeps wait while host load/CPU >= `GALLERY_BUSY_LOAD_PER_CPU` (0.85), at most 30 min in a row.
 - [x] web-stack: bgutil (PO tokens) capped at 1 core (`cpus: 1.0`).
-- [ ] Measure bun vs deno vs node as yt-dlp's `--js-runtimes` for memory (bun peaks ~290 MB per challenge solve).
+- [x] Measured yt-dlp JS runtimes (2026-12-15, in the image, cgroup memory.peak per run): bun 458-472 MB, node 20 451-472 MB, same ~4.4 s; quickjs >6 min (unusable); Alpine 3.20 deno is 1.43 (yt-dlp needs 2.x). bun's BUN_JSC_forceRAMSize/--smol only -15%. No runtime caches the solved player (`_ENABLE_PREPROCESSED_PLAYER_CACHE = False`), so the win is running it less.
+- [ ] bun is deprecated as a yt-dlp runtime (yt-dlp issue 16766): switch the image to node (same cost) before yt-dlp drops it.
+- [x] Downloader lighter (2026-12-15): the download starts from the lookup's details (`--load-info-json`, no second extraction / JS solve; falls back to the link once if they went stale); a new link stops the user's previous lookup (process group killed); same link within 10 min answered from memory; 2 lookups at once site-wide; downloads SCHED_IDLE + idle I/O, 1 fragment, `GALLERY_YTDLP_RATE` cap, `--progress-delta 1`.
 
