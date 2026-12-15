@@ -95,7 +95,10 @@ fn lower_priority(background: bool) {
     const IOPRIO_CLASS_SHIFT: libc::c_int = 13;
     unsafe {
         if background {
-            let param = libc::sched_param { sched_priority: 0 };
+            // Zeroed, not a literal: musl's sched_param (Alpine image) has
+            // extra SCHED_SPORADIC fields that glibc's lacks.
+            let mut param: libc::sched_param = std::mem::zeroed();
+            param.sched_priority = 0;
             libc::sched_setscheduler(0, libc::SCHED_IDLE, &param);
             // Idle I/O class: the disk only when nobody else wants it.
             libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, 3 << IOPRIO_CLASS_SHIFT);
