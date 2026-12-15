@@ -5,8 +5,10 @@ FROM rust:1-alpine3.20 AS build
 RUN apk add --no-cache musl-dev build-base openssl-dev openssl-libs-static pkgconf perl
 ENV OPENSSL_STATIC=1
 WORKDIR /src
-# This machine has ~7 GB of RAM: keep the release build to a few jobs.
-ENV CARGO_BUILD_JOBS=3
+# This machine has ~7 GB of RAM: keep the release build to a few jobs
+# (compose can pass BUILD_JOBS when the build gets its own memory cap).
+ARG BUILD_JOBS=3
+ENV CARGO_BUILD_JOBS=$BUILD_JOBS
 COPY Cargo.toml Cargo.lock ./
 COPY server server
 COPY core core
