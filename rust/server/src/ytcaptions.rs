@@ -194,12 +194,13 @@ async fn info(video_id: &str) -> Result<Value, String> {
             break;
         }
         let mut c = crate::ytdlp::command(crate::ytdlp::Load::Background);
-        // No --ignore-no-formats-error: when YouTube's bot check blocks the
-        // player, that flag turns the failure into a "success" without any
-        // captions, and Whisper would run for a video that has them.
-        c.args(["-J", "--skip-download", "--no-warnings", "--no-playlist", "--socket-timeout", "20"]);
+        // Captions don't need a playable format, so a video with none still
+        // answers; but see `blocked` for when that hides YouTube's bot check.
+        // Signed in with yt-dlp's default clients (the TV client can answer
+        // "DRM protected" for videos the web player plays).
+        c.args(["-J", "--skip-download", "--no-warnings", "--no-playlist", "--ignore-no-formats-error", "--socket-timeout", "20"]);
         if let Some(p) = &cookies {
-            c.arg("--cookies").arg(p).args(["--extractor-args", crate::playlists::SIGNED_IN_CLIENTS]);
+            c.arg("--cookies").arg(p);
         }
         c.arg("--").arg(video_id).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
         let out = match c.spawn() {
@@ -211,7 +212,13 @@ async fn info(video_id: &str) -> Result<Value, String> {
         }
         let out = out.map_err(|_| "yt-dlp timed out".to_string())?.map_err(|e| format!("yt-dlp could not start: {e}"))?;
         if out.status.success() {
-            return serde_json::from_slice(&out.stdout).map_err(|e| format!("bad yt-dlp output: {e}"));
+            let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("bad yt-dlp output: {e}"))?;
+            if !blocked(&v) {
+                return Ok(v);
+            }
+            // The player was refused: try signed in, else try again later.
+            last = "YouTube sent no player details (bot check); not a bot".into();
+            continue;
         }
         let err = String::from_utf8_lossy(&out.stderr);
         last = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("yt-dlp failed").trim().chars().take(300).collect();
@@ -220,6 +227,14 @@ async fn info(video_id: &str) -> Result<Value, String> {
         }
     }
     Err(last)
+}
+
+/// An answer with neither formats nor any caption track: YouTube refused
+/// the player (its bot check), so it says nothing about captions. A video
+/// that really has no captions still lists its formats.
+pub fn blocked(info: &Value) -> bool {
+    let empty = |k: &str| info[k].as_object().is_none_or(|m| m.is_empty()) && info[k].as_array().is_none_or(|a| a.is_empty());
+    empty("formats") && empty("subtitles") && empty("automatic_captions")
 }
 
 /// YouTube's captions for a video: `Ok(None)` when it has none (Whisper's
@@ -294,5 +309,13 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].text, "Hello there, friend.");
         assert!((s[1].end - 4.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_answer_without_formats_or_captions_counts_as_blocked() {
+        assert!(blocked(&json!({ "id": "x", "formats": [], "subtitles": {}, "automatic_captions": {} })));
+        assert!(blocked(&json!({ "id": "x" })));
+        assert!(!blocked(&json!({ "formats": [{ "format_id": "18" }], "automatic_captions": {} })), "no captions, but a real answer");
+        assert!(!blocked(&json!({ "formats": [], "automatic_captions": { "en": t("https://a/en") } })));
     }
 }
