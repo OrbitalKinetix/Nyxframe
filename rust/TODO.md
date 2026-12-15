@@ -772,7 +772,8 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [ ] Optional: YouTube's own captions for imports (saves Whisper runs; needs caption cleanup + more YouTube requests).
 - [ ] Re-measure a busy evening (several viewers) for per-viewer CPU; tunnels are on HTTP/2 since 2026-12-15.
 
-## 2026-12-15 — lighter background work
+## 2026-12-15 — lighter background work (a3c6cb5 + d818bf1, deployed 11:23 UTC on the Gentoo PC)
+- [x] musl: `libc::sched_param` built zeroed (Alpine's has SCHED_SPORADIC fields; a literal only compiles on glibc).
 - [x] One yt-dlp launcher (`ytdlp::command`/`light`): Background = SCHED_IDLE + idle I/O (imports, comments, thumbnails; inherited by bun + the ffmpeg merge), Interactive = nice 15 + lowest best-effort I/O (music); MALLOC_ARENA_MAX=2, no .pyc.
 - [x] Playlist downloads: 1 fragment at a time + `--limit-rate` (`GALLERY_YTDLP_RATE`, default 8M, "0" = off).
 - [x] CPU-heavy sweeps wait while host load/CPU >= `GALLERY_BUSY_LOAD_PER_CPU` (0.85), at most 30 min in a row.
