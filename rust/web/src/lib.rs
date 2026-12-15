@@ -31,6 +31,8 @@ mod addons;
 mod admin;
 mod app;
 mod dom;
+#[cfg(feature = "members")]
+mod downloader;
 mod engine;
 mod gallery;
 mod jump;

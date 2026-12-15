@@ -18,6 +18,7 @@ mod endcards;
 mod config;
 mod db;
 mod discord;
+mod downloader;
 mod extras;
 mod http;
 mod jobs;
@@ -51,6 +52,7 @@ mod video;
 mod tv;
 mod watch;
 mod webpush;
+mod ytcaptions;
 
 use axum::Router;
 use axum::routing::{delete, get, patch, post, put};
@@ -347,6 +349,12 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/app-auth", get(pages::app_auth))
         .route("/upload", get(pages::upload))
         .route("/upload/playlists", get(pages::upload_playlists))
+        .route("/downloader", get(downloader::page))
+        .route("/api/downloader/probe", post(downloader::probe))
+        .route("/api/downloader/download", post(downloader::start))
+        .route("/api/downloader/jobs", get(downloader::list))
+        .route("/api/downloader/jobs/{job_id}", axum::routing::delete(downloader::remove))
+        .route("/api/downloader/jobs/{job_id}/file", get(downloader::file))
         .route("/site/a/{name}", get(pages::assets::serve))
         .route("/site/site.css", get(pages::assets::serve))
         .route("/following", get(pages::feeds::following))

@@ -769,7 +769,10 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] Media warmer: 480p + 720p for watched videos (GALLERY_WARM_RUNGS); other rungs made when picked.
 - [x] sha256_file memo by file identity: imports read each video once less.
 - [x] Checked: every transcode is GPU decode+scale+encode; no `.swdecode` markers on either cache.
-- [ ] Optional: YouTube's own captions for imports (saves Whisper runs; needs caption cleanup + more YouTube requests).
+- [x] YouTube's own captions for imports (2026-12-15, `ytcaptions.rs`): written subs > `<lang>-orig` speech recognition; rolling auto-caption VTT cleaned to one cue per line; English track saved as the translation. Whisper only when YouTube has none (or a viewer is waiting and YouTube fails). Lost caption files are rebuilt from `media_transcripts.segments` (no rerun). `captions.src` = whisper / youtube / youtube-auto.
+- [ ] Watch the first sweep: ~688 YouTube imports without captions get YouTube's tracks (one `yt-dlp -J` each, idle class, every 2 min while work is left).
+- [x] Private downloader `/downloader` (2026-12-15, `downloader.rs` + web `downloader.rs`): user ids 8 + 137 only (`GALLERY_DOWNLOADER_USERS` overrides), 404 for everyone else; link auto-lookup (yt-dlp with the site cookies, else direct video files over HTTP with public-IP checks on every redirect hop); title / thumbnail / views / likes / top 20 comments; quality pick; 2 downloads at once, 8 GB cap, 10 GB free kept; files in `<uploads>/_downloader/<user>/<job>/`, deleted after 24 h (hourly sweep).
+- [ ] Downloader: optional resume of interrupted downloads after a restart (today they're marked failed).
 - [ ] Re-measure a busy evening (several viewers) for per-viewer CPU; tunnels are on HTTP/2 since 2026-12-15.
 
 ## 2026-12-15 — lighter background work (a3c6cb5 + d818bf1, deployed 11:23 UTC on the Gentoo PC)

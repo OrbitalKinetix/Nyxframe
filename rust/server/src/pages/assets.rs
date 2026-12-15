@@ -70,7 +70,7 @@ static WEB_PUBLIC: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::
 
 /// Pages that need the full module (the `members` modules in rust/web).
 pub fn needs_members(path: &str) -> bool {
-    const FULL: &[&str] = &["/upload", "/studio", "/settings", "/admin", "/messages"];
+    const FULL: &[&str] = &["/upload", "/studio", "/settings", "/admin", "/messages", "/downloader"];
     FULL.iter().any(|p| path == *p || path.starts_with(&format!("{p}/")))
 }
 

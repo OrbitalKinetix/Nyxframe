@@ -325,7 +325,7 @@ pub async fn verify_age(req: Req) -> R<Reply> {
     if !shape_ok {
         return Err(Reply::err(400, "Birthdate must use YYYY-MM-DD."));
     }
-    let Ok(Some(row)) = req.app.db.one("SELECT ($1::date > CURRENT_DATE) AS in_future, date_part('year', age(CURRENT_DATE, $1::date)) AS age_years", &[P::Text(b.clone())]).await else {
+    let Ok(Some(row)) = req.app.db.one("SELECT ($1::text::date > CURRENT_DATE) AS in_future, date_part('year', age(CURRENT_DATE, $1::text::date)) AS age_years", &[P::Text(b.clone())]).await else {
         return Err(Reply::err(400, "Invalid birthdate."));
     };
     if tobool(row.get("in_future")) {
@@ -335,7 +335,7 @@ pub async fn verify_age(req: Req) -> R<Reply> {
         return Err(Reply::err(403, "You must be 18 or older to view 18+ posts."));
     }
     let id = uid(&user);
-    let _ = req.app.db.exec("UPDATE users SET birthdate=$1::date, age_verified_at=now(), adult_content_consent=true WHERE id=$2", &[P::Text(b), id.into()]).await;
+    let _ = req.app.db.exec("UPDATE users SET birthdate=$1::text::date, age_verified_at=now(), adult_content_consent=true WHERE id=$2", &[P::Text(b), id.into()]).await;
     refreshed(&req, id).await
 }
 

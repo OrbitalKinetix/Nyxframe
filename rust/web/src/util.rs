@@ -341,6 +341,11 @@ pub fn small_icon(name: &str) -> String {
         "check" => "M5 12l5 5L20 7",
         "x" => "M6 6l12 12M18 6 6 18",
         "plus" => "M12 5v14M5 12h14",
+        "play" => "M7 4v16l13-8z",
+        "heart" => "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z",
+        "download" => "M12 4v11m0 0-4-4m4 4 4-4M5 20h14",
+        "chat" => "M4 5h16v11H9l-5 4z",
+        "trash" => "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
         _ => return String::new(),
     };
     format!(r#"<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="{d}"/></svg>"#)

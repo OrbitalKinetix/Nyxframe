@@ -205,7 +205,7 @@ pub fn want_captions(id: i64) {
     }
 }
 
-const MEDIA_COLS: &str = "id, user_id, storage_path, mime_type, original_filename, file_size, media_kind, updated_at, created_at, content_sha256, video_codecs";
+const MEDIA_COLS: &str = "id, user_id, storage_path, mime_type, original_filename, file_size, media_kind, updated_at, created_at, content_sha256, video_codecs, youtube_video_id";
 
 /// Job: captions one video per pass (every 2 minutes while there is work).
 pub async fn captions_sweep(app: AppRef) -> Option<Value> {
@@ -243,7 +243,7 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
             .i("id")?,
     };
     let t0 = Instant::now();
-    let r = caption_video(&app, id).await;
+    let r = caption_video(&app, id, backlog).await;
     let secs = t0.elapsed().as_secs_f64();
     if backlog {
         // Old videos nobody asked for: rest as long as the work took (times
@@ -270,6 +270,11 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
 }
 
 async fn save_transcript(app: &App, id: i64, status: &str, lang: Option<&str>, segments: &[ml::whisper::Segment], secs: f64) {
+    save_transcript_by(app, id, status, lang, segments, secs, WHISPER_NAME).await
+}
+
+/// The saved transcript, made by Whisper or taken from YouTube.
+async fn save_transcript_by(app: &App, id: i64, status: &str, lang: Option<&str>, segments: &[ml::whisper::Segment], secs: f64, model: &str) {
     let text: String = segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
     let segs: Vec<Value> = segments.iter().map(|s| json!({ "start": (s.start * 100.0).round() / 100.0, "end": (s.end * 100.0).round() / 100.0, "text": s.text })).collect();
     let _ = app
@@ -278,7 +283,7 @@ async fn save_transcript(app: &App, id: i64, status: &str, lang: Option<&str>, s
             "INSERT INTO media_transcripts (media_id, status, language, text, segments, model, seconds_taken) VALUES ($1, $2, $3, $4, $5, $6, $7) \
              ON CONFLICT (media_id) DO UPDATE SET status=EXCLUDED.status, language=EXCLUDED.language, text=EXCLUDED.text, segments=EXCLUDED.segments, \
              model=EXCLUDED.model, seconds_taken=EXCLUDED.seconds_taken, created_at=now()",
-            &[id.into(), status.into(), lang.map(str::to_string).into(), text.into(), P::Json(Value::Array(segs)), WHISPER_NAME.into(), secs.into()],
+            &[id.into(), status.into(), lang.map(str::to_string).into(), text.into(), P::Json(Value::Array(segs)), model.into(), secs.into()],
         )
         .await;
 }
@@ -311,7 +316,23 @@ fn loudest_window(pcm: &[f32]) -> &[f32] {
     &pcm[best.0..best.0 + W]
 }
 
-async fn caption_video(app: &App, id: i64) -> Result<Value, String> {
+/// A finished transcript's cues and language (saved by an earlier run).
+async fn saved_transcript(app: &App, id: i64) -> Option<(Vec<ml::whisper::Segment>, String, String)> {
+    let r = app.db.opt("SELECT language, segments, model FROM media_transcripts WHERE media_id=$1 AND status='done'", &[id.into()]).await?;
+    let segs: Vec<ml::whisper::Segment> = r["segments"]
+        .as_array()?
+        .iter()
+        .filter_map(|c| Some(ml::whisper::Segment { start: c["start"].as_f64()?, end: c["end"].as_f64()?, text: c["text"].as_str()?.to_string() }))
+        .collect();
+    (!segs.is_empty()).then(|| (segs, r.s("language").unwrap_or_else(|| "en".into()), r.s("model").unwrap_or_default()))
+}
+
+/// Captions for one video, made once and kept for every viewer: the file
+/// already there; else the saved transcript (the file was lost: no new
+/// run); else YouTube's own captions for an imported video; else Whisper.
+/// `backlog`: nobody is watching it, so a YouTube hiccup waits for a later
+/// pass instead of falling back to Whisper.
+async fn caption_video(app: &App, id: i64, backlog: bool) -> Result<Value, String> {
     let item = app.db.opt(&format!("SELECT {MEDIA_COLS} FROM media_items WHERE id=$1 AND deleted_at IS NULL"), &[id.into()]).await.ok_or("post is gone")?;
     if item.s("media_kind").as_deref() != Some("video") {
         return Err("not a video".into());
@@ -319,8 +340,42 @@ async fn caption_video(app: &App, id: i64) -> Result<Value, String> {
     let paths = crate::extras::caption_paths(app, id, &item);
     // Captions made earlier (whisper.cpp days): keep them, index their text.
     if let Some(old) = crate::extras::read_vtt(&paths.vtt) {
-        save_transcript(app, id, "done", Some(&paths.language().unwrap_or_else(|| "en".into())), &old, 0.0).await;
+        // Keep who made them (YouTube or Whisper) when the database knows.
+        if saved_transcript(app, id).await.is_none() {
+            save_transcript(app, id, "done", Some(&paths.language().unwrap_or_else(|| "en".into())), &old, 0.0).await;
+        }
         return Ok(json!({ "imported": old.len() }));
+    }
+    if let Some((segs, lang, model)) = saved_transcript(app, id).await {
+        paths.write(&ml::whisper::to_vtt(&segs), &lang);
+        paths.set_source(if model.starts_with("youtube") { &model } else { "whisper" });
+        return Ok(json!({ "restored": segs.len() }));
+    }
+    if let Some(yt) = item.s("youtube_video_id").filter(|v| !v.trim().is_empty()) {
+        let t0 = Instant::now();
+        match crate::ytcaptions::fetch(&app.http, yt.trim()).await {
+            Ok(Some(c)) => {
+                let model = if c.auto { crate::ytcaptions::SRC_AUTO } else { crate::ytcaptions::SRC_WRITTEN };
+                paths.write(&ml::whisper::to_vtt(&c.segments), &c.language);
+                paths.set_source(model);
+                let secs = t0.elapsed().as_secs_f64();
+                save_transcript_by(app, id, "done", Some(&c.language), &c.segments, secs, model).await;
+                if let Some(en) = &c.english {
+                    let path = crate::extras::translated_vtt_path(app, id, &item);
+                    let tmp = format!("{path}.tmp");
+                    if std::fs::write(&tmp, ml::whisper::to_vtt(en)).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+                        crate::ramcache::forget(&path);
+                        let _ = app.db.exec("UPDATE media_transcripts SET translation_status='done', translated_at=now() WHERE media_id=$1", &[id.into()]).await;
+                    }
+                }
+                println!("[nyxframe] captions: post {id}: {} cues from YouTube ({model}, {})", c.segments.len(), c.language);
+                return Ok(json!({ "segments": c.segments.len(), "language": c.language, "source": model, "english": c.english.is_some() }));
+            }
+            // YouTube has none: Whisper makes them.
+            Ok(None) => {}
+            Err(e) if backlog => return Err(format!("YouTube captions: {e}")),
+            Err(e) => println!("[nyxframe] captions: post {id}: YouTube didn't answer ({e}); Whisper makes them"),
+        }
     }
     let src = crate::serve::source_or_blob(app, &item).await.ok_or("the video file is missing")?;
     let (duration, _) = crate::video::probe_duration_bitrate(&src).await;
@@ -377,6 +432,7 @@ async fn caption_video(app: &App, id: i64) -> Result<Value, String> {
         return Ok(json!({ "segments": 0, "language": lang }));
     }
     paths.write(&ml::whisper::to_vtt(&segments), lang.as_deref().unwrap_or("en"));
+    paths.set_source("whisper");
     save_transcript(app, id, "done", lang.as_deref(), &segments, secs).await;
     println!("[nyxframe] auto captions: post {id}: {} cues, {} ({:.0} s of video in {secs:.0} s)", segments.len(), lang.as_deref().unwrap_or("?"), duration);
     Ok(json!({ "segments": segments.len(), "language": lang, "speed": (duration / secs.max(0.1) * 10.0).round() / 10.0 }))

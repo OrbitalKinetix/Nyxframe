@@ -521,7 +521,7 @@ pub async fn ensure_visible(req: &Req, item: Option<&Value>, viewer: Option<i64>
         return Err(Reply::err(403, "This post is private."));
     }
     if let (Some(p), false) = (item.s("publish_at"), owner) {
-        let fut = req.app.db.opt("SELECT ($1::timestamp > now()) AS is_future", &[p.into()]).await;
+        let fut = req.app.db.opt("SELECT ($1::text::timestamp > now()) AS is_future", &[p.into()]).await;
         if fut.is_some_and(|r| crate::util::tobool(r.get("is_future"))) {
             return Err(Reply::err(404, "Media not found."));
         }

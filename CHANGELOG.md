@@ -16,6 +16,7 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Videos saved from YouTube now use YouTube's own captions when it has them (written captions show without "(auto)"), and English captions for videos in other languages come along too. Captions are made once per video and kept for everyone.
 - Replace a picture post's image: in Edit post (Studio on the website, the edit sheet on iPhone) choose "Replace image" to swap in a better copy, like an upscaled version. Title, tags, likes, comments and links stay, and the new picture shows everywhere right away.
 - Nyxframe Radio: the background music is now one soundtrack for the whole site. Every visitor, on the website, iPhone and Apple TV, hears the same song at the same moment, with Up next, Recently played and how many are listening. Your volume, mute, crossfade and sleep timer are still your own.
 - Admin: a YouTube tab to replace the site's YouTube cookies when YouTube invalidates them (paste or upload a cookies.txt or a cookie-extension JSON export, tested before saving), with a status check every 6 hours.
@@ -81,6 +82,7 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- Verifying your age for 18+ posts no longer fails with "Invalid birthdate".
 - The site stays up if the server's graphics chip freezes: video encoding now runs separately, stuck encodes are stopped, and encoding pauses and resumes by itself after a graphics driver fault while finished videos keep playing.
 - [iOS] [tvOS] 1080p videos no longer play in the HEVC version that could show garbled or stray lines at the bottom; they play in H.264 instead.
 - [tvOS] Browse (Atlas) no longer piles its letters and filters on top of each other: A to Z jumps are one "Jump to a letter" button, and each filter shows its name over its value without squeezing.

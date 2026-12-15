@@ -161,6 +161,8 @@ pub(crate) struct CaptionPaths {
     pub vtt: String,
     none: String,
     lang: String,
+    /// Who made them: "whisper", "youtube" (written), "youtube-auto".
+    src: String,
     dir: String,
 }
 
@@ -168,6 +170,13 @@ impl CaptionPaths {
     /// The language code saved with the captions.
     pub fn language(&self) -> Option<String> {
         crate::util::blocking(|| std::fs::read_to_string(&self.lang)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 8)
+    }
+    pub fn set_source(&self, src: &str) {
+        let _ = std::fs::write(&self.src, src);
+    }
+    /// Written by people (YouTube's own captions), not speech recognition.
+    pub fn written(&self) -> bool {
+        crate::util::blocking(|| std::fs::read_to_string(&self.src)).is_ok_and(|s| s.trim() == crate::ytcaptions::SRC_WRITTEN)
     }
     pub fn mark_none(&self, why: &str) {
         let _ = std::fs::create_dir_all(&self.dir);
@@ -186,7 +195,7 @@ impl CaptionPaths {
 
 pub(crate) fn caption_paths(app: &App, id: i64, item: &Value) -> CaptionPaths {
     let p = Paths::new(app, id, item);
-    CaptionPaths { vtt: p.f("captions.vtt"), none: p.f("captions.none"), lang: p.f("captions.lang"), dir: p.dir }
+    CaptionPaths { vtt: p.f("captions.vtt"), none: p.f("captions.none"), lang: p.f("captions.lang"), src: p.f("captions.src"), dir: p.dir }
 }
 
 /// Cues of an existing WebVTT file (None if missing or empty).
@@ -241,10 +250,13 @@ async fn ensure_captions(app: &App, id: i64, item: &Value) -> &'static str {
     "pending"
 }
 
-/// Captions menu label: "English (auto)", "Japanese (auto)"...
-fn caption_label(app: &App, id: i64, item: &Value) -> (String, String) {
-    let code = caption_paths(app, id, item).language().unwrap_or_else(|| "en".into());
-    (format!("{} (auto)", nyxframe_ml::whisper::language_name(&code)), code)
+/// Captions menu label: "English (auto)", "Japanese (auto)"; written
+/// captions (YouTube's own) without "(auto)". Also says which it is.
+fn caption_label(app: &App, id: i64, item: &Value) -> (String, String, bool) {
+    let p = caption_paths(app, id, item);
+    let code = p.language().unwrap_or_else(|| "en".into());
+    let name = nyxframe_ml::whisper::language_name(&code);
+    if p.written() { (name.to_string(), code, false) } else { (format!("{name} (auto)"), code, true) }
 }
 
 fn qs(req: &Req) -> String {
@@ -280,8 +292,8 @@ pub async fn playback_extras(req: Req) -> R<Reply> {
         s["sheet_url"] = json!(format!("/api/media/{id}/sprite.jpg{q}"));
         s["vtt_url"] = json!(format!("/api/media/{id}/sprite.vtt{q}"));
     }
-    let (label, code) = caption_label(&app, id, &item);
-    let mut c = json!({ "status": captions, "language": code, "label": label, "auto_generated": true });
+    let (label, code, auto) = caption_label(&app, id, &item);
+    let mut c = json!({ "status": captions, "language": code, "label": label, "auto_generated": auto });
     if captions == "ready" {
         c["vtt_url"] = json!(format!("/api/media/{id}/captions/en.vtt{q}"));
     }
@@ -379,7 +391,7 @@ pub async fn captions_playlist(req: Req) -> R<Reply> {
 
 /// The `#EXT-X-MEDIA` subtitles line (name + language from the captions).
 pub(crate) fn subtitles_media(app: &App, id: i64, item: &Value, q: &str) -> String {
-    let (label, code) = caption_label(app, id, item);
+    let (label, code, _) = caption_label(app, id, item);
     format!("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{label}\",LANGUAGE=\"{code}\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"/api/media/{id}/captions/subs.m3u8{q}\"")
 }
 

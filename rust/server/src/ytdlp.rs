@@ -132,7 +132,7 @@ pub fn init(uploads_dir: &str) {
     }
 }
 
-fn uploads() -> String {
+pub(crate) fn uploads() -> String {
     UPLOADS.get().cloned().unwrap_or_else(|| std::env::var("GALLERY_UPLOADS_DIR").unwrap_or_else(|_| "/data/image-gallery-uploads".into()))
 }
 

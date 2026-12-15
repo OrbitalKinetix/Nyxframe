@@ -41,6 +41,8 @@ pub fn start() {
         #[cfg(feature = "members")]
         "playlists" => crate::playlists::start(),
         #[cfg(feature = "members")]
+        "downloader" => crate::downloader::start_page(),
+        #[cfg(feature = "members")]
         "upload" => crate::upload::start(),
         #[cfg(feature = "members")]
         "studio" => crate::studio::start(),

@@ -1222,7 +1222,7 @@ async fn digest(app: AppRef) -> Option<Value> {
         let settings = crate::util::json_obj(r.get("user_settings"));
         let Some(url) = settings["discord_webhook_url"].as_str().filter(|u| crate::discord::webhook_valid(u)).map(str::to_string) else { continue };
         let uid = r.i("id").unwrap_or(0);
-        if app.db.opt("INSERT INTO digest_sends (user_id, week_start) VALUES ($1, $2::date) ON CONFLICT DO NOTHING RETURNING user_id", &[uid.into(), week.as_str().into()]).await.is_none() {
+        if app.db.opt("INSERT INTO digest_sends (user_id, week_start) VALUES ($1, $2::text::date) ON CONFLICT DO NOTHING RETURNING user_id", &[uid.into(), week.as_str().into()]).await.is_none() {
             continue;
         }
         let Ok(stats) = crate::routes::browse::creator_stats_for(&app, uid, &app.settings.public_origin).await else { continue };
@@ -1256,6 +1256,10 @@ pub fn start(app: &AppRef) {
     crate::ytdlp::init(&s.uploads_dir);
     spawn_loop(app, "ytdlp_update", 45, crate::ytdlp::CHECK_EVERY_SECS, crate::ytdlp::sweep);
     spawn_loop(app, "youtube_cookie_check", 900, 21600, crate::ytdlp::cookie_check);
+    // The private downloader: finished downloads from before a restart,
+    // then hourly removal of files older than a day.
+    crate::downloader::init();
+    spawn_loop(app, "downloader_cleanup", 600, 3600, crate::downloader::sweep);
     spawn_loop(app, "end_cards", 300, 600, crate::endcards::sweep);
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
     // Imported videos re-encoded to ~2/3 of their size when they look the same (2026-12-08).

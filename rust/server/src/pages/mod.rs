@@ -365,6 +365,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                                     a href="/studio" { (icon("film")) "Studio" }
                                     a href="/collections" { (icon("folder")) "Collections" }
                                     a href="/other-projects" { (icon("download")) "Apps" }
+                                    @if crate::downloader::allowed(u) { a href="/downloader" { (icon("download")) "Downloader" } }
                                     a href="/friends" { (icon("users")) "Friends" }
                                     a href="/messages" { (icon("chat")) "Messages" }
                                     a href="/settings" { (icon("gear")) "Settings" }
@@ -1599,6 +1600,36 @@ fn upload_tabs(on: &str) -> Markup {
 
 /// /upload/playlists: follow a YouTube playlist; its videos are downloaded
 /// and posted with their own titles, in the categories set here.
+/// /downloader (private, see `crate::downloader`): the shell the browser
+/// module fills in.
+pub(crate) fn downloader_page(req: &Req, user: &Value) -> Reply {
+    let body = html! {
+        main.page data-page="downloader" {
+            div.page-head {
+                div.grow { h1 { "Downloader" } p { "Paste a link from YouTube or any site yt-dlp knows, or a direct link to a video file. It's looked up as soon as you paste it, then downloaded to your device. Nothing is posted, and files are deleted from the server after a day." } }
+            }
+            div.dl-layout {
+                section.set-card.dl-input {
+                    div.field {
+                        label for="dl-url" { "Link" }
+                        div.dl-row {
+                            input #dl-url type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…";
+                            button.btn #dl-clear type="button" hidden { (icon("x")) "Clear" }
+                        }
+                    }
+                    p.dim.small #dl-status aria-live="polite" {}
+                }
+                section.set-card.dl-card #dl-card hidden {}
+                section.set-card #dl-jobs-card {
+                    h2 { "Your downloads" }
+                    div #dl-jobs { p.dim { "Nothing yet." } }
+                }
+            }
+        }
+    };
+    layout(req, Some(user), "", Head::t("Downloader"), body)
+}
+
 pub async fn upload_playlists(req: Req) -> R<Reply> {
     let Some(user) = signed_in(&req).await else { return Ok(Reply::redirect("/login?next=/upload/playlists")) };
     let cats = api(&req, crate::routes::browse::list_categories, &[], &[]).await;

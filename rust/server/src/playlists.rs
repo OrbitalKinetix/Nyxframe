@@ -49,7 +49,7 @@ const FORMAT_720: &str = "bv*[vcodec^=avc1][height<=720]+ba[acodec^=mp4a]/b[vcod
 /// fetches the piece again (checked 2026-11-15).
 const RESUMES: usize = 3;
 /// YouTube clients that download age-restricted videos with an account.
-const SIGNED_IN_CLIENTS: &str = "youtube:player_client=tv,web_safari,web";
+pub(crate) const SIGNED_IN_CLIENTS: &str = "youtube:player_client=tv,web_safari,web";
 /// Marks a skip made by the filters (so changing them can undo it).
 const FILTERED: &str = "Filtered: ";
 
