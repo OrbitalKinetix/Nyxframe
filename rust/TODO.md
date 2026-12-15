@@ -771,3 +771,11 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] Checked: every transcode is GPU decode+scale+encode; no `.swdecode` markers on either cache.
 - [ ] Optional: YouTube's own captions for imports (saves Whisper runs; needs caption cleanup + more YouTube requests).
 - [ ] Re-measure a busy evening (several viewers) for per-viewer CPU; tunnels are on HTTP/2 since 2026-12-15.
+
+## 2026-12-15 — lighter background work
+- [x] One yt-dlp launcher (`ytdlp::command`/`light`): Background = SCHED_IDLE + idle I/O (imports, comments, thumbnails; inherited by bun + the ffmpeg merge), Interactive = nice 15 + lowest best-effort I/O (music); MALLOC_ARENA_MAX=2, no .pyc.
+- [x] Playlist downloads: 1 fragment at a time + `--limit-rate` (`GALLERY_YTDLP_RATE`, default 8M, "0" = off).
+- [x] CPU-heavy sweeps wait while host load/CPU >= `GALLERY_BUSY_LOAD_PER_CPU` (0.85), at most 30 min in a row.
+- [x] web-stack: bgutil (PO tokens) capped at 1 core (`cpus: 1.0`).
+- [ ] Measure bun vs deno vs node as yt-dlp's `--js-runtimes` for memory (bun peaks ~290 MB per challenge solve).
+

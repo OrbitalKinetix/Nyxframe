@@ -48,6 +48,74 @@ static STATUS: LazyLock<Mutex<Value>> = LazyLock::new(|| Mutex::new(json!({})));
 static COOKIE_STATE: LazyLock<Mutex<Value>> = LazyLock::new(|| Mutex::new(json!({})));
 static UPDATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// How much a yt-dlp run may lean on the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Load {
+    /// Imports, comments, thumbnails: only spare CPU and disk time (Linux
+    /// SCHED_IDLE + the idle I/O class), so they never slow the site, the
+    /// bots or anything else on the host.
+    Background,
+    /// Someone may be waiting (an admin search, a music pick): nice 15 and
+    /// the lowest best-effort I/O level, but not starved like Background.
+    Interactive,
+}
+
+/// The yt-dlp program (`GALLERY_YTDLP_BIN` to override).
+pub fn bin() -> String {
+    std::env::var("GALLERY_YTDLP_BIN").unwrap_or_else(|_| "yt-dlp".into())
+}
+
+/// yt-dlp, started light: every yt-dlp run in the server goes through here.
+pub fn command(load: Load) -> tokio::process::Command {
+    light(&bin(), load)
+}
+
+/// `program` (yt-dlp, or `timeout` wrapping it) with the priority of `load`;
+/// everything it starts (the JS runtime for YouTube's challenges, ffmpeg for
+/// merging) inherits it. MALLOC_ARENA_MAX=2 keeps Python and its download
+/// threads to two malloc arenas instead of one per thread (less memory for
+/// the same work); no .pyc writes.
+pub fn light(program: &str, load: Load) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new(program);
+    c.env("MALLOC_ARENA_MAX", "2").env("PYTHONDONTWRITEBYTECODE", "1");
+    let background = load == Load::Background;
+    // SAFETY: only async-signal-safe syscalls between fork and exec.
+    unsafe {
+        c.pre_exec(move || {
+            lower_priority(background);
+            Ok(())
+        });
+    }
+    c
+}
+
+/// Runs in the child between fork and exec.
+fn lower_priority(background: bool) {
+    const IOPRIO_WHO_PROCESS: libc::c_int = 1;
+    const IOPRIO_CLASS_SHIFT: libc::c_int = 13;
+    unsafe {
+        if background {
+            let param = libc::sched_param { sched_priority: 0 };
+            libc::sched_setscheduler(0, libc::SCHED_IDLE, &param);
+            // Idle I/O class: the disk only when nobody else wants it.
+            libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, 3 << IOPRIO_CLASS_SHIFT);
+        } else {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 15);
+            // Best effort, lowest level.
+            libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, (2 << IOPRIO_CLASS_SHIFT) | 7);
+        }
+    }
+}
+
+/// Download speed cap for imports (`GALLERY_YTDLP_RATE`, yt-dlp's
+/// --limit-rate syntax; "0" = no cap). 8 MB/s still saves a 1 GB video in
+/// about two minutes, but spreads the writes so the drive isn't saturated.
+pub fn download_rate() -> Option<String> {
+    let v = std::env::var("GALLERY_YTDLP_RATE").unwrap_or_else(|_| "8M".into());
+    let v = v.trim().to_string();
+    (!v.is_empty() && v != "0").then_some(v)
+}
+
 fn now() -> i64 {
     crate::util::now()
 }
@@ -549,6 +617,33 @@ pub async fn admin_update(req: Req) -> R<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn runs_start_with_the_asked_priority() {
+        // Field 41 of /proc/<pid>/stat is the scheduling policy (5 = SCHED_IDLE),
+        // field 19 the nice value; `cut` inherits both from the launched shell.
+        let read = |load| async move {
+            let out = super::light("sh", load).args(["-c", "cut -d' ' -f19,41 /proc/self/stat"]).output().await.unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert!(read(super::Load::Background).await.ends_with(" 5"));
+        // Nice can only go up without privileges: a test run that is itself
+        // niced past 15 (a capped build) stays at its own value.
+        let own = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        assert_eq!(read(super::Load::Interactive).await, format!("{} 0", own.max(15)));
+    }
+
+    #[test]
+    fn import_rate_cap_defaults_and_turns_off() {
+        // Process-wide env: one test owns this variable.
+        unsafe { std::env::remove_var("GALLERY_YTDLP_RATE") };
+        assert_eq!(super::download_rate().as_deref(), Some("8M"));
+        unsafe { std::env::set_var("GALLERY_YTDLP_RATE", "0") };
+        assert_eq!(super::download_rate(), None);
+        unsafe { std::env::set_var("GALLERY_YTDLP_RATE", " 4M ") };
+        assert_eq!(super::download_rate().as_deref(), Some("4M"));
+        unsafe { std::env::remove_var("GALLERY_YTDLP_RATE") };
+    }
 
     #[test]
     fn versions_compare_across_spellings() {

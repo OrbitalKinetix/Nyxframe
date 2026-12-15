@@ -42,6 +42,24 @@ pub fn io_pressure() -> Option<(f64, f64)> {
 /// The disks are stalled: background work that reads or writes the media
 /// drive waits so pages and playback get the drive. Threshold:
 /// `GALLERY_IO_STALL_FULL_PCT` (default 30, 0 turns the check off).
+/// A CPU-heavy sweep waits at most this long in a row for a quiet moment,
+/// then runs anyway (imports keep moving on a machine that is never idle).
+const MAX_LOAD_DEFER_SECS: u64 = 30 * 60;
+
+/// The host's 1-minute load average per online CPU (a container reads the
+/// host's /proc/loadavg; CPUs from sysconf, not the container's CPU quota).
+fn load_per_cpu() -> Option<f64> {
+    let load: f64 = std::fs::read_to_string("/proc/loadavg").ok()?.split_whitespace().next()?.parse().ok()?;
+    let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+    (cpus > 0).then(|| load / cpus as f64)
+}
+
+/// Whether a CPU-heavy sweep should wait: the host is at or over `limit`
+/// load per CPU (0 = never wait), unless it already waited the maximum.
+fn defer_for_load(load: Option<f64>, limit: f64, deferred_secs: u64) -> bool {
+    limit > 0.0 && deferred_secs < MAX_LOAD_DEFER_SECS && load.is_some_and(|l| l >= limit)
+}
+
 pub fn io_stalled() -> bool {
     let limit = env_num("GALLERY_IO_STALL_FULL_PCT", 30.0);
     limit > 0.0 && io_pressure().is_some_and(|(_, full)| full >= limit)
@@ -86,11 +104,24 @@ where
             name,
             "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill" | "audio_scan" | "duration_backfill" | "auto_chapters"
         );
+        // Sweeps that start CPU-heavy work (yt-dlp and its JS runtime,
+        // Whisper/CLIP, ffmpeg passes) wait while the host is busy.
+        let cpu_heavy = matches!(
+            name,
+            "external_comments" | "playlist_imports" | "palette_backfill" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill" | "audio_scan" | "duration_backfill" | "auto_chapters" | "squeeze" | "end_cards" | "autotag_backfill"
+        );
+        let mut deferred = 0u64;
         loop {
             if disk_heavy && io_stalled() {
                 tokio::time::sleep(secs(60)).await;
                 continue;
             }
+            if cpu_heavy && defer_for_load(load_per_cpu(), env_num("GALLERY_BUSY_LOAD_PER_CPU", 0.85), deferred) {
+                tokio::time::sleep(secs(60)).await;
+                deferred += 60;
+                continue;
+            }
+            deferred = 0;
             let t0 = Instant::now();
             let summary = f(app.clone()).await;
             app.telemetry.job_result(name, true, t0.elapsed().as_millis() as i64, summary);
@@ -1313,6 +1344,17 @@ pub fn start(app: &AppRef) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heavy_sweeps_wait_for_a_quiet_host_but_not_forever() {
+        assert!(!super::defer_for_load(Some(0.5), 0.85, 0));
+        assert!(super::defer_for_load(Some(0.9), 0.85, 0));
+        assert!(super::defer_for_load(Some(2.0), 0.85, super::MAX_LOAD_DEFER_SECS - 60));
+        assert!(!super::defer_for_load(Some(2.0), 0.85, super::MAX_LOAD_DEFER_SECS));
+        assert!(!super::defer_for_load(None, 0.85, 0));
+        assert!(!super::defer_for_load(Some(5.0), 0.0, 0));
+        assert!(super::load_per_cpu().is_some_and(|l| l >= 0.0));
+    }
 
     #[test]
     fn warm_rungs_default_and_override() {

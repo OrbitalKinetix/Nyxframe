@@ -52,6 +52,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- The site stays quicker while YouTube videos are being imported: imports and other background work now use only the server's spare time, wait while it is busy, and download more steadily.
 - [tvOS] When a video keeps stopping to load, the Apple TV steps down to a smaller quality by itself for that video (your chosen quality stays for the next one). A video stuck loading is reloaded at the same spot, and one stopped by a dropped network starts again by itself once you're back online.
 - [tvOS] Fewer errors on a weak connection: a dead network is noticed in seconds instead of half a minute, a busy server is retried after the wait it asks for, a reply cut off halfway is fetched again, and a like, comment or party action is never sent twice after a timeout.
 - [iOS] A video stuck loading is reloaded at the same spot, and one stopped by a dropped network starts again by itself once you're back online.

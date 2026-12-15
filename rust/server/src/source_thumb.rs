@@ -247,8 +247,8 @@ pub fn image_candidates(html: &str, base: &Url) -> Vec<Url> {
 /// yt-dlp's idea of the thumbnail (it handles age gates and players).
 async fn ytdlp_thumbnail(url: &Url) -> Option<Url> {
     check(url).await.ok()?;
-    let mut c = tokio::process::Command::new("nice");
-    c.args(["-n", "15", "yt-dlp", "--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings", "--socket-timeout", "15", "--playlist-items", "1"]);
+    let mut c = crate::ytdlp::command(crate::ytdlp::Load::Background);
+    c.args(["--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings", "--socket-timeout", "15", "--playlist-items", "1"]);
     if let Some(f) = cookie_file() {
         // A private copy: yt-dlp writes the jar back.
         let copy = std::env::temp_dir().join(format!("nyx_srcthumb_{}.txt", crate::auth::random_hex(6)));

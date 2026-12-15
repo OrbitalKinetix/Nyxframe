@@ -118,7 +118,7 @@ async fn fetch_youtube(video_id: &str) -> Result<Fetched, String> {
     // yt-dlp writes the jar back when it exits, so it gets a private copy
     // and the shared file is never changed.
     let cookies = crate::ytdlp::private_copy("yt").await;
-    let mut cmd = tokio::process::Command::new("yt-dlp");
+    let mut cmd = crate::ytdlp::command(crate::ytdlp::Load::Background);
     // --ignore-no-formats-error: we only want metadata, and signed-in or
     // age-restricted pages often list no playable formats.
     cmd.args(["--skip-download", "--no-warnings", "--no-playlist", "--ignore-no-formats-error", "--write-comments", "--dump-single-json", "--extractor-args", YT_ARGS]);

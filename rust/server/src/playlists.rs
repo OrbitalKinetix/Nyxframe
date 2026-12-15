@@ -118,14 +118,14 @@ fn video_url(id: &str) -> String {
 
 // ---- yt-dlp ----------------------------------------------------------------------------------------
 
-/// yt-dlp at low CPU/IO priority. With `signed_in`, a private copy of the
+/// yt-dlp on spare CPU/disk time only (crate::ytdlp::command). With `signed_in`, a private copy of the
 /// shared signed-in cookies (yt-dlp writes the jar back). Signed-in pages
 /// often list no downloadable formats, so cookies are only the fallback
 /// for videos and playlists that need an account.
 async fn ytdlp(signed_in: bool) -> (tokio::process::Command, Option<std::path::PathBuf>) {
     let cookies = if signed_in { crate::ytdlp::private_copy("pl").await } else { None };
-    let mut c = tokio::process::Command::new("nice");
-    c.args(["-n", "15", "ionice", "-c2", "-n6", "yt-dlp", "--no-warnings", "--no-progress", "--socket-timeout", "20"]);
+    let mut c = crate::ytdlp::command(crate::ytdlp::Load::Background);
+    c.args(["--no-warnings", "--no-progress", "--socket-timeout", "20"]);
     if let Some(p) = &cookies {
         c.arg("--cookies").arg(p);
     }
@@ -518,8 +518,13 @@ async fn download_once(dir: &str, import_id: i64, video_id: &str, max_bytes: i64
         // and web download fine (checked 2026-11-12).
         c.args(["--extractor-args", SIGNED_IN_CLIENTS]);
     }
+    if let Some(rate) = crate::ytdlp::download_rate() {
+        c.args(["--limit-rate", &rate]);
+    }
     // --continue (yt-dlp's default) resumes a part file a failed try left.
-    c.args(["--no-playlist", "--no-simulate", "--continue", "--retries", "3", "--fragment-retries", "10", "--concurrent-fragments", "2", "-f", format, "--merge-output-format", "mp4", "--max-filesize"])
+    // One fragment at a time: half the threads, sockets and write bursts of
+    // two, for the same file (the rate cap is the real limit anyway).
+    c.args(["--no-playlist", "--no-simulate", "--continue", "--retries", "3", "--fragment-retries", "10", "--concurrent-fragments", "1", "-f", format, "--merge-output-format", "mp4", "--max-filesize"])
         .arg(max_bytes.to_string())
         .arg("-o")
         .arg(format!("{dir}/pl{import_id}_{video_id}.{}%(ext)s", variant_tag(signed_in, format)))

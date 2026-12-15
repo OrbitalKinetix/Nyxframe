@@ -572,7 +572,7 @@ pub async fn admin_station(req: Req) -> R<Reply> {
 }
 
 fn ytdlp() -> String {
-    std::env::var("GALLERY_YTDLP_BIN").unwrap_or_else(|_| "yt-dlp".into())
+    crate::ytdlp::bin()
 }
 
 // ---- link imports --------------------------------------------------------------------------------------------
@@ -682,8 +682,8 @@ async fn ytdlp_run(args: &[&str], url: &str, secs: u64) -> Result<String, String
         if signed_in && jar.is_none() {
             continue;
         }
-        let mut c = tokio::process::Command::new("timeout");
-        c.args(["-s", "KILL", &secs.to_string(), "nice", "-n", "15"]).arg(ytdlp()).args(args);
+        let mut c = crate::ytdlp::light("timeout", crate::ytdlp::Load::Interactive);
+        c.args(["-s", "KILL", &secs.to_string()]).arg(ytdlp()).args(args);
         if signed_in {
             c.arg("--cookies").arg(jar.as_deref().unwrap_or_default());
         }
