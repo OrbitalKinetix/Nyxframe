@@ -236,7 +236,7 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
             .opt(
                 "SELECT m.id FROM media_items m LEFT JOIN media_transcripts t ON t.media_id = m.id \
                  WHERE m.media_kind='video' AND m.deleted_at IS NULL AND (t.media_id IS NULL OR (t.status='failed' AND t.created_at < now() - interval '7 days')) \
-                 ORDER BY m.id DESC LIMIT 1",
+                 ORDER BY (COALESCE(m.youtube_video_id, '') <> '') DESC, m.id DESC LIMIT 1",
                 &[],
             )
             .await?
@@ -246,7 +246,8 @@ pub async fn captions_sweep(app: AppRef) -> Option<Value> {
     let r = caption_video(&app, id, backlog).await;
     let secs = t0.elapsed().as_secs_f64();
     if backlog {
-        // Old videos nobody asked for: rest as long as the work took (times
+        // YouTube-sourced videos go first (their captions are one quick
+        // request, no Whisper). Old videos nobody asked for: rest as long as the work took (times
         // GALLERY_CAPTION_BACKLOG_REST, default 1) so the catch-up never
         // holds the CPU for days on end. Opened videos skip the wait.
         let rest = (secs * env_num("GALLERY_CAPTION_BACKLOG_REST", 1.0)).clamp(0.0, 6.0 * 3600.0);

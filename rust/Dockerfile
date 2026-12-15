@@ -24,20 +24,20 @@ FROM alpine:3.20
 # "<date>.<time>.dev0", pinned exactly so its dependencies stay on stable
 # releases; the server's ytdlp_update job keeps it on the newest nightly), with
 # the bgutil PO-token plugin, and
-# Bun as its JavaScript runtime: YouTube's signed-in / age-restricted
-# videos need both (n-challenge + GVS PO token). Bun 1.3.14 is the newest
-# version yt-dlp supports (it warns on 1.4). The token server is the
+# a JavaScript runtime: YouTube's signed-in / age-restricted
+# videos need both (n-challenge + GVS PO token). The challenges run on Node
+# (Alpine's nodejs 20): yt-dlp deprecated bun (yt-dlp issue 16766), and
+# measured in this image Node costs the same (~460 MB peak, ~4.4 s per solve)
+# with a smaller install. The token server is the
 # bgutil provider already running on the host (:4416, host network).
-RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip curl ca-certificates tzdata python3 libstdc++ libgcc \
+RUN apk add --no-cache ffmpeg mesa-va-gallium libva-utils zip curl ca-certificates tzdata python3 nodejs libstdc++ libgcc \
  && python3 -m venv /opt/ytdlp \
  && V=$(/opt/ytdlp/bin/pip index versions --pre yt-dlp 2>/dev/null | sed -n 's/^yt-dlp (\(.*\))$/\1/p') \
  && echo "yt-dlp nightly: ${V:-unknown}" \
  && /opt/ytdlp/bin/pip install --no-cache-dir -q -U "yt-dlp[default]${V:+==$V}" bgutil-ytdlp-pot-provider \
  && ln -s /opt/ytdlp/bin/yt-dlp /usr/local/bin/yt-dlp \
- && wget -q -O /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-musl.zip \
- && unzip -q /tmp/bun.zip -d /tmp && mv /tmp/bun-linux-x64-musl/bun /usr/local/bin/bun && rm -rf /tmp/bun.zip /tmp/bun-linux-x64-musl \
- && printf '%s\n' '--js-runtimes bun' '--extractor-args youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416' > /etc/yt-dlp.conf \
- && yt-dlp --version && bun --version
+ && printf '%s\n' '--js-runtimes node' '--extractor-args youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416' > /etc/yt-dlp.conf \
+ && yt-dlp --version && node --version
 COPY --from=build /nyxframe /usr/local/bin/nyxframe
 EXPOSE 8788
 CMD ["nyxframe"]

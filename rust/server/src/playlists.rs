@@ -182,8 +182,7 @@ pub fn parse_listing(v: &Value) -> (Option<String>, Vec<Entry>) {
 
 /// Errors an account (the shared cookies) can get past.
 fn needs_account(e: &str) -> bool {
-    let l = e.to_lowercase();
-    ["sign in", "age", "inappropriate", "private", "does not exist", "login"].iter().any(|k| l.contains(k))
+    crate::ytdlp::needs_account(e)
 }
 
 async fn list_source(url: &str) -> Result<(Option<String>, Vec<Entry>), String> {

@@ -557,7 +557,7 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
 
 ## To do (big files)
 - [ ] Web chunked uploads still stage on FASTSSD (needs 2x size + 2 GB free there); could stage big ones on the large root
-- [ ] `playlists::needs_account` matches "age" anywhere in an error (e.g. a path with "image-gallery"); tighten
+- [x] `needs_account` tightened (2026-12-15): one `ytdlp::needs_account` with whole phrases ("age-restricted", "not a bot", "private video"…), used by playlists + YouTube captions; tested against "page"/"image" errors
 
 ## Done — order keeper, source thumbnails, browse/upload polish (2026-11-12)
 - [x] Browse: category cards A to Z (`lower(name)`)
@@ -592,7 +592,9 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
 
 ## To do (order keeper / source thumbnails)
 - [ ] Apps (iOS/tvOS): "From source link" thumbnail button (server already applies it after upload)
-- [ ] Some sites block curl outright (Reddit 403); a curl-impersonate build would get past those
+- [x] Reddit (2026-12-15): Reddit now answers non-browsers with a JS bot check + 429s, so no scraping; posts are read via Reddit's API (application-only OAuth) when `GALLERY_REDDIT_CLIENT_ID` / `GALLERY_REDDIT_CLIENT_SECRET` are set (a "script" app at reddit.com/prefs/apps). Without them Reddit links fall back to yt-dlp as before.
+- [ ] Create the Reddit app and add the two variables to Nyxframe/.env (user).
+- [x] source_thumb: the yt-dlp fallback's temporary cookie copy is now deleted after use
 
 ## Done — storage pool (2026-11-12)
 - [x] `server/src/storage.rs`: uploads dir + `GALLERY_EXTRA_ROOTS` (web-stack mounts the 500G terabyte store at
@@ -772,7 +774,7 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] YouTube's own captions for imports (2026-12-15, `ytcaptions.rs`): written subs > `<lang>-orig` speech recognition; rolling auto-caption VTT cleaned to one cue per line; English track saved as the translation. Whisper only when YouTube has none (or a viewer is waiting and YouTube fails). Lost caption files are rebuilt from `media_transcripts.segments` (no rerun). `captions.src` = whisper / youtube / youtube-auto.
 - [ ] Watch the first sweep: ~688 YouTube imports without captions get YouTube's tracks (one `yt-dlp -J` each, idle class, every 2 min while work is left).
 - [x] Private downloader `/downloader` (2026-12-15, `downloader.rs` + web `downloader.rs`): user ids 8 + 137 only (`GALLERY_DOWNLOADER_USERS` overrides), 404 for everyone else; link auto-lookup (yt-dlp with the site cookies, else direct video files over HTTP with public-IP checks on every redirect hop); title / thumbnail / views / likes / top 20 comments; quality pick; 2 downloads at once, 8 GB cap, 10 GB free kept; files in `<uploads>/_downloader/<user>/<job>/`, deleted after 24 h (hourly sweep).
-- [ ] Downloader: optional resume of interrupted downloads after a restart (today they're marked failed).
+- [x] Downloader: downloads a restart cut off start again from the link on startup (job.json keeps `direct` for plain files).
 - [ ] Re-measure a busy evening (several viewers) for per-viewer CPU; tunnels are on HTTP/2 since 2026-12-15.
 
 ## 2026-12-15 — lighter background work (a3c6cb5 + d818bf1, deployed 11:23 UTC on the Gentoo PC)
@@ -782,6 +784,7 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] CPU-heavy sweeps wait while host load/CPU >= `GALLERY_BUSY_LOAD_PER_CPU` (0.85), at most 30 min in a row.
 - [x] web-stack: bgutil (PO tokens) capped at 1 core (`cpus: 1.0`).
 - [x] Measured yt-dlp JS runtimes (2026-12-15, in the image, cgroup memory.peak per run): bun 458-472 MB, node 20 451-472 MB, same ~4.4 s; quickjs >6 min (unusable); Alpine 3.20 deno is 1.43 (yt-dlp needs 2.x). bun's BUN_JSC_forceRAMSize/--smol only -15%. No runtime caches the solved player (`_ENABLE_PREPROCESSED_PLAYER_CACHE = False`), so the win is running it less.
-- [ ] bun is deprecated as a yt-dlp runtime (yt-dlp issue 16766): switch the image to node (same cost) before yt-dlp drops it.
+- [x] Image uses Alpine's nodejs 20 for yt-dlp's challenges instead of bun (deprecated, yt-dlp issue 16766); same cost, smaller.
+- [x] YouTube captions: the lookup no longer passes --ignore-no-formats-error (a bot check returned "success" with no captions, so Whisper ran: post 8086); signed-in retry uses the signed-in clients; backlog takes YouTube-sourced videos first.
 - [x] Downloader lighter (2026-12-15): the download starts from the lookup's details (`--load-info-json`, no second extraction / JS solve; falls back to the link once if they went stale); a new link stops the user's previous lookup (process group killed); same link within 10 min answered from memory; 2 lookups at once site-wide; downloads SCHED_IDLE + idle I/O, 1 fragment, `GALLERY_YTDLP_RATE` cap, `--progress-delta 1`.
 

@@ -617,6 +617,20 @@ pub async fn admin_update(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "ytdlp": s })))
 }
 
+/// yt-dlp's error says the video needs a signed-in account (age check,
+/// members only, private, "confirm you're not a bot"): worth one more try
+/// with the site's cookies. Whole phrases only, so a word that merely
+/// contains "age" ("page", "image", "message") doesn't count.
+pub fn needs_account(err: &str) -> bool {
+    let l = err.to_lowercase();
+    const PHRASES: &[&str] = &[
+        "sign in", "signin", "log in", "login", "age-restricted", "age restricted", "age-gated", "confirm your age",
+        "inappropriate for some users", "members-only", "members only", "join this channel", "private video",
+        "private playlist", "video is private", "playlist is private", "playlist does not exist", "not a bot",
+    ];
+    PHRASES.iter().any(|k| l.contains(k))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,5 +713,26 @@ mod tests {
         assert!(t.contains("www.youtube.com\tFALSE\t/\tFALSE\t0\tVISITOR\tv"));
         assert!(to_netscape("[]").is_err());
         assert_eq!(to_netscape("a\tb\r\n").unwrap(), "a\tb\n");
+    }
+
+    #[test]
+    fn needs_account_matches_phrases_not_word_parts() {
+        for yes in [
+            "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.",
+            "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser",
+            "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+            "ERROR: [youtube] abc: This video is available to this channel's members only",
+            "ERROR: [youtube:tab] PLx: The playlist does not exist.",
+        ] {
+            assert!(needs_account(yes), "{yes}");
+        }
+        for no in [
+            "ERROR: Unable to download webpage: HTTP Error 404",
+            "ERROR: unable to write to /data/image-gallery-uploads/x.mp4",
+            "ERROR: [youtube] abc: Video unavailable. This content isn't available, page message",
+            "ERROR: Postprocessing: Conversion failed!",
+        ] {
+            assert!(!needs_account(no), "{no}");
+        }
     }
 }

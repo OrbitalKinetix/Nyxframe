@@ -194,9 +194,12 @@ async fn info(video_id: &str) -> Result<Value, String> {
             break;
         }
         let mut c = crate::ytdlp::command(crate::ytdlp::Load::Background);
-        c.args(["-J", "--skip-download", "--no-warnings", "--no-playlist", "--ignore-no-formats-error", "--socket-timeout", "20"]);
+        // No --ignore-no-formats-error: when YouTube's bot check blocks the
+        // player, that flag turns the failure into a "success" without any
+        // captions, and Whisper would run for a video that has them.
+        c.args(["-J", "--skip-download", "--no-warnings", "--no-playlist", "--socket-timeout", "20"]);
         if let Some(p) = &cookies {
-            c.arg("--cookies").arg(p);
+            c.arg("--cookies").arg(p).args(["--extractor-args", crate::playlists::SIGNED_IN_CLIENTS]);
         }
         c.arg("--").arg(video_id).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
         let out = match c.spawn() {
@@ -212,8 +215,7 @@ async fn info(video_id: &str) -> Result<Value, String> {
         }
         let err = String::from_utf8_lossy(&out.stderr);
         last = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("yt-dlp failed").trim().chars().take(300).collect();
-        let needs_account = ["Sign in", "age", "members", "private", "confirm"].iter().any(|w| last.contains(w));
-        if !needs_account {
+        if !crate::ytdlp::needs_account(&last) {
             break;
         }
     }

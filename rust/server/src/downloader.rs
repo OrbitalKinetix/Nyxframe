@@ -442,6 +442,10 @@ struct Job {
     error: Option<String>,
     created: i64,
     finished: Option<i64>,
+    /// File name for a plain-file download (none: yt-dlp); kept so the job
+    /// can start again after a restart.
+    #[serde(default)]
+    direct: Option<String>,
 }
 
 struct Running {
@@ -477,11 +481,12 @@ fn save(job: &Job) {
     }
 }
 
-/// Finished jobs from disk (they outlive a restart); interrupted ones are
-/// marked failed. Removes folders older than `KEEP`.
+/// Jobs from disk (finished ones outlive a restart); downloads the restart
+/// cut off start again from the link. Removes folders older than `KEEP`.
 pub fn init() {
     let r = root();
     let Ok(users) = std::fs::read_dir(&r) else { return };
+    let mut resume = Vec::new();
     let mut g = JOBS.lock().unwrap_or_else(|e| e.into_inner());
     for u in users.flatten() {
         for j in std::fs::read_dir(u.path()).into_iter().flatten().flatten() {
@@ -494,12 +499,25 @@ pub fn init() {
                 let _ = std::fs::remove_dir_all(j.path());
                 continue;
             }
+            let cancel = Arc::new(tokio::sync::Notify::new());
             if !matches!(job.status.as_str(), "done" | "failed" | "cancelled") {
-                job.status = "failed".into();
-                job.error = Some("The server restarted during the download.".into());
+                clear_partial(&j.path());
+                job.status = "queued".into();
+                job.stage = "Starting again after a server restart".into();
+                (job.percent, job.speed, job.eta) = (0.0, None, None);
+                resume.push((job.clone(), cancel.clone()));
             }
-            g.insert(job.id.clone(), Running { job, cancel: Arc::new(tokio::sync::Notify::new()) });
+            g.insert(job.id.clone(), Running { job, cancel });
         }
+    }
+    drop(g);
+    for (job, cancel) in resume {
+        println!("[nyxframe] downloader: starting {} again after the restart", job.id);
+        let source = match job.direct.clone() {
+            Some(name) => Source::Direct { name, size: None },
+            None => Source::Ytdlp,
+        };
+        launch(job, source, None, cancel);
     }
 }
 
@@ -765,16 +783,26 @@ pub async fn start(req: Req) -> R<Reply> {
         error: None,
         created: crate::util::now(),
         finished: None,
+        direct: match &probe.source {
+            Source::Direct { name, .. } => Some(name.clone()),
+            Source::Ytdlp => None,
+        },
     };
     let dir = job_dir(uid, &id);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| Reply::err(500, format!("Can't make the download folder: {e}")))?;
     save(&job);
     let cancel = Arc::new(tokio::sync::Notify::new());
     JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Running { job: job.clone(), cancel: cancel.clone() });
-    let source = probe.source.clone();
-    let info = probe.info.clone();
     let reply = public_job(&job);
+    launch(job, probe.source.clone(), probe.info.clone(), cancel);
+    Ok(Reply::ok(json!({ "job": reply })))
+}
+
+/// Runs a job in the background and records how it ended.
+fn launch(job: Job, source: Source, info: Option<Arc<Vec<u8>>>, cancel: Arc<tokio::sync::Notify>) {
+    let (id, quality, dir) = (job.id.clone(), job.quality.clone(), job_dir(job.user, &job.id));
     tokio::spawn(async move {
+        let _ = tokio::fs::create_dir_all(&dir).await;
         let r = match &source {
             Source::Ytdlp => run_ytdlp(&id, &job.url, &quality, &dir, info, cancel).await,
             Source::Direct { name, .. } => run_direct(&id, &job.url, name, &dir, cancel).await,
@@ -814,7 +842,6 @@ pub async fn start(req: Req) -> R<Reply> {
             }
         }
     });
-    Ok(Reply::ok(json!({ "job": reply })))
 }
 
 fn public_job(j: &Job) -> Value {

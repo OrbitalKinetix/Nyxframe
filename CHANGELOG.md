@@ -82,6 +82,7 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- Videos saved from YouTube get YouTube's captions even when YouTube asks the site to sign in first, instead of waiting for captions to be made from scratch.
 - Verifying your age for 18+ posts no longer fails with "Invalid birthdate".
 - The site stays up if the server's graphics chip freezes: video encoding now runs separately, stuck encodes are stopped, and encoding pauses and resumes by itself after a graphics driver fault while finished videos keep playing.
 - [iOS] [tvOS] 1080p videos no longer play in the HEVC version that could show garbled or stray lines at the bottom; they play in H.264 instead.

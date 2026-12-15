@@ -11,6 +11,11 @@
 //! - the image is read from `og:image` / `twitter:image` / JSON-LD
 //!   `thumbnailUrl` / `<link rel="image_src">` / `<video poster>`, and when
 //!   the page has none, from yt-dlp's metadata (it knows ~1800 sites).
+//! - Reddit answers anything that isn't a browser with a JavaScript bot
+//!   check (and 429s), so Reddit posts are read through Reddit's own API
+//!   when the site has an app for it (`GALLERY_REDDIT_CLIENT_ID` /
+//!   `GALLERY_REDDIT_CLIENT_SECRET`, a "script" app from
+//!   reddit.com/prefs/apps; application-only OAuth, nothing posted).
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::LazyLock;
@@ -249,20 +254,106 @@ async fn ytdlp_thumbnail(url: &Url) -> Option<Url> {
     check(url).await.ok()?;
     let mut c = crate::ytdlp::command(crate::ytdlp::Load::Background);
     c.args(["--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings", "--socket-timeout", "15", "--playlist-items", "1"]);
+    let mut copy = None;
     if let Some(f) = cookie_file() {
         // A private copy: yt-dlp writes the jar back.
-        let copy = std::env::temp_dir().join(format!("nyx_srcthumb_{}.txt", crate::auth::random_hex(6)));
-        if tokio::fs::copy(&f, &copy).await.is_ok() {
-            c.arg("--cookies").arg(&copy);
+        let p = std::env::temp_dir().join(format!("nyx_srcthumb_{}.txt", crate::auth::random_hex(6)));
+        if tokio::fs::copy(&f, &p).await.is_ok() {
+            c.arg("--cookies").arg(&p);
+            copy = Some(p);
         }
     }
     c.arg("--").arg(url.as_str()).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(60), c.output()).await.ok()?.ok()?;
+    let out = tokio::time::timeout(Duration::from_secs(60), c.output()).await;
+    if let Some(p) = copy {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+    let out = out.ok()?.ok()?;
     let v: Value = serde_json::from_slice(&out.stdout).ok()?;
     let pick = v.s("thumbnail").or_else(|| {
         v["thumbnails"].as_array().and_then(|t| t.iter().filter(|x| x.s("url").is_some()).max_by_key(|x| x.i("preference").unwrap_or(0) * 100000 + x.i("width").unwrap_or(0)).and_then(|x| x.s("url")))
     })?;
     Url::parse(&pick).ok()
+}
+
+/// A Reddit post's id from its link (`/comments/<id>/`, `redd.it/<id>`).
+pub fn reddit_post_id(u: &Url) -> Option<String> {
+    let host = u.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let id = if host == "redd.it" {
+        segs.first().copied()
+    } else if host == "reddit.com" || host.ends_with(".reddit.com") {
+        segs.iter().position(|s| *s == "comments").and_then(|i| segs.get(i + 1).copied())
+    } else {
+        None
+    }?;
+    (id.len() <= 12 && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then(|| id.to_ascii_lowercase())
+}
+
+/// The picture Reddit's API gives a post: the full-size preview, else the
+/// gallery's first image, else its small thumbnail. Needs the site's Reddit
+/// app (see the module notes); `None` without one.
+async fn reddit_thumbnail(http: &reqwest::Client, post: &str) -> Option<Url> {
+    let token = reddit_token(http).await?;
+    let v: Value = http
+        .get(format!("https://oauth.reddit.com/api/info?id=t3_{post}&raw_json=1"))
+        .bearer_auth(token)
+        .header("User-Agent", REDDIT_UA)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    reddit_pick(&v["data"]["children"][0]["data"])
+}
+
+/// The best picture in one post's API data.
+pub fn reddit_pick(d: &Value) -> Option<Url> {
+    let preview = d["preview"]["images"][0]["source"]["url"].as_str();
+    let gallery = d["media_metadata"].as_object().and_then(|m| {
+        let first = d["gallery_data"]["items"][0]["media_id"].as_str().and_then(|id| m.get(id)).or_else(|| m.values().next())?;
+        first["s"]["u"].as_str().or(first["s"]["gif"].as_str())
+    });
+    let thumb = d["thumbnail"].as_str().filter(|t| t.starts_with("https://"));
+    let link = d["url_overridden_by_dest"].as_str().filter(|u| {
+        let l = u.to_ascii_lowercase();
+        l.starts_with("https://i.redd.it/") && [".jpg", ".jpeg", ".png", ".webp", ".gif"].iter().any(|e| l.ends_with(e))
+    });
+    [preview, gallery, link, thumb].into_iter().flatten().find_map(|s| Url::parse(&s.replace("&amp;", "&")).ok().filter(|u| u.scheme() == "https"))
+}
+
+const REDDIT_UA: &str = "server:nyxframe-gallery:1.0 (source thumbnails)";
+
+/// Application-only OAuth token, cached until shortly before it expires.
+async fn reddit_token(http: &reqwest::Client) -> Option<String> {
+    static TOKEN: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    if let Some((t, until)) = TOKEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && std::time::Instant::now() < *until
+    {
+        return Some(t.clone());
+    }
+    let id = std::env::var("GALLERY_REDDIT_CLIENT_ID").ok().filter(|v| !v.trim().is_empty())?;
+    let secret = std::env::var("GALLERY_REDDIT_CLIENT_SECRET").unwrap_or_default();
+    let v: Value = http
+        .post("https://www.reddit.com/api/v1/access_token")
+        .basic_auth(id.trim(), Some(secret.trim()))
+        .header("User-Agent", REDDIT_UA)
+        .form(&[("grant_type", "client_credentials")])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let token = v.s("access_token")?;
+    let life = v.i("expires_in").unwrap_or(3600).clamp(120, 86_400) as u64;
+    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((token.clone(), std::time::Instant::now() + Duration::from_secs(life - 60)));
+    Some(token)
 }
 
 fn ext_of(bytes: &[u8]) -> Option<&'static str> {
@@ -286,6 +377,12 @@ pub async fn fetch(app: &App, link: &str) -> Result<(Vec<u8>, &'static str), Str
     }
     let url = Url::parse(link).map_err(|_| "That isn't a valid link.".to_string())?;
     check(&url).await?;
+    if let Some(post) = reddit_post_id(&url)
+        && let Some(t) = reddit_thumbnail(&app.http, &post).await
+        && let Some(found) = image(&t, Cookies::AgeGate, url.as_str()).await
+    {
+        return Ok(found);
+    }
     let mut last_err = String::from("No thumbnail found on that page.");
     let modes: &[Cookies] = if cookie_file().is_some() { &[Cookies::AgeGate, Cookies::SignedIn] } else { &[Cookies::AgeGate] };
     for &mode in modes {
@@ -372,5 +469,31 @@ mod tests {
         let c: Vec<String> = image_candidates(html, &base).into_iter().map(|u| u.to_string()).collect();
         assert_eq!(c, ["https://cdn.example.com/og.jpg?a=1&b=2", "https://example.com/tw.jpg", "https://cdn.example.com/ld.jpg", "https://example.com/videos/poster.png"]);
         assert!(image_candidates("<p>nothing</p>", &base).is_empty());
+    }
+
+    #[test]
+    fn reddit_links_give_the_post_id() {
+        let id = |u: &str| reddit_post_id(&Url::parse(u).unwrap());
+        assert_eq!(id("https://www.reddit.com/r/videos/comments/1abcde/some_title/"), Some("1abcde".into()));
+        assert_eq!(id("https://old.reddit.com/r/x/comments/AbC12/"), Some("abc12".into()));
+        assert_eq!(id("https://redd.it/1xyz9"), Some("1xyz9".into()));
+        assert_eq!(id("https://www.reddit.com/r/videos/"), None);
+        assert_eq!(id("https://notreddit.com/r/x/comments/1abcde/"), None);
+    }
+
+    #[test]
+    fn reddit_picture_prefers_the_full_preview() {
+        let d = serde_json::json!({
+            "thumbnail": "https://b.thumbs.redditmedia.com/small.jpg",
+            "preview": { "images": [{ "source": { "url": "https://preview.redd.it/big.jpg?width=1920&amp;s=abc" } }] },
+        });
+        assert_eq!(reddit_pick(&d).unwrap().as_str(), "https://preview.redd.it/big.jpg?width=1920&s=abc");
+        let gallery = serde_json::json!({
+            "thumbnail": "self",
+            "gallery_data": { "items": [{ "media_id": "m2" }] },
+            "media_metadata": { "m1": { "s": { "u": "https://preview.redd.it/one.jpg" } }, "m2": { "s": { "u": "https://preview.redd.it/two.jpg" } } },
+        });
+        assert_eq!(reddit_pick(&gallery).unwrap().as_str(), "https://preview.redd.it/two.jpg");
+        assert!(reddit_pick(&serde_json::json!({ "thumbnail": "nsfw" })).is_none());
     }
 }
