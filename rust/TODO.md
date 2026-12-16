@@ -1,5 +1,15 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-16 — stronger 18+ checks
+- [x] `agecheck.rs`: `POST /api/me/age-verification/apple` (the iPhone app's Apple age range answer). 18+ -> verified;
+      under 18 -> 18+ off and the account is remembered as under 18 (`nyx_age_checks.minor_at`), after which the
+      birthdate form (`verify_age`) refuses it. Apple gives no signed token: the server takes the app's word, like
+      the birthdate form
+- [x] Admin: `POST /api/admin/users/{id}/age-check/clear` lifts a wrong under-18 flag (site owner only, audited)
+- [ ] Admin page button for the clear route (web wasm; route only for now)
+- [ ] Next ideas from the 2026-12-16 review: lock the first birthdate, log attempts, Stripe Identity (ID + selfie,
+      $1.50/check), wallet digital IDs (Digital Credentials API, `age_over_18`; Rust `isomdl`)
+
 ## 2026-12-08 — replace image, yt-dlp nightly, YouTube cookies tab, site radio, video wipe
 
 Owner asked: replace a post's image (upscaled copy), yt-dlp nightly + auto-updater, an admin tab to replace

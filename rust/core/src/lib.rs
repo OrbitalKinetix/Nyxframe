@@ -6,6 +6,7 @@
 uniffi::setup_scaffolding!();
 
 mod admin;
+mod agecheck;
 mod community;
 mod edit;
 mod signin;

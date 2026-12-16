@@ -320,6 +320,9 @@ pub async fn verify_age(req: Req) -> R<Reply> {
     if !tobool(req.json.get("confirm_over_18")) {
         return Err(Reply::err(400, "Confirm that you are 18 or older to continue."));
     }
+    if crate::agecheck::flagged_minor(&req.app, uid(&user)).await {
+        return Err(Reply::err(403, "An age check from your Apple Account says this account is under 18, so 18+ posts stay hidden. If that's wrong, ask an admin."));
+    }
     let b = req.js("birthdate").unwrap_or_default();
     let shape_ok = b.len() == 10 && b.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
     if !shape_ok {
@@ -337,6 +340,38 @@ pub async fn verify_age(req: Req) -> R<Reply> {
     let id = uid(&user);
     let _ = req.app.db.exec("UPDATE users SET birthdate=$1::text::date, age_verified_at=now(), adult_content_consent=true WHERE id=$2", &[P::Text(b), id.into()]).await;
     refreshed(&req, id).await
+}
+
+/// The iPhone app's Apple age range answer (see `crate::agecheck`).
+/// Body: `lower_bound`, `upper_bound` (Apple's, either may be null),
+/// `declaration` (how Apple knows: selfDeclared, guardianDeclared,
+/// confirmed, ...), `parental_controls` (any active).
+pub async fn verify_age_apple(req: Req) -> R<Reply> {
+    use crate::agecheck::{Decision, clean_declaration, decide, record};
+    let user = req.current_user().await?;
+    let id = uid(&user);
+    req.app.rate_check(&format!("agecheck:{id}"), 10, 3600).await?;
+    let bound = |k: &str| req.json.get(k).and_then(Value::as_i64);
+    let (lower, upper) = (bound("lower_bound"), bound("upper_bound"));
+    let declaration = clean_declaration(&req.js("declaration").unwrap_or_default());
+    let decision = decide(lower, upper, tobool(req.json.get("parental_controls")));
+    match decision {
+        Decision::Adult => {
+            if crate::agecheck::flagged_minor(&req.app, id).await {
+                return Err(Reply::err(403, "An earlier age check said this account is under 18. If that's wrong, ask an admin."));
+            }
+            record(&req.app, id, &declaration, lower, upper, false).await;
+            let _ = req.app.db.exec("UPDATE users SET age_verified_at=now(), adult_content_consent=true WHERE id=$1", &[id.into()]).await;
+            refreshed(&req, id).await
+        }
+        Decision::Minor => {
+            record(&req.app, id, &declaration, lower, upper, true).await;
+            let _ = req.app.db.exec("UPDATE users SET age_verified_at=NULL, adult_content_consent=false WHERE id=$1", &[id.into()]).await;
+            req.app.invalidate_user(id);
+            Err(Reply::err(403, "Your Apple Account says you're under 18, so 18+ posts stay hidden."))
+        }
+        Decision::Unclear => Err(Reply::err(400, "Apple couldn't confirm you're 18 or older. You can use your birthdate instead.")),
+    }
 }
 
 pub async fn change_password(req: Req) -> R<Reply> {

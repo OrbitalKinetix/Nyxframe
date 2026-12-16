@@ -1,5 +1,19 @@
 # Nyxframe iOS / tvOS — to do
 
+## 2026-12-16 — Verify age with Apple (Declared Age Range)
+Logic in Rust: core `rust/core/src/agecheck.rs` (`verifyAgeApple`, `verifyAgeBirthdate`); server `rust/server/src/agecheck.rs`.
+Swift: `Services/AppleAgeCheck.swift` (asks Apple, iOS 26+, `#if canImport(DeclaredAgeRange)`), `AgeVerificationView` draws it.
+- [x] "Verify with Apple" in the 18+ sheet on iOS 26+; birthdate form kept below it (and alone on older iOS)
+- [x] Birthdate request moved into the core (Swift `GalleryAPIClient.verifyAge` removed)
+- [x] Linux check: core/server tests, bindings generated, `AppleAgeCheck.swift` + the view's core calls type-checked
+      (swift:6.0-jammy, stub UIKit/DeclaredAgeRange shaped like Apple's docs). The SwiftUI view compiles in CI only
+- [ ] Entitlement `com.apple.developer.declared-age-range` is NOT in the IPA: the ad-hoc entitlements stay App Group
+      only (a free Apple ID may not be able to register it, and SideStore/AltStore installs would fail). Without it
+      Apple most likely refuses, and the sheet says "isn't available in this copy of the app" and points to the
+      birthdate. To try it: a test IPA with the entitlement added to `scripts/adhoc/ImageGallery.adhoc.entitlements`,
+      installed on an iOS 26 phone; keep it if the install and the check both work
+- [ ] With a paid team later: enable the Declared Age Range capability and add the key to `ImageGallery.entitlements`
+
 ## 2026-12-08 — replace image + site radio
 - [x] Edit sheet: "Replace with another image" (PhotosPicker `.compatible`, core `replaceMediaImage`).
 - [x] Music panel: site radio (Live · listening, station read-only unless owner, Up next / Recently played, no

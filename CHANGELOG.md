@@ -16,6 +16,7 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- [iOS] "Verify with Apple" on iOS 26 or later: confirm you're 18 or older with the age on your Apple Account instead of typing a birthdate. Nyxframe only learns whether you're 18+.
 - Videos saved from YouTube now use YouTube's own captions when it has them (written captions show without "(auto)"), and English captions for videos in other languages come along too. Captions are made once per video and kept for everyone.
 - Replace a picture post's image: in Edit post (Studio on the website, the edit sheet on iPhone) choose "Replace image" to swap in a better copy, like an upscaled version. Title, tags, likes, comments and links stay, and the new picture shows everywhere right away.
 - Nyxframe Radio: the background music is now one soundtrack for the whole site. Every visitor, on the website, iPhone and Apple TV, hears the same song at the same moment, with Up next, Recently played and how many are listening. Your volume, mute, crossfade and sleep timer are still your own.
@@ -53,6 +54,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- If an age check from your Apple Account shows you're under 18, 18+ posts stay hidden and typing an older birthdate no longer unlocks them.
 - The site stays quicker while YouTube videos are being imported: imports and other background work now use only the server's spare time, wait while it is busy, and download more steadily.
 - [tvOS] When a video keeps stopping to load, the Apple TV steps down to a smaller quality by itself for that video (your chosen quality stays for the next one). A video stuck loading is reloaded at the same spot, and one stopped by a dropped network starts again by itself once you're back online.
 - [tvOS] Fewer errors on a weak connection: a dead network is noticed in seconds instead of half a minute, a busy server is retried after the wait it asks for, a reply cut off halfway is fetched again, and a like, comment or party action is never sent twice after a timeout.

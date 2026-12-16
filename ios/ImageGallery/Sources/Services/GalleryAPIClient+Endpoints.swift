@@ -98,7 +98,6 @@ extension GalleryAPIClient {
     struct LoginBody: Encodable { var username: String; var password: String }
     struct RegisterBody: Encodable { var username: String; var password: String; var email: String?; var displayName: String? }
     struct TwoFactorBody: Encodable { var pendingToken: String; var code: String }
-    struct AgeVerifyBody: Encodable { var birthdate: String; var confirmOver18: Bool }
 
     func login(username: String, password: String) async throws -> AuthResponse {
         try await requestJSON("/api/auth/login", body: LoginBody(username: username, password: password), requiresAuth: false)
@@ -119,11 +118,6 @@ extension GalleryAPIClient {
 
     func me() async throws -> GalleryUser {
         let response: UserResponse = try await requestJSON("/api/me")
-        return response.user
-    }
-
-    func verifyAge(birthdate: String) async throws -> GalleryUser {
-        let response: UserResponse = try await requestJSON("/api/me/age-verification", body: AgeVerifyBody(birthdate: birthdate, confirmOver18: true))
         return response.user
     }
 

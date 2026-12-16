@@ -126,6 +126,21 @@ pub async fn unban_user(req: Req) -> R<Reply> {
     user_out(&req, id).await
 }
 
+/// Clears an age check's "under 18" flag (and its record), so the person
+/// can verify again; their 18+ access stays off until they do.
+pub async fn clear_age_check(req: Req) -> R<Reply> {
+    let owner = req.require_site_owner().await?;
+    let id = req.pi("user_id").ok_or_else(|| Reply::err(404, "User not found."))?;
+    if req.app.get_user(id).await.is_none() {
+        return Err(Reply::err(404, "User not found."));
+    }
+    crate::agecheck::tables(&req.app).await;
+    let _ = req.app.db.exec("DELETE FROM nyx_age_checks WHERE user_id=$1", &[id.into()]).await;
+    req.app.invalidate_user(id);
+    audit(&req.app, Some(uid(&owner)), "clear_age_check", "user", Some(id), None).await;
+    user_out(&req, id).await
+}
+
 pub async fn audit_log(req: Req) -> R<Reply> {
     req.require_site_owner().await?;
     let (limit, offset) = page(&req, 50, 200);

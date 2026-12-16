@@ -5,6 +5,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod agecheck;
 mod passkeys;
 mod ai;
 mod app;
@@ -88,6 +89,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/me/settings", patch(acc::update_settings))
         .route("/api/me/avatar", post(acc::update_avatar))
         .route("/api/me/age-verification", post(acc::verify_age))
+        .route("/api/me/age-verification/apple", post(acc::verify_age_apple))
         .route("/api/me/password", post(acc::change_password))
         .route("/api/me/export", get(acc::export_account))
         .route("/api/me/discord/verify/status", get(acc::discord_verify_status))
@@ -236,6 +238,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/admin/users/{user_id}/delete", post(adm::delete_user))
         .route("/api/admin/users/{user_id}/ban", post(adm::ban_user))
         .route("/api/admin/users/{user_id}/unban", post(adm::unban_user))
+        .route("/api/admin/users/{user_id}/age-check/clear", post(adm::clear_age_check))
         .route("/api/admin/users/{user_id}/quota", post(adm::set_user_quota))
         .route("/api/admin/audit-log", get(adm::audit_log))
         .route("/api/admin/flagged-media", get(adm::flagged_media))
