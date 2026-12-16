@@ -593,7 +593,7 @@ Fixes (`server/src/playlists.rs`, `storage.rs`, `media_files.rs`, `jobs.rs`, `co
 ## To do (order keeper / source thumbnails)
 - [ ] Apps (iOS/tvOS): "From source link" thumbnail button (server already applies it after upload)
 - [x] Reddit (2026-12-15): Reddit now answers non-browsers with a JS bot check + 429s, so no scraping; posts are read via Reddit's API (application-only OAuth) when `GALLERY_REDDIT_CLIENT_ID` / `GALLERY_REDDIT_CLIENT_SECRET` are set (a "script" app at reddit.com/prefs/apps). Without them Reddit links fall back to yt-dlp as before.
-- [ ] Create the Reddit app and add the two variables to Nyxframe/.env (user).
+- [ ] (blocked) Reddit app: reddit.com/prefs/apps no longer issues keys (Responsible Builder Policy, Nov 2025); needs Reddit's manual approval via their developer support form. User decided not to pursue for now (2026-12-16); the code stays inert until the variables exist.
 - [x] source_thumb: the yt-dlp fallback's temporary cookie copy is now deleted after use
 
 ## Done — storage pool (2026-11-12)
