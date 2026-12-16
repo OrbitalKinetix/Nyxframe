@@ -47,14 +47,16 @@ enum AppleAgeCheck {
                     return .declined
                 }
             } catch let error as AgeRangeService.Error {
-                switch error {
-                case .invalidAccount:
+                // Matched by name: the cases differ between iOS 26 SDKs
+                // (Xcode 26.3's has no invalidAccount / network).
+                let kind = String(describing: error)
+                if kind.contains("invalidAccount") {
                     throw Failure(errorDescription: "This Apple Account can't share an age range. Use your birthdate instead.")
-                case .network:
-                    throw Failure(errorDescription: "Couldn't reach Apple. Check your connection and try again.")
-                default:
-                    throw Failure(errorDescription: "Apple's age check isn't available in this copy of the app. Use your birthdate instead.")
                 }
+                if kind.contains("network") {
+                    throw Failure(errorDescription: "Couldn't reach Apple. Check your connection and try again.")
+                }
+                throw Failure(errorDescription: "Apple's age check isn't available in this copy of the app. Use your birthdate instead.")
             }
         }
         #endif

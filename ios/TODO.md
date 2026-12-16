@@ -7,6 +7,8 @@ Swift: `Services/AppleAgeCheck.swift` (asks Apple, iOS 26+, `#if canImport(Decla
 - [x] Birthdate request moved into the core (Swift `GalleryAPIClient.verifyAge` removed)
 - [x] Linux check: core/server tests, bindings generated, `AppleAgeCheck.swift` + the view's core calls type-checked
       (swift:6.0-jammy, stub UIKit/DeclaredAgeRange shaped like Apple's docs). The SwiftUI view compiles in CI only
+- [x] CI fix: Xcode 26.3's SDK has no `AgeRangeService.Error.invalidAccount` / `.network` (Apple's docs show a newer
+      SDK); errors are now matched by name (`String(describing:)`), no case names in code
 - [ ] Entitlement `com.apple.developer.declared-age-range` is NOT in the IPA: the ad-hoc entitlements stay App Group
       only (a free Apple ID may not be able to register it, and SideStore/AltStore installs would fail). Without it
       Apple most likely refuses, and the sheet says "isn't available in this copy of the app" and points to the
