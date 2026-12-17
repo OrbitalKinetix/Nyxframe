@@ -78,6 +78,8 @@ pub fn command(load: Load) -> tokio::process::Command {
 pub fn light(program: &str, load: Load) -> tokio::process::Command {
     let mut c = tokio::process::Command::new(program);
     c.env("MALLOC_ARENA_MAX", "2").env("PYTHONDONTWRITEBYTECODE", "1");
+    // The server's own Node first on PATH when the image's is too old (jsruntime.rs).
+    crate::jsruntime::apply(&mut c);
     let background = load == Load::Background;
     // SAFETY: only async-signal-safe syscalls between fork and exec.
     unsafe {
@@ -161,6 +163,13 @@ fn set_status(f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
         f(s.as_object_mut().unwrap());
     }
     save_status();
+}
+
+/// What `jsruntime::ensure` last found (shown with the yt-dlp status).
+pub(crate) fn set_js_runtime(v: Value) {
+    set_status(|s| {
+        s.insert("js_runtime".into(), v);
+    });
 }
 
 fn set_cookie_state(state: &str, message: &str) {
@@ -266,18 +275,27 @@ pub async fn update(app: &crate::app::App, force: bool) -> Value {
         });
         return status();
     }
-    let mut c = tokio::process::Command::new("nice");
-    c.args(["-n", "10", PIP, "install", "--no-cache-dir", "-q", "-U", &format!("yt-dlp[default]=={latest}"), "bgutil-ytdlp-pot-provider"]);
-    c.stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(600), c.output()).await;
-    let after = installed_version().await;
-    let ok = after.as_deref().is_some_and(|a| !is_newer(&latest, a));
-    let err = match &out {
-        Ok(Ok(o)) if !o.status.success() => String::from_utf8_lossy(&o.stderr).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("pip failed").to_string(),
-        Ok(Err(e)) => format!("pip could not start: {e}"),
-        Err(_) => "pip took over 10 minutes.".into(),
-        _ => "The new version didn't take.".into(),
-    };
+    let pip_err = pip_install(&latest).await;
+    let mut after = installed_version().await;
+    let mut ok = after.as_deref().is_some_and(|a| !is_newer(&latest, a));
+    let mut err = pip_err.unwrap_or_else(|| "The new version didn't take.".into());
+    // A nightly can raise the JS runtime it needs: find or fetch one
+    // (jsruntime.rs), and when none works go back to the version that did.
+    if ok
+        && let crate::jsruntime::Health::Broken(why) = crate::jsruntime::ensure(app).await
+    {
+        ok = false;
+        err = format!("yt-dlp {latest} has no JS runtime it accepts ({why})");
+        if let Some(prev) = installed.as_deref().and_then(pypi_version) {
+            let back = pip_install(&prev).await;
+            after = installed_version().await;
+            crate::jsruntime::ensure(app).await;
+            err = match back {
+                None => format!("{err}; went back to {prev}."),
+                Some(e) => format!("{err}; going back to {prev} failed too: {e}"),
+            };
+        }
+    }
     set_status(|s| {
         s.insert("installed".into(), json!(after));
         if ok {
@@ -305,10 +323,31 @@ pub fn status() -> Value {
     STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Background job: keep yt-dlp on the newest nightly.
+/// `pip install yt-dlp[default]==<version>` (+ the PO-token plugin):
+/// None when pip succeeded, else its last error line.
+async fn pip_install(version: &str) -> Option<String> {
+    let mut c = tokio::process::Command::new("nice");
+    c.args(["-n", "10", PIP, "install", "--no-cache-dir", "-q", "-U", &format!("yt-dlp[default]=={version}"), "bgutil-ytdlp-pot-provider"]);
+    c.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(600), c.output()).await {
+        Ok(Ok(o)) if o.status.success() => None,
+        Ok(Ok(o)) => Some(String::from_utf8_lossy(&o.stderr).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("pip failed").to_string()),
+        Ok(Err(e)) => Some(format!("pip could not start: {e}")),
+        Err(_) => Some("pip took over 10 minutes.".into()),
+    }
+}
+
+/// Background job: keep yt-dlp on the newest nightly, with a JS runtime
+/// it accepts.
 pub async fn sweep(app: AppRef) -> Option<Value> {
     let before = status()["installed"].clone();
-    let s = update(&app, false).await;
+    let mut s = update(&app, false).await;
+    if let crate::jsruntime::Health::Broken(why) = crate::jsruntime::ensure(&app).await {
+        set_status(|st| {
+            st.insert("last_error".into(), json!(crate::util::cut(&format!("YouTube downloads are paused: no JS runtime yt-dlp accepts ({why})."), 300)));
+        });
+        s = status();
+    }
     (s["installed"] != before).then(|| json!({ "installed": s["installed"], "latest": s["latest"] }))
 }
 
@@ -457,6 +496,7 @@ pub async fn test_file(path: &str) -> Result<String, String> {
     let copy = std::env::temp_dir().join(format!("nyx-test-cookies-{}.txt", rand::random_range(100000..999999)));
     tokio::fs::copy(path, &copy).await.map_err(|e| format!("Couldn't read the cookies: {e}"))?;
     let mut c = tokio::process::Command::new("yt-dlp");
+    crate::jsruntime::apply(&mut c);
     // Watch Later needs an account: signed out it fails, and rotated
     // cookies make yt-dlp warn that they are "no longer valid".
     c.args(["--cookies"]).arg(&copy).args(["--flat-playlist", "-I", "1", "--skip-download", "--print", "id", "--socket-timeout", "20", "https://www.youtube.com/playlist?list=WL"]);

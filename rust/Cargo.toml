@@ -3,7 +3,8 @@ resolver = "2"
 members = ["server", "core", "player", "forms", "web", "ml"]
 # The end-to-end checks drive a real Chromium (chromiumoxide): kept out of
 # the workspace so server / app builds never compile them. Own Cargo.lock.
-exclude = ["e2e"]
+# baseup (nyx-baseup) is a host tool, likewise.
+exclude = ["e2e", "baseup"]
 
 [profile.release]
 opt-level = 3

@@ -5,9 +5,16 @@
       ("JS runtimes: node-20.15.1 (unsupported)"), so YouTube handed back storyboard images only.
 - [x] Runtime image moved to Alpine 3.21 (nodejs 22); the Docker build now fails if yt-dlp reports node unsupported.
 - [x] Failed playlist videos reset for another try after the redeploy.
-- [ ] Watch for the next floor bump: the image build check catches it, but the running container's nightly
-      self-update (`ytdlp_update`) can still move past the image's Node. Consider a startup/after-update check that
-      logs loudly (or pins) when `yt-dlp -v` shows the JS runtime unsupported.
+- [x] Self-healing JS runtime (`server/src/jsruntime.rs`): at start, after every yt-dlp update and every 20 min the
+      server checks `yt-dlp -v`; when the image's Node isn't accepted it fetches the newest LTS musl Node
+      (unofficial-builds.nodejs.org, sha256-checked) into `<uploads>/_tools/node/`, puts it first on yt-dlp's PATH and
+      keeps it on the newest LTS daily; it's removed once the image's Node works again. No runtime at all: playlist
+      downloads pause (no tries used) and the yt-dlp update rolls back to the version that worked.
+- [x] Base image updater `baseup/` (nyx-baseup, daily cron): newest Alpine, runtime-only rebuild, tests, swap with
+      rollback, pin + changelog commit. See `baseup/TODO.md`.
+- [x] Dockerfile: `ARG ALPINE` (the pin) and `ARG BINARY_FROM` (reuse a built binary instead of compiling).
+- [ ] Show `js_runtime` (image / server's own / broken) on Admin > YouTube (rust/web admin.rs; needs a WASM
+      rebuild). The broken state already shows there as the yt-dlp error.
 
 ## 2026-12-17 — guardrails on the upload / playlist / player work, fMP4 switch
 

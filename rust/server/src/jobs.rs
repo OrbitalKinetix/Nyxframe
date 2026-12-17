@@ -1254,6 +1254,14 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "external_comments", 90, 900, crate::external_comments::sweep);
     // yt-dlp on the newest nightly; the YouTube cookies tested every 6 h.
     crate::ytdlp::init(&s.uploads_dir);
+    // A JS runtime yt-dlp accepts, found (or fetched) right away: playlist
+    // downloads wait for it instead of failing (jsruntime.rs).
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            crate::jsruntime::ensure(&app).await;
+        });
+    }
     spawn_loop(app, "ytdlp_update", 45, crate::ytdlp::CHECK_EVERY_SECS, crate::ytdlp::sweep);
     spawn_loop(app, "youtube_cookie_check", 900, 21600, crate::ytdlp::cookie_check);
     // The private downloader: finished downloads from before a restart,

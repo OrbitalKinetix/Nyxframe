@@ -43,6 +43,7 @@ mime_guess = "2"
 multer = "3.1"
 mimalloc = "0.1"
 flate2 = "1"
+tar = "0.4"
 brotli = { version = "8", default-features = false, features = ["std"] }
 nyxframe-player = { path = "../player" }
 nyxframe-forms = { path = "../forms" }

@@ -35,6 +35,7 @@ mod music;
 mod pages;
 mod playlists;
 mod ramcache;
+mod jsruntime;
 mod ytdlp;
 mod replace;
 mod squeeze;

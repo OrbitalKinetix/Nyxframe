@@ -633,9 +633,15 @@ async fn health_alert(app: &AppRef, row: &Value, e: &str) {
 
 /// How many videos to download this pass: more when the machine is idle,
 /// fewer when it's busy, one at a time while YouTube is pushing back (bot
-/// checks, 429s in the last hour), none while the drives are nearly full.
+/// checks, 429s in the last hour), none while the drives are nearly full
+/// or yt-dlp has no JS runtime it accepts.
 async fn per_pass(app: &AppRef) -> i64 {
     if !crate::storage::upload_room(20 * 1024 * 1024 * 1024) {
+        return 0;
+    }
+    // No JS runtime yt-dlp accepts (or not checked yet): YouTube would hand
+    // back no formats and every try would be used up (jsruntime.rs).
+    if !crate::jsruntime::ready() {
         return 0;
     }
     let base = match crate::jobs::load_per_cpu() {
