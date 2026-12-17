@@ -35,6 +35,13 @@
 - [ ] Watch after deploy: first plays of new renditions on Chrome, Firefox, Safari (native HLS) and Apple TV.
 - [ ] Stream copies ("original") stay MPEG-TS (see `rust/player/TODO.md`).
 
+### Second check (after the user asked whether everything has strict guardrails)
+- [x] Exact trims: one re-encode at a time (semaphore), 10 min wait then keyframe cut.
+- [x] `init.mp4` served only once `cmaf::init_complete` (moov fits, has tracks), up to 5 s wait.
+- [x] iOS precheck: 512 MB per file, 15 s per file.
+- [ ] Not browser-tested by hand: folder drop, cast via native HLS, fMP4 playback in Firefox/Chrome/Safari
+      (unit tests + live server checks only). Check on real browsers.
+
 ### Not done (needs the owner)
 - [ ] Cloudflare Early Hints: the API token in `.env` can't edit zone settings (9109). Turn on in the dashboard
       (Speed → Optimization → Early Hints) or give the token "Zone Settings: Edit".

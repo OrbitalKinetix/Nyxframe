@@ -109,6 +109,12 @@ pub fn codecs(init: &[u8]) -> Option<String> {
     Some(out)
 }
 
+/// An init segment that is all there (its `moov` box fits in the bytes and
+/// has a track): not one an encoder is still writing.
+pub fn init_complete(init: &[u8]) -> bool {
+    boxes(init, 0, init.len()).into_iter().find(|x| &x.kind == b"moov").is_some_and(|m| m.start + m.size <= init.len()) && !tracks(init).is_empty()
+}
+
 /// (track id, timescale, is video) for each track of an init segment.
 pub fn tracks(init: &[u8]) -> Vec<(u32, u32, bool)> {
     let Some(moov) = boxes(init, 0, init.len()).into_iter().find(|x| &x.kind == b"moov") else { return Vec::new() };
@@ -297,6 +303,8 @@ mod tests {
         assert!(c.starts_with("avc1.4d") && c.ends_with(",mp4a.40.2"), "{c}");
         let t = tracks(&init);
         assert_eq!(t.len(), 2, "{t:?}");
+        assert!(init_complete(&init));
+        assert!(!init_complete(&init[..init.len() - 10]), "cut short");
         let video = t.iter().find(|x| x.2).unwrap();
         // The first frame is a keyframe: more than a few bytes, less than the segment.
         let len = first_frame_len(&seg, true, Some(video.0)).unwrap();

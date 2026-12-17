@@ -67,7 +67,9 @@ fn i(v: &Value, k: &str) -> i64 {
 
 /// Files bigger than this aren't hashed on the phone (it would take long
 /// and run the battery down); the server still checks after upload.
-const HASH_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+const HASH_LIMIT: u64 = 512 * 1024 * 1024;
+/// One file's whole check (hash + ask) gives up after this.
+const PRECHECK_SECS: u64 = 15;
 
 /// SHA-256 of a file, read in 1 MB pieces.
 async fn sha256_file(path: &str) -> Option<String> {
@@ -188,7 +190,8 @@ impl NyxCore {
     pub async fn upload_precheck(&self, path: String) -> Vec<UploadDuplicate> {
         let c = self.inner.clone();
         on_rt(async move {
-            let Some(sha) = sha256_file(&path).await else { return Ok(Vec::new()) };
+            let hashed = tokio::time::timeout(std::time::Duration::from_secs(PRECHECK_SECS), sha256_file(&path)).await;
+            let Some(sha) = hashed.ok().flatten() else { return Ok(Vec::new()) };
             let size = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
             let v = match c.send(Method::POST, "/api/media/upload/precheck", Some(json!({ "sha256": sha, "size": size }))).await {
                 Ok(v) => v,

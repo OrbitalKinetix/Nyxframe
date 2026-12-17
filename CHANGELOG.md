@@ -125,6 +125,7 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- A video quality that was just starting could be wrongly skipped as unplayable if its first piece was fetched mid-write; the server now waits until it is complete.
 - A video trimmed to start past its end, or a cut that fails, keeps the original instead of posting an empty video; a stuck cut gives up after 30 minutes.
 - A failed upload is only kept for Retry when the server has room for it.
 - Pausing during the sleep timer's fade puts the volume back; zoom resets when the video changes.
@@ -143,6 +144,8 @@ back to the commit titles, so write them here.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
 
 ### Security
+- Exact (re-encoded) video trims run one at a time on the server; one that waits too long uses the nearest keyframe instead.
+- [iOS] The "already posted" check only hashes files up to 512 MB and gives up after 15 seconds per file, so it never holds up an upload.
 - A phone upload link can only send files (up to 100 per link): it can no longer list, retry or change your other uploads, and what it sends always arrives private.
 - "Watching now" only counts viewers of posts they are allowed to see, and its records are cleared every five minutes.
 - Playlist previews and pasted links are limited (two previews at a time for the whole site, a few kept per person), and a followed site link must stay on that site.

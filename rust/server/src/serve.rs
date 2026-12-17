@@ -1283,6 +1283,18 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
             wait_for_file(&path, 25).await;
         }
     }
+    // ffmpeg writes init.mp4 in place: only hand it out once it's whole
+    // (its tracks parse), waiting up to 5 s.
+    if seg == "init.mp4" && exists(&path) {
+        for _ in 0..20 {
+            let p = path.clone();
+            let whole = crate::util::blocking(move || std::fs::read(&p).ok().filter(|b| b.len() <= 1024 * 1024).is_some_and(|b| nyxframe_player::cmaf::init_complete(&b)));
+            if whole {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
     // A stream-copy restart writes its newest segment in place: only hand it
     // out once the next one has started (or the copy finished).
     if exists(&path) && video::writes_in_place(&dir) {

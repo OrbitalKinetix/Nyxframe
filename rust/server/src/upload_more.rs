@@ -187,6 +187,11 @@ pub async fn edit_video(app: &crate::app::App, path: &str, mime: &str, start: Op
         Some(s) if matches!(container, "mp4" | "mov") && kept <= 1800.0 => keyframe_before(path, s).await.is_some_and(|k| s - k > 0.3),
         _ => false,
     };
+    // One exact (re-encoded) cut at a time on the whole server; after 10
+    // minutes of waiting it falls back to the keyframe cut.
+    static EXACT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _slot = if exact { tokio::time::timeout(std::time::Duration::from_secs(600), EXACT.acquire()).await.ok().and_then(Result::ok) } else { None };
+    let exact = exact && _slot.is_some();
     let mut c = mf::ffmpeg_cmd(15);
     c.args(["-y", "-hide_banner", "-loglevel", "error"]);
     if let Some(s) = start {
