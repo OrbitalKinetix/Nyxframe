@@ -43,6 +43,9 @@ mod nav;
 mod notify;
 mod page;
 mod passkey;
+#[cfg(feature = "members")]
+mod phone;
+mod quickdrop;
 mod party;
 #[cfg(feature = "members")]
 mod playlists;

@@ -1810,3 +1810,24 @@ form.has-suggest { position: relative; }
   .dl-top { grid-template-columns: 1fr; }
   .dl-job { flex-wrap: wrap; }
 }
+
+/* Upload extras: folder / phone buttons, frame scrubber, saved details, recent uploads, phone QR, drop-anywhere. */
+.drop-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.thumb-scrub { width: 100%; margin-top: 12px; accent-color: var(--accent, #ff6b5a); }
+.draft-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.draft-row select { max-width: 260px; }
+.queue #apply-all { margin: 6px 0 10px; }
+.up-history { margin-top: 20px; }
+.up-history ol li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.up-history ol li .grow { flex: 1; }
+.handoff-qr { width: min(280px, 70vw); margin: 16px auto; background: #fff; border-radius: 12px; padding: 8px; }
+.handoff-qr svg { display: block; width: 100%; height: auto; }
+#handoff-link { width: 100%; font-size: 12px; }
+#up-room.bad { color: var(--bad, #ff6b6b); }
+#phone-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+body.quickdrop::after { content: "Drop to upload"; position: fixed; inset: 12px; z-index: 9999; display: grid; place-items: center; font-size: 24px; font-weight: 700; color: #fff; background: rgba(10, 10, 16, .72); border: 3px dashed var(--accent, #ff6b5a); border-radius: 20px; pointer-events: none; }
+.pl-preview { margin: 12px 0; padding: 14px; border-radius: 14px; background: var(--bg2); border: 1px solid var(--line); }
+.pl-preview h4 { margin: 0 0 6px; }
+.pl-sample { list-style: none; padding: 0; margin: 10px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.pl-sample li { display: grid; gap: 4px; font-size: 12px; }
+.pl-sample img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; }

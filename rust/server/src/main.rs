@@ -26,6 +26,10 @@ mod jobs;
 mod localai;
 mod media;
 mod media_files;
+mod metastrip;
+mod upgrades;
+mod websub;
+mod upload_more;
 mod mp4sync;
 mod music;
 mod pages;
@@ -162,6 +166,8 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/playlists/{playlist_id}", patch(playlists::update).delete(playlists::remove))
         .route("/api/playlists/{playlist_id}/items", get(playlists::items))
         .route("/api/playlists/check-all", post(playlists::check_all))
+        .route("/api/playlists/preview", post(playlists::preview))
+        .route("/api/websub/youtube/{channel_id}", get(websub::verify).post(websub::notice))
         .route("/api/playlists/{playlist_id}/check", post(playlists::check_now))
         .route("/api/playlists/{playlist_id}/items/{video_id}", post(playlists::item_action))
         .route("/api/collections/suggestions", get(col::suggestions))
@@ -216,6 +222,14 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/upload/chunk", post(upload::chunk_append))
         .route("/api/media/upload/finish", post(upload::chunk_finish))
         .route("/api/media/upload/job/{job_id}", get(upload::job_status))
+        .route("/api/media/upload/job/{job_id}/retry", post(upload::retry_job))
+        .route("/api/media/upload/jobs", get(upload::my_jobs))
+        .route("/api/media/upload/session/{session_id}", get(upload::session_status))
+        .route("/api/media/upload/precheck", post(upload::precheck_hash))
+        .route("/api/me/upload-quota", get(upload::quota_status))
+        .route("/api/upload/drafts", get(upload_more::drafts).post(upload_more::save_draft))
+        .route("/api/upload/drafts/{draft_id}", delete(upload_more::delete_draft))
+        .route("/api/upload/handoff", post(upload_more::handoff))
         .route("/api/media/upload/diagnostics", post(diag::upload_diagnostic))
         .route("/api/search/visual", post(upload::visual_search))
         .route("/api/search/meaning", get(localai::meaning))
@@ -352,6 +366,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/app-auth", get(pages::app_auth))
         .route("/upload", get(pages::upload))
         .route("/upload/playlists", get(pages::upload_playlists))
+        .route("/upload/phone", get(pages::upload_phone))
         .route("/downloader", get(downloader::page))
         .route("/api/downloader/probe", post(downloader::probe))
         .route("/api/downloader/download", post(downloader::start))
@@ -436,6 +451,7 @@ async fn serve_main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    upgrades::ensure(&app).await;
     upload::configure(&app).await;
     let parties = nocturne::party::restore(&format!("{}/_parties.json", app.settings.uploads_dir));
     if parties > 0 {

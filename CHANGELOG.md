@@ -16,6 +16,24 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Uploads pick up where they left off: if the page is reloaded or the connection drops, choosing the same file again resumes from what already arrived (for 12 hours).
+- Upload from your phone: "Send from your phone" on the upload page shows a QR code. Scan it and your phone can send photos and videos to your account for 30 minutes without signing in; they arrive private for you to finish.
+- Drop files on any page, or paste a picture, and the upload page opens with them already chosen.
+- Choose a whole folder to upload: every picture and video in it is queued, and each file's folder becomes its subcategory.
+- Saved upload details: save a category, tags, visibility and options as a named set and use it again on any device. "Use these details for all files" copies them across a whole batch.
+- Trim and turn before posting: set a start and end for a video (or take them from the preview) and turn videos or pictures a quarter turn, all without re-encoding videos.
+- A slider under the video preview to pick the exact frame for the thumbnail.
+- The upload page shows how much room your files will take before you send them, and a Recent uploads list with Retry for ones that failed on the server (no need to send the file again).
+- Before uploading, Nyxframe checks whether you already posted that exact file and asks first.
+- A notification when an upload that took a while to process is ready.
+- Playlists and channels: Preview before following shows how many videos would come in, how long they run, what the filters leave out and why, and the first few.
+- Playlists: new filters for a minimum number of views and a "published on or after" date, plus "Skip re-uploads" (same title and length as one of your posts).
+- Playlists: choose the download quality (up to 1080p, 720p or 480p) and whether big videos may be shrunk later.
+- Playlists: choose what happens when a video leaves the playlist or YouTube: keep the post, keep it and tell you, or make it private.
+- Playlists: a weekly summary notification instead of one per batch, if you prefer.
+- Playlists: follow Vimeo, Twitch and Dailymotion channels and playlists too.
+- Playlists: videos keep their YouTube chapters, and skip segments are ready from the first view.
+- Playlists: each one shows how healthy it is: the last error, a warning after several failed checks in a row, what most failed videos had in common, and how many left the source. You get a notification if checks keep failing.
 - [iOS] "Verify with Apple" on iOS 26 or later: confirm you're 18 or older with the age on your Apple Account instead of typing a birthdate. Nyxframe only learns whether you're 18+.
 - Videos saved from YouTube now use YouTube's own captions when it has them (written captions show without "(auto)"), and English captions for videos in other languages come along too. Captions are made once per video and kept for everyone.
 - Replace a picture post's image: in Edit post (Studio on the website, the edit sheet on iPhone) choose "Replace image" to swap in a better copy, like an upscaled version. Title, tags, likes, comments and links stay, and the new picture shows everywhere right away.
@@ -54,6 +72,10 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- New videos from followed YouTube channels arrive within minutes: Nyxframe now hears from YouTube when a channel posts, and checks feeds between full listings.
+- Playlist downloads speed up when the server is idle and slow down when it's busy or YouTube pushes back.
+- Pictures lose their location, camera details and time taken before they leave your device, unless you turn on "Keep camera info". Pictures already on Nyxframe are cleaned too.
+- Uploads send bigger pieces, more at a time, on fast connections, and every piece is checked so a damaged one is sent again instead of breaking the file.
 - If an age check from your Apple Account shows you're under 18, 18+ posts stay hidden and typing an older birthdate no longer unlocks them.
 - The site stays quicker while YouTube videos are being imported: imports and other background work now use only the server's spare time, wait while it is busy, and download more steadily.
 - [tvOS] When a video keeps stopping to load, the Apple TV steps down to a smaller quality by itself for that video (your chosen quality stays for the next one). A video stuck loading is reloaded at the same spot, and one stopped by a dropped network starts again by itself once you're back online.
@@ -84,6 +106,7 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- Playlist videos that are premieres or live streams now wait until they air instead of failing; ones that already failed this way are queued again.
 - Videos saved from YouTube get YouTube's captions even when YouTube asks the site to sign in first, instead of waiting for captions to be made from scratch.
 - Verifying your age for 18+ posts no longer fails with "Invalid birthdate".
 - The site stays up if the server's graphics chip freezes: video encoding now runs separately, stuck encodes are stopped, and encoding pauses and resumes by itself after a graphics driver fault while finished videos keep playing.

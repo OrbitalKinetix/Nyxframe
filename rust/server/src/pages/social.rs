@@ -118,7 +118,7 @@ pub async fn friends(req: Req) -> R<Reply> {
 // ---- notifications -------------------------------------------------------------------------------------
 pub(crate) fn notification_text(n: &Value) -> (String, String) {
     // The importer's own notices: the text says it all.
-    if n.s("kind").as_deref() == Some("playlist_import") {
+    if matches!(n.s("kind").as_deref(), Some("playlist_import") | Some("upload_ready")) {
         let href = n.i("media_id").map(|m| format!("/media/{m}")).unwrap_or_else(|| "/upload/playlists".into());
         return (n.s("preview").unwrap_or_else(|| "Your playlist import has news.".into()), href);
     }

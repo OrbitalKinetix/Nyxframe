@@ -312,7 +312,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             .db
             .all(
                 "SELECT m.* FROM media_items m WHERE m.media_kind='video' AND m.deleted_at IS NULL AND m.youtube_video_id IS NOT NULL AND m.file_size > $1 \
-                 AND m.storage_path LIKE 'media/%' AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id) \
+                 AND m.storage_path LIKE 'media/%' AND NOT m.squeeze_opt_out AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id) \
                  AND NOT EXISTS (SELECT 1 FROM media_views v WHERE v.media_id=m.id AND v.created_at > now() - interval '3 hours') ORDER BY m.file_size DESC LIMIT 20",
                 &[SMALLEST_BYTES.into()],
             )

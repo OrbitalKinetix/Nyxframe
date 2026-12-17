@@ -1,0 +1,47 @@
+-- Upload + playlist upgrades (2026-12-17). The server also runs this at
+-- start (rust/server/src/upgrades.rs); apply by hand if its user can't ALTER.
+-- Uploads: drafts kept on the server (any device).
+CREATE TABLE IF NOT EXISTS upload_drafts (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  name TEXT NOT NULL DEFAULT 'Draft',
+  fields JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS upload_drafts_user_idx ON upload_drafts (user_id, updated_at DESC);
+
+-- Playlists: channel id (WebSub + RSS), cheap checks, removed videos, more
+-- filters, quality, health, weekly digest, other sites.
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS channel_id TEXT;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS rss_checked_at TIMESTAMPTZ;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS websub_until TIMESTAMPTZ;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS websub_secret TEXT;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS on_removed TEXT NOT NULL DEFAULT 'keep';
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS min_views BIGINT;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS published_after DATE;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS skip_reuploads BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS quality TEXT NOT NULL DEFAULT '1080';
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS squeeze BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS fail_streak INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS last_success_at TIMESTAMPTZ;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS alerted_at TIMESTAMPTZ;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS digest BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS digest_sent_at TIMESTAMPTZ;
+ALTER TABLE playlist_imports ADD COLUMN IF NOT EXISTS site TEXT NOT NULL DEFAULT 'youtube';
+ALTER TABLE playlist_import_items ADD COLUMN IF NOT EXISTS gone_at TIMESTAMPTZ;
+ALTER TABLE playlist_import_items ADD COLUMN IF NOT EXISTS view_count BIGINT;
+ALTER TABLE playlist_import_items ADD COLUMN IF NOT EXISTS upload_date DATE;
+ALTER TABLE playlist_import_items ADD COLUMN IF NOT EXISTS url TEXT;
+-- Other sites (Vimeo, Twitch, Dailymotion) are a third source kind.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='playlist_imports_source_kind' AND pg_get_constraintdef(oid) LIKE '%site%') THEN
+    ALTER TABLE playlist_imports DROP CONSTRAINT IF EXISTS playlist_imports_source_kind;
+    ALTER TABLE playlist_imports ADD CONSTRAINT playlist_imports_source_kind CHECK (source_kind IN ('playlist', 'channel', 'site'));
+  END IF;
+END $$;
+ALTER TABLE media_items ADD COLUMN IF NOT EXISTS squeeze_opt_out BOOLEAN NOT NULL DEFAULT false;
+-- Premieres / live streams that failed before they could be waited for: back in the queue.
+UPDATE playlist_import_items SET status='pending', attempts=0, error=NULL, retry_at=NULL
+  WHERE status='failed' AND (error ILIKE '%premieres in%' OR error ILIKE '%live event%');
+CREATE INDEX IF NOT EXISTS playlist_imports_channel_idx ON playlist_imports (channel_id) WHERE channel_id IS NOT NULL;

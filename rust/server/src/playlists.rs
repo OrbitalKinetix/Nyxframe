@@ -43,6 +43,21 @@ const SHORT_SECONDS: f64 = 60.0;
 const FORMAT: &str = "bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=1080]/bv*[height<=1080]+ba/b";
 /// Second pick when the 1080p file is over the upload limit.
 const FORMAT_720: &str = "bv*[vcodec^=avc1][height<=720]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=720]/bv*[height<=720]+ba/b";
+const FORMAT_480: &str = "bv*[vcodec^=avc1][height<=480]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=480]/bv*[height<=480]+ba/b";
+
+/// The format picks for a playlist's quality, best first (the next one is
+/// tried when a file is over the upload limit).
+fn formats_for(quality: &str, youtube: bool) -> Vec<String> {
+    if !youtube {
+        let h = quality.parse::<u32>().unwrap_or(1080);
+        return vec![format!("bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b")];
+    }
+    match quality {
+        "480" => vec![FORMAT_480.into()],
+        "720" => vec![FORMAT_720.into(), FORMAT_480.into()],
+        _ => vec![FORMAT.into(), FORMAT_720.into()],
+    }
+}
 /// yt-dlp's answer when YouTube hands back an empty piece of an HLS video:
 /// "Did not get any data blocks", then a crash on the missing
 /// `.part-FragN` file. Re-running resumes from the `.ytdl` state and
@@ -89,7 +104,7 @@ pub fn parse_source(input: &str) -> Option<Source> {
     let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
     let host = host.trim_start_matches("www.").trim_start_matches("m.");
     if !matches!(host, "youtube.com" | "music.youtube.com" | "youtu.be") {
-        return None;
+        return parse_site(t);
     }
     let after_host = &rest[rest.find('/').unwrap_or(rest.len())..];
     let path = after_host.split(['?', '#']).next().unwrap_or("");
@@ -106,6 +121,78 @@ pub fn parse_source(input: &str) -> Option<Source> {
         [kind @ ("c" | "user"), name, ..] if id_chars(name) => channel(format!("{kind}/{name}"), format!("{kind}/{name}")),
         _ => None,
     }
+}
+
+/// Sites besides YouTube whose channels and playlists can be followed
+/// (yt-dlp lists and downloads them). Only these: the link is fetched by
+/// the server, so it can't be pointed anywhere else.
+pub const SITES: &[(&str, &str)] = &[("vimeo.com", "vimeo"), ("twitch.tv", "twitch"), ("dailymotion.com", "dailymotion")];
+
+pub fn is_youtube_url(url: &str) -> bool {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    matches!(host.trim_start_matches("www.").trim_start_matches("m."), "youtube.com" | "music.youtube.com" | "youtu.be")
+}
+
+/// A channel / playlist / showcase link on one of `SITES`.
+pub fn parse_site(input: &str) -> Option<Source> {
+    let t = input.trim();
+    if t.len() > 300 || t.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let u = reqwest::Url::parse(t).ok().filter(|u| u.scheme() == "https" || u.scheme() == "http")?;
+    if u.port().is_some() || !u.username().is_empty() {
+        return None;
+    }
+    let host = u.host_str()?.to_lowercase();
+    let host = host.trim_start_matches("www.").trim_start_matches("m.");
+    let (_, site) = SITES.iter().find(|(h, _)| *h == host)?;
+    let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    // A single video isn't something to follow.
+    let single = match *site {
+        "vimeo" => segs.len() == 1 && segs[0].bytes().all(|b| b.is_ascii_digit()),
+        "twitch" => segs.first().is_some_and(|s| *s == "videos") || segs.get(1).is_some_and(|s| *s == "clip"),
+        "dailymotion" => segs.first().is_some_and(|s| *s == "video"),
+        _ => true,
+    };
+    if segs.is_empty() || single || !segs.iter().all(|s| id_chars(s)) {
+        return None;
+    }
+    let path = segs.join("/");
+    let url = match *site {
+        "twitch" => format!("https://www.twitch.tv/{}/videos?filter=archives&sort=time", segs[0]),
+        _ => format!("https://{host}/{path}"),
+    };
+    Some(Source { kind: "site", key: crate::util::cut(&format!("{site}:{path}"), 200), url })
+}
+
+/// A non-YouTube listing: ids are kept as "<site>:<id>" so they never
+/// collide with YouTube ids, and each entry keeps its page link.
+pub fn parse_site_listing(v: &Value) -> (Option<String>, Vec<Entry>) {
+    let site = v.s("extractor_key").or(v.s("extractor")).unwrap_or_else(|| "site".into()).to_lowercase();
+    let site: String = site.chars().filter(|c| c.is_ascii_alphanumeric()).take(20).collect();
+    let title = v.s("title").map(|t| nyxframe_forms::clean_title(&t)).filter(|t| !t.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    let entries = v["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let raw = e.s("id").filter(|i| !i.is_empty() && i.len() <= 64 && id_chars(i))?;
+            let url = e.s("url").or(e.s("webpage_url")).filter(|u| u.starts_with("https://") && parse_site(u).is_none() && SITES.iter().any(|(h, _)| u.contains(h)))?;
+            let id = format!("{site}:{raw}");
+            if !seen.insert(id.clone()) {
+                return None;
+            }
+            let title = e.s("title").map(|t| nyxframe_forms::clean_title(&t)).filter(|t| !t.is_empty());
+            let duration = e.get("duration").and_then(Value::as_f64).filter(|d| *d > 0.0);
+            let views = e.get("view_count").and_then(Value::as_i64);
+            let uploaded = ymd(&e["upload_date"]);
+            Some(Entry { id, title, unavailable: false, duration, short: false, views, uploaded, url: Some(url) })
+        })
+        .take(MAX_LISTED)
+        .collect();
+    (title, entries)
 }
 
 pub fn playlist_url(id: &str) -> String {
@@ -153,6 +240,26 @@ pub struct Entry {
     pub duration: Option<f64>,
     /// Listed as a Short (a /shorts/ link).
     pub short: bool,
+    /// Views and upload day, when the listing has them (filters).
+    pub views: Option<i64>,
+    pub uploaded: Option<String>,
+    /// The page to download, for sites other than YouTube.
+    pub url: Option<String>,
+}
+
+/// A listing: the playlist's title, its videos and the channel it belongs to.
+#[derive(Debug, Clone, Default)]
+pub struct Listing {
+    pub title: Option<String>,
+    pub entries: Vec<Entry>,
+    /// "UC…": for YouTube's push notices and feeds.
+    pub channel_id: Option<String>,
+}
+
+/// yt-dlp's "20261217" -> "2026-12-17".
+fn ymd(v: &Value) -> Option<String> {
+    let s = v.as_str()?;
+    (s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..]))
 }
 
 /// yt-dlp's flat playlist JSON: the playlist's title and its videos.
@@ -173,7 +280,9 @@ pub fn parse_listing(v: &Value) -> (Option<String>, Vec<Entry>) {
             let unavailable = title.as_deref().is_some_and(|t| matches!(t, "[Private video]" | "[Deleted video]" | "[Unavailable video]")) || e.s("availability").is_some_and(|a| a == "private" || a == "subscriber_only" || a == "premium_only");
             let duration = e.get("duration").and_then(Value::as_f64).filter(|d| *d > 0.0);
             let short = e.s("url").is_some_and(|u| u.contains("/shorts/"));
-            Some(Entry { id, title, unavailable, duration, short })
+            let views = e.get("view_count").and_then(Value::as_i64);
+            let uploaded = ymd(&e["upload_date"]).or_else(|| e.get("timestamp").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%Y-%m-%d").to_string()));
+            Some(Entry { id, title, unavailable, duration, short, views, uploaded, url: None })
         })
         .take(MAX_LISTED)
         .collect();
@@ -185,14 +294,19 @@ fn needs_account(e: &str) -> bool {
     crate::ytdlp::needs_account(e)
 }
 
-async fn list_source(url: &str) -> Result<(Option<String>, Vec<Entry>), String> {
+/// "UC…" ids only (24 characters).
+fn channel_id_of(v: &Value) -> Option<String> {
+    v.s("channel_id").filter(|c| c.len() == 24 && c.starts_with("UC") && id_chars(c))
+}
+
+async fn list_source(url: &str) -> Result<Listing, String> {
     match list_source_as(url, false).await {
         Err(e) if needs_account(&e) && has_cookies() => list_source_as(url, true).await.map_err(|_| e),
         r => r,
     }
 }
 
-async fn list_source_as(url: &str, signed_in: bool) -> Result<(Option<String>, Vec<Entry>), String> {
+async fn list_source_as(url: &str, signed_in: bool) -> Result<Listing, String> {
     let (mut c, cookies) = ytdlp(signed_in).await;
     c.args(["--flat-playlist", "--dump-single-json", "--playlist-end", &MAX_LISTED.to_string()]).arg(url);
     let out = match c.spawn() {
@@ -207,7 +321,8 @@ async fn list_source_as(url: &str, signed_in: bool) -> Result<(Option<String>, V
         return Err(ytdlp_error(&out.stderr));
     }
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| "YouTube sent something unexpected.".to_string())?;
-    Ok(parse_listing(&v))
+    let (title, entries) = if crate::playlists::is_youtube_url(url) { parse_listing(&v) } else { parse_site_listing(&v) };
+    Ok(Listing { title, entries, channel_id: channel_id_of(&v) })
 }
 
 // ---- filters and titles ------------------------------------------------------------------------------
@@ -222,6 +337,10 @@ pub struct Filters {
     pub include: Vec<String>,
     /// The title must contain none of these.
     pub exclude: Vec<String>,
+    /// At least this many views (when the listing says).
+    pub min_views: Option<i64>,
+    /// Uploaded on or after this day, "YYYY-MM-DD" (when the listing says).
+    pub published_after: Option<String>,
 }
 
 fn words(v: &Value) -> Vec<String> {
@@ -243,7 +362,33 @@ fn words(v: &Value) -> Vec<String> {
 impl Filters {
     pub fn of(row: &Value) -> Self {
         let secs = |k: &str| row.i(k).filter(|n| *n > 0);
-        Filters { min_seconds: secs("min_seconds"), max_seconds: secs("max_seconds"), skip_shorts: row["skip_shorts"].as_bool().unwrap_or(false), include: words(&row["include_words"]), exclude: words(&row["exclude_words"]) }
+        Filters {
+            min_seconds: secs("min_seconds"),
+            max_seconds: secs("max_seconds"),
+            skip_shorts: row["skip_shorts"].as_bool().unwrap_or(false),
+            include: words(&row["include_words"]),
+            exclude: words(&row["exclude_words"]),
+            min_views: row.i("min_views").filter(|n| *n > 0),
+            published_after: row.s("published_after").map(|d| d.chars().take(10).collect()).filter(|d: &String| valid_day(d)),
+        }
+    }
+
+    /// `reason` plus the views and upload-day filters (unknown values pass).
+    pub fn reason_full(&self, title: &str, duration: Option<f64>, short: bool, views: Option<i64>, uploaded: Option<&str>) -> Option<String> {
+        if let Some(r) = self.reason(title, duration, short) {
+            return Some(r);
+        }
+        if let (Some(min), Some(v)) = (self.min_views, views) {
+            if v < min {
+                return Some(format!("{FILTERED}fewer than {min} views"));
+            }
+        }
+        if let (Some(after), Some(day)) = (self.published_after.as_deref(), uploaded) {
+            if day < after {
+                return Some(format!("{FILTERED}uploaded before {after}"));
+            }
+        }
+        None
     }
 
     /// Why a video is left out, or None when it's imported. Unknown
@@ -271,6 +416,12 @@ impl Filters {
         }
         None
     }
+}
+
+/// "YYYY-MM-DD" with plausible numbers.
+pub fn valid_day(d: &str) -> bool {
+    let b = d.as_bytes();
+    d.len() == 10 && b[4] == b'-' && b[7] == b'-' && d.chars().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) && (1..=12).contains(&d[5..7].parse::<u32>().unwrap_or(0)) && (1..=31).contains(&d[8..10].parse::<u32>().unwrap_or(0))
 }
 
 fn fmt_len(secs: i64) -> String {
@@ -325,7 +476,7 @@ async fn store_listing(app: &AppRef, id: i64, title: Option<String>, entries: &[
             }
             continue;
         }
-        let filtered = filters.reason(e.title.as_deref().unwrap_or(""), e.duration, e.short);
+        let filtered = filters.reason_full(e.title.as_deref().unwrap_or(""), e.duration, e.short, e.views, e.uploaded.as_deref());
         let (status, error): (&str, Option<String>) = if e.unavailable {
             ("skipped", Some("This video is private or was removed.".into()))
         } else if skip_existing {
@@ -337,8 +488,20 @@ async fn store_listing(app: &AppRef, id: i64, title: Option<String>, entries: &[
             ("pending", None)
         };
         stmts.push((
-            "INSERT INTO playlist_import_items (import_id, video_id, title, position, status, error, duration) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
-            vec![id.into(), e.id.as_str().into(), e.title.clone().into(), (pos as i64).into(), status.into(), error.into(), e.duration.map(P::Float).unwrap_or(P::Null)],
+            "INSERT INTO playlist_import_items (import_id, video_id, title, position, status, error, duration, view_count, upload_date, url) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::text::date,$10) ON CONFLICT DO NOTHING",
+            vec![
+                id.into(),
+                e.id.as_str().into(),
+                e.title.clone().into(),
+                (pos as i64).into(),
+                status.into(),
+                error.into(),
+                e.duration.map(P::Float).unwrap_or(P::Null),
+                e.views.into(),
+                e.uploaded.clone().into(),
+                e.url.clone().into(),
+            ],
         ));
     }
     for chunk in stmts.chunks(200) {
@@ -354,22 +517,177 @@ async fn sync(app: &AppRef, row: &Value) -> Result<usize, String> {
     let url = row.s("url").unwrap_or_default();
     let skip_existing = row.get("last_checked_at").is_none() && row["import_existing"].as_bool() == Some(false);
     match list_source(&url).await {
-        Ok((title, entries)) => store_listing(app, id, title, &entries, skip_existing, &Filters::of(row)).await,
+        Ok(l) => {
+            if let Some(c) = &l.channel_id {
+                let _ = app.db.exec("UPDATE playlist_imports SET channel_id=$2 WHERE id=$1 AND channel_id IS DISTINCT FROM $2", &[id.into(), c.as_str().into()]).await;
+            }
+            let added = store_listing(app, id, l.title, &l.entries, skip_existing, &Filters::of(row)).await;
+            if added.is_ok() {
+                let _ = app.db.exec("UPDATE playlist_imports SET fail_streak=0, last_success_at=now() WHERE id=$1", &[id.into()]).await;
+                mark_removed(app, row, &l.entries).await;
+            }
+            added
+        }
         Err(e) => {
-            let _ = app.db.exec("UPDATE playlist_imports SET last_checked_at=now(), last_error=$2, updated_at=now() WHERE id=$1", &[id.into(), e.as_str().into()]).await;
+            let _ = app.db.exec("UPDATE playlist_imports SET last_checked_at=now(), last_error=$2, fail_streak=fail_streak+1, updated_at=now() WHERE id=$1", &[id.into(), e.as_str().into()]).await;
+            health_alert(app, row, &e).await;
             Err(e)
         }
     }
 }
 
+/// Videos this playlist posted that left it (or YouTube): marked gone, and
+/// the playlist's `on_removed` choice applied: keep the post, hide it
+/// (private), or flag it to the importer. A listing that suddenly misses
+/// more than half of the posted videos is taken as a bad listing, not a
+/// mass removal. Videos that come back lose the mark.
+async fn mark_removed(app: &AppRef, row: &Value, entries: &[Entry]) {
+    let id = row.i("id").unwrap_or(0);
+    if entries.is_empty() || entries.len() >= MAX_LISTED {
+        return;
+    }
+    let listed: std::collections::HashSet<&str> = entries.iter().filter(|e| !e.unavailable).map(|e| e.id.as_str()).collect();
+    // Only posts this playlist made (not "already on your channel" matches).
+    let done = app.db.all("SELECT video_id, media_id, gone_at FROM playlist_import_items WHERE import_id=$1 AND status='done' AND media_id IS NOT NULL AND error IS NULL", &[id.into()]).await;
+    let back: Vec<String> = done.iter().filter(|r| r.get("gone_at").is_some_and(|g| !g.is_null()) && r.s("video_id").is_some_and(|v| listed.contains(v.as_str()))).filter_map(|r| r.s("video_id")).collect();
+    if !back.is_empty() {
+        let _ = app.db.exec("UPDATE playlist_import_items SET gone_at=NULL WHERE import_id=$1 AND video_id = ANY($2)", &[id.into(), P::TextArray(back)]).await;
+    }
+    let gone: Vec<(String, i64)> = done
+        .iter()
+        .filter(|r| r.get("gone_at").is_none_or(Value::is_null) && r.s("video_id").is_some_and(|v| !listed.contains(v.as_str())))
+        .filter_map(|r| Some((r.s("video_id")?, r.i("media_id")?)))
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
+    if gone.len() > 3 && gone.len() * 2 > done.len() {
+        println!("[nyxframe] playlist {id}: {} of {} posted videos missing from the listing; not treating it as removals", gone.len(), done.len());
+        return;
+    }
+    let vids: Vec<String> = gone.iter().map(|g| g.0.clone()).collect();
+    let _ = app.db.exec("UPDATE playlist_import_items SET gone_at=now() WHERE import_id=$1 AND video_id = ANY($2)", &[id.into(), P::TextArray(vids)]).await;
+    let owner = row.i("user_id").unwrap_or(0);
+    let media: Vec<i64> = gone.iter().map(|g| g.1).collect();
+    match row.s("on_removed").as_deref() {
+        Some("hide") => {
+            let _ = app.db.exec("UPDATE media_items SET visibility='private', updated_at=now() WHERE id = ANY($1) AND user_id=$2 AND deleted_at IS NULL", &[P::IntArray(media.clone()), owner.into()]).await;
+            app.db.clear_cached();
+        }
+        Some("flag") => {}
+        _ => return,
+    }
+    let title = row.s("title").unwrap_or_else(|| "YouTube playlist".into());
+    let n = gone.len();
+    let what = if row.s("on_removed").as_deref() == Some("hide") { "made private" } else { "still up on Nyxframe" };
+    let text = format!("{title}: {n} video{} left the playlist or YouTube ({what})", if n == 1 { "" } else { "s" });
+    crate::routes::notify::create(app, owner, None, "playlist_import", media.first().copied(), Some(&text)).await;
+}
+
+/// Three failed listings in a row: the importer hears about it (once a day at most).
+async fn health_alert(app: &AppRef, row: &Value, e: &str) {
+    let streak = row.i("fail_streak").unwrap_or(0) + 1;
+    if streak < 3 {
+        return;
+    }
+    let id = row.i("id").unwrap_or(0);
+    let sent = app
+        .db
+        .exec("UPDATE playlist_imports SET alerted_at=now() WHERE id=$1 AND (alerted_at IS NULL OR alerted_at < now() - interval '1 day')", &[id.into()])
+        .await
+        .unwrap_or(0);
+    if sent == 0 {
+        return;
+    }
+    let title = row.s("title").unwrap_or_else(|| "A playlist".into());
+    let text = format!("{title} couldn't be checked {streak} times in a row: {}", crate::util::cut(e, 160));
+    crate::routes::notify::create(app, row.i("user_id").unwrap_or(0), None, "playlist_import", None, Some(&text)).await;
+}
+
+/// How many videos to download this pass: more when the machine is idle,
+/// fewer when it's busy, one at a time while YouTube is pushing back (bot
+/// checks, 429s in the last hour), none while the drives are nearly full.
+async fn per_pass(app: &AppRef) -> i64 {
+    if !crate::storage::upload_room(20 * 1024 * 1024 * 1024) {
+        return 0;
+    }
+    let base = match crate::jobs::load_per_cpu() {
+        Some(l) if l < 0.35 => 6,
+        Some(l) if l < 0.7 => DOWNLOADS_PER_PASS,
+        Some(_) => 2,
+        None => DOWNLOADS_PER_PASS,
+    };
+    let pushback = app
+        .db
+        .opt(
+            "SELECT COUNT(*) AS n FROM playlist_import_items WHERE updated_at > now() - interval '1 hour' AND error IS NOT NULL \
+             AND (error ILIKE '%not a bot%' OR error ILIKE '%429%' OR error ILIKE '%too many requests%' OR error ILIKE '%rate-limit%')",
+            &[],
+        )
+        .await
+        .and_then(|r| r.i("n"))
+        .unwrap_or(0);
+    if pushback >= 3 { 1 } else { base }
+}
+
+/// YouTube's feed of a channel's newest videos or a playlist's first ones:
+/// a cheap look (no yt-dlp) between full listings.
+fn feed_url(row: &Value) -> Option<String> {
+    match row.s("source_kind").as_deref() {
+        Some("channel") => row.s("channel_id").map(|c| format!("https://www.youtube.com/feeds/videos.xml?channel_id={c}")),
+        Some("playlist") => row.s("playlist_id").filter(|k| id_chars(k)).map(|k| format!("https://www.youtube.com/feeds/videos.xml?playlist_id={k}")),
+        _ => None,
+    }
+}
+
+/// The video ids in a YouTube Atom feed (also WebSub notices).
+pub fn feed_ids(xml: &str) -> Vec<String> {
+    xml.split("<yt:videoId>").skip(1).filter_map(|p| p.split("</yt:videoId>").next()).map(str::trim).filter(|i| i.len() == 11 && id_chars(i)).map(str::to_string).collect()
+}
+
+/// Cheap checks: playlists not due for a listing whose feed shows a video
+/// they haven't seen get listed now. Returns how many were listed.
+async fn feed_checks(app: &AppRef) -> usize {
+    let rows = app
+        .db
+        .all(
+            &format!(
+                "SELECT * FROM playlist_imports WHERE {ACTIVE} AND source_kind IN ('channel','playlist') AND last_checked_at IS NOT NULL AND check_every_minutes > 15 \
+                 AND last_checked_at >= now() - make_interval(mins => check_every_minutes) AND (rss_checked_at IS NULL OR rss_checked_at < now() - interval '10 minutes') \
+                 ORDER BY rss_checked_at NULLS FIRST LIMIT 10"
+            ),
+            &[],
+        )
+        .await;
+    let mut listed = 0;
+    for row in rows {
+        let id = row.i("id").unwrap_or(0);
+        let _ = app.db.exec("UPDATE playlist_imports SET rss_checked_at=now() WHERE id=$1", &[id.into()]).await;
+        let Some(url) = feed_url(&row) else { continue };
+        let Ok(resp) = app.http.get(&url).timeout(Duration::from_secs(10)).send().await else { continue };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let ids = feed_ids(&resp.text().await.unwrap_or_default());
+        if ids.is_empty() {
+            continue;
+        }
+        let known = app.db.opt("SELECT COUNT(*) AS n FROM playlist_import_items WHERE import_id=$1 AND video_id = ANY($2)", &[id.into(), P::TextArray(ids.clone())]).await.and_then(|r| r.i("n")).unwrap_or(0);
+        if (known as usize) < ids.len() && sync(app, &row).await.is_ok() {
+            listed += 1;
+        }
+    }
+    listed
+}
+
 /// After the filters change: queued videos they now leave out are skipped,
 /// and videos they skipped before that now pass go back in the queue.
 async fn refilter(app: &AppRef, id: i64, filters: &Filters) {
-    let rows = app.db.all("SELECT video_id, title, duration, status, error FROM playlist_import_items WHERE import_id=$1 AND (status='pending' OR (status='skipped' AND error LIKE 'Filtered:%'))", &[id.into()]).await;
+    let rows = app.db.all("SELECT video_id, title, duration, status, error, view_count, upload_date::text AS upload_date FROM playlist_import_items WHERE import_id=$1 AND (status='pending' OR (status='skipped' AND error LIKE 'Filtered:%'))", &[id.into()]).await;
     let mut stmts: Vec<(&str, Vec<P>)> = Vec::new();
     for r in rows {
         let vid = r.s("video_id").unwrap_or_default();
-        let reason = filters.reason(&r.s("title").unwrap_or_default(), r.get("duration").and_then(Value::as_f64), false);
+        let reason = filters.reason_full(&r.s("title").unwrap_or_default(), r.get("duration").and_then(Value::as_f64), false, r.i("view_count"), r.s("upload_date").as_deref());
         match (r.s("status").as_deref(), reason) {
             (Some("pending"), Some(why)) => stmts.push(("UPDATE playlist_import_items SET status='skipped', error=$3, updated_at=now() WHERE import_id=$1 AND video_id=$2", vec![id.into(), vid.into(), why.into()])),
             (Some("skipped"), None) => stmts.push(("UPDATE playlist_import_items SET status='pending', error=NULL, attempts=0, retry_at=NULL, updated_at=now() WHERE import_id=$1 AND video_id=$2", vec![id.into(), vid.into()])),
@@ -431,6 +749,8 @@ struct Downloaded {
     /// The video's own keywords and channel name (for automatic tags).
     tags: Vec<String>,
     channel: Option<String>,
+    /// The video's own chapters, `[{start, title}]` (yt-dlp `chapters`).
+    chapters: Vec<Value>,
 }
 
 /// YouTube's answer to a signed-out request for an age-restricted video.
@@ -442,22 +762,26 @@ fn age_gated(e: &str) -> bool {
 /// Download a video into `dir`. Signed in, yt-dlp reports age_limit 0 even
 /// for age-restricted videos (checked 2026-11-12), so the signed-out
 /// attempt's "confirm your age" answer is what marks a video 18+.
-async fn download(dir: &str, import_id: i64, video_id: &str, max_bytes: i64) -> Result<Downloaded, String> {
-    match download_fmt(dir, import_id, video_id, max_bytes, FORMAT).await {
-        // Over the limit at 1080p: 720p usually fits.
-        Err(e) if too_large(&e) => {
-            println!("[nyxframe] playlist {import_id} video {video_id}: {e}; trying 720p");
-            download_fmt(dir, import_id, video_id, max_bytes, FORMAT_720).await
+async fn download(dir: &str, import_id: i64, video_id: &str, target: &str, max_bytes: i64, quality: &str) -> Result<Downloaded, String> {
+    let youtube = !video_id.contains(':');
+    let picks = formats_for(quality, youtube);
+    let mut last = Err("No format to download.".to_string());
+    for (i, f) in picks.iter().enumerate() {
+        last = download_fmt(dir, import_id, video_id, target, max_bytes, f, youtube).await;
+        match &last {
+            // Over the limit: the next, smaller pick usually fits.
+            Err(e) if too_large(e) && i + 1 < picks.len() => println!("[nyxframe] playlist {import_id} video {video_id}: {e}; trying a smaller size"),
+            _ => break,
         }
-        r => r,
     }
+    last
 }
 
-async fn download_fmt(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, format: &str) -> Result<Downloaded, String> {
-    match download_as(dir, import_id, video_id, max_bytes, false, format).await {
-        Err(e) if !too_large(&e) && !fragment_error(&e) && needs_account(&e) && has_cookies() => {
+async fn download_fmt(dir: &str, import_id: i64, video_id: &str, target: &str, max_bytes: i64, format: &str, youtube: bool) -> Result<Downloaded, String> {
+    match download_as(dir, import_id, video_id, target, max_bytes, false, format).await {
+        Err(e) if youtube && !too_large(&e) && !fragment_error(&e) && needs_account(&e) && has_cookies() => {
             let gated = age_gated(&e);
-            let r = download_as(dir, import_id, video_id, max_bytes, true, format).await;
+            let r = download_as(dir, import_id, video_id, target, max_bytes, true, format).await;
             // Admin > YouTube shows when the cookies stop working.
             match &r {
                 Ok(_) => crate::ytdlp::cookie_worked(),
@@ -475,7 +799,16 @@ async fn download_fmt(dir: &str, import_id: i64, video_id: &str, max_bytes: i64,
 /// format would corrupt it). Every tag keeps the `pl<import>_<video>.`
 /// prefix that `remove_leftovers` matches.
 fn variant_tag(signed_in: bool, format: &str) -> String {
-    format!("{}{}", if format == FORMAT_720 { "720." } else { "" }, if signed_in { "si." } else { "" })
+    let size = if format == FORMAT_720 {
+        "720."
+    } else if format == FORMAT_480 {
+        "480."
+    } else if format == FORMAT {
+        ""
+    } else {
+        "site."
+    };
+    format!("{size}{}", if signed_in { "si." } else { "" })
 }
 
 /// The error `download_as` gives for a file over the limit.
@@ -495,10 +828,10 @@ fn gb(n: i64) -> String {
 
 /// One yt-dlp run, plus up to `RESUMES` re-runs that pick up a download
 /// a lost HLS piece stopped.
-async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool, format: &str) -> Result<Downloaded, String> {
+async fn download_as(dir: &str, import_id: i64, video_id: &str, target: &str, max_bytes: i64, signed_in: bool, format: &str) -> Result<Downloaded, String> {
     let mut tries = 0;
     loop {
-        match download_once(dir, import_id, video_id, max_bytes, signed_in, format).await {
+        match download_once(dir, import_id, video_id, target, max_bytes, signed_in, format).await {
             Err(e) if fragment_error(&e) && tries < RESUMES => {
                 tries += 1;
                 println!("[nyxframe] playlist {import_id} video {video_id}: {e} (resuming, {tries}/{RESUMES})");
@@ -508,7 +841,9 @@ async fn download_as(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, 
     }
 }
 
-async fn download_once(dir: &str, import_id: i64, video_id: &str, max_bytes: i64, signed_in: bool, format: &str) -> Result<Downloaded, String> {
+async fn download_once(dir: &str, import_id: i64, video_id: &str, target: &str, max_bytes: i64, signed_in: bool, format: &str) -> Result<Downloaded, String> {
+    // File names: "vimeo:123" -> "vimeo_123".
+    let file_id: String = video_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     let _ = tokio::fs::create_dir_all(dir).await;
     let (mut c, cookies) = ytdlp(signed_in).await;
     if signed_in {
@@ -526,10 +861,11 @@ async fn download_once(dir: &str, import_id: i64, video_id: &str, max_bytes: i64
     c.args(["--no-playlist", "--no-simulate", "--continue", "--retries", "3", "--fragment-retries", "10", "--concurrent-fragments", "1", "-f", format, "--merge-output-format", "mp4", "--max-filesize"])
         .arg(max_bytes.to_string())
         .arg("-o")
-        .arg(format!("{dir}/pl{import_id}_{video_id}.{}%(ext)s", variant_tag(signed_in, format)))
+        .arg(format!("{dir}/pl{import_id}_{file_id}.{}%(ext)s", variant_tag(signed_in, format)))
         .args(["--print", "before_dl:nyxsize=%(filesize,filesize_approx)s", "--print", "after_move:nyxpath=%(filepath)s", "--print", "after_move:nyxage=%(age_limit)s", "--print", "after_move:nyxtitle=%(title)s", "--print", "after_move:nyxtags=%(tags)j", "--print", "after_move:nyxchannel=%(channel)s"])
+        .args(["--print", "after_move:nyxchapters=%(chapters)j"])
         .arg("--")
-        .arg(video_id);
+        .arg(target);
     let out = match c.spawn() {
         Ok(child) => tokio::time::timeout(Duration::from_secs(3600), child.wait_with_output()).await,
         Err(e) => Ok(Err(e)),
@@ -553,8 +889,15 @@ fn parse_output(text: &str, max_bytes: i64) -> Result<Downloaded, String> {
     let title = field("nyxtitle=").map(nyxframe_forms::clean_title).filter(|t| !t.is_empty());
     let tags: Vec<String> = field("nyxtags=").and_then(|t| serde_json::from_str::<Vec<String>>(t).ok()).unwrap_or_default().into_iter().take(80).map(|t| crate::util::cut(t.trim(), 80)).filter(|t| !t.is_empty()).collect();
     let channel = field("nyxchannel=").map(|c| crate::util::cut(c, 120)).filter(|c| !c.is_empty());
+    let chapters: Vec<Value> = field("nyxchapters=")
+        .and_then(|t| serde_json::from_str::<Vec<Value>>(t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| Some(json!({ "start": c.get("start_time")?.as_f64()?, "title": crate::util::cut(c.get("title")?.as_str()?.trim(), 120) })))
+        .take(100)
+        .collect();
     match (path, size) {
-        (Some(path), _) => Ok(Downloaded { path, title, adult, tags, channel }),
+        (Some(path), _) => Ok(Downloaded { path, title, adult, tags, channel, chapters }),
         // --max-filesize skips without an error.
         (None, Some(n)) if n > max_bytes => Err(format!("The video is {}, larger than the upload limit ({}).", gb(n), gb(max_bytes))),
         (None, _) => Err("The download came back empty.".into()),
@@ -564,7 +907,38 @@ fn parse_output(text: &str, max_bytes: i64) -> Result<Downloaded, String> {
 /// Errors that won't fix themselves by trying again later.
 fn permanent(e: &str) -> bool {
     let l = e.to_lowercase();
-    ["private video", "video unavailable", "has been removed", "members-only", "join this channel", "copyright", "larger than the upload limit", "not available in your country", "premieres in", "this live event"].iter().any(|k| l.contains(k))
+    ["private video", "video unavailable", "has been removed", "members-only", "join this channel", "copyright", "larger than the upload limit", "not available in your country"].iter().any(|k| l.contains(k))
+}
+
+/// A premiere or live stream that can't be downloaded yet: minutes to wait
+/// before trying again (the time YouTube gives, plus half an hour for the
+/// recording to be processed), or None for any other error. Waiting never
+/// uses up one of the video's tries.
+pub fn waiting_for_air(e: &str) -> Option<i64> {
+    let l = e.to_lowercase();
+    let upcoming = l.contains("premieres in") || l.contains("live event will begin in") || l.contains("this live event will begin");
+    if upcoming {
+        // "Premieres in 3 hours" / "in 25 minutes" / "in 2 days".
+        let after = l.split(" in ").last().unwrap_or("");
+        let mut words = after.split_whitespace();
+        let n: f64 = words.next().and_then(|w| w.parse().ok()).unwrap_or(1.0);
+        let unit = words.next().unwrap_or("hours");
+        let mins = if unit.starts_with("min") {
+            n
+        } else if unit.starts_with("day") {
+            n * 1440.0
+        } else if unit.starts_with("sec") {
+            1.0
+        } else {
+            n * 60.0
+        };
+        return Some((mins as i64 + 30).clamp(30, 14 * 1440));
+    }
+    // Live now, or just ended and still being processed into a video.
+    if l.contains("is live") || l.contains("live event") || l.contains("is_live") || l.contains("is being processed") || l.contains("post-live") {
+        return Some(120);
+    }
+    None
 }
 
 /// The upload form for one video, from the playlist's settings (`row` is
@@ -657,7 +1031,7 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     let (import_id, vid) = (item.i("import_id").unwrap_or(0), item.s("video_id").unwrap_or_default());
     let user_id = p.i("user_id").unwrap_or(0);
     // The filters may have changed since it was queued.
-    if let Some(why) = Filters::of(&p).reason(&item.s("title").unwrap_or_default(), item.get("duration").and_then(Value::as_f64), false) {
+    if let Some(why) = Filters::of(&p).reason_full(&item.s("title").unwrap_or_default(), item.get("duration").and_then(Value::as_f64), false, item.i("view_count"), item.s("upload_date").as_deref()) {
         set_item(app, import_id, &vid, "skipped", None, Some(why), None).await;
         return Outcome::Other;
     }
@@ -673,13 +1047,17 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     let _ = app.db.exec("UPDATE playlist_import_items SET status='downloading', attempts=$3, updated_at=now() WHERE import_id=$1 AND video_id=$2", &[import_id.into(), vid.as_str().into(), attempts.into()]).await;
     let dir = downloads_dir(app);
     let t0 = std::time::Instant::now();
-    let Downloaded { path, title: yt_title, adult, tags: yt_tags, channel } = match download(&dir, import_id, &vid, app.settings.max_upload_bytes).await {
+    // YouTube videos download by id; other sites by their page link.
+    let target = item.s("url").filter(|u| u.starts_with("https://")).unwrap_or_else(|| vid.clone());
+    let quality = p.s("quality").unwrap_or_else(|| "1080".into());
+    let file_id: String = vid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let Downloaded { path, title: yt_title, adult, tags: yt_tags, channel, chapters } = match download(&dir, import_id, &vid, &target, app.settings.max_upload_bytes, &quality).await {
         Ok(d) => d,
         Err(e) => {
             let outcome = retry_or_fail(app, import_id, &vid, attempts, e).await;
             // A retry resumes the part file; a final failure drops it.
             if outcome == Outcome::Failed {
-                remove_leftovers(&dir, &format!("pl{import_id}_{vid}."), 0).await;
+                remove_leftovers(&dir, &format!("pl{import_id}_{file_id}."), 0).await;
             }
             return outcome;
         }
@@ -691,7 +1069,20 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
         return Outcome::Other;
     }
     let title = yt_title.or_else(|| item.s("title")).unwrap_or_else(|| format!("YouTube video {vid}"));
+    // A re-upload under another link: same length (to the second) and the
+    // same title as one of the importer's posts.
+    if p["skip_reuploads"].as_bool() != Some(false) {
+        if let Some(m) = reupload_of(app, user_id, &title, item.get("duration").and_then(Value::as_f64)).await {
+            let _ = tokio::fs::remove_file(&path).await;
+            set_item(app, import_id, &vid, "done", Some(m), Some("Already on your channel (same video under another link).".into()), None).await;
+            add_to_collection(app, &p, m).await;
+            return Outcome::Other;
+        }
+    }
     let mut form = form_for(&p, &title, &vid);
+    if target.starts_with("https://") {
+        form.insert("source_url".into(), target.clone());
+    }
     // For the automatic tags (autotag.rs): what YouTube says about the video
     // and the playlist it came from.
     form.insert("source_tags_json".into(), json!(yt_tags).to_string());
@@ -731,6 +1122,10 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
         set_item(app, import_id, &vid, "done", media_id, None, None).await;
         if let Some(m) = media_id {
             add_to_collection(app, &p, m).await;
+            ready_extras(app, m, &vid, chapters).await;
+            if p["squeeze"].as_bool() == Some(false) {
+                let _ = app.db.exec("UPDATE media_items SET squeeze_opt_out=true WHERE id=$1", &[m.into()]).await;
+            }
             return Outcome::Posted(m);
         }
         Outcome::Other
@@ -747,9 +1142,51 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     }
 }
 
+/// One of `user_id`'s videos with this title and length (±1 s), if any.
+async fn reupload_of(app: &AppRef, user_id: i64, title: &str, duration: Option<f64>) -> Option<i64> {
+    let d = duration.filter(|d| *d > 0.0)?;
+    let key = nyxframe_forms::name_key(title);
+    if key.len() < 4 {
+        return None;
+    }
+    app.db
+        .all(
+            "SELECT id, title FROM media_items WHERE user_id=$1 AND deleted_at IS NULL AND media_kind='video' AND duration_seconds BETWEEN $2 - 1 AND $2 + 1 LIMIT 20",
+            &[user_id.into(), P::Float(d)],
+        )
+        .await
+        .into_iter()
+        .find(|r| r.s("title").is_some_and(|t| nyxframe_forms::name_key(&t) == key))
+        .and_then(|r| r.i("id"))
+}
+
+/// Right after posting: the video's own chapters and its SponsorBlock
+/// segments, so the first viewer already has both.
+async fn ready_extras(app: &AppRef, media: i64, vid: &str, chapters: Vec<Value>) {
+    if chapters.len() > 1 {
+        let _ = app
+            .db
+            .exec("INSERT INTO media_chapters (media_id, chapters, source) VALUES ($1, $2, 'youtube') ON CONFLICT (media_id) DO NOTHING", &[media.into(), P::Json(Value::Array(chapters))])
+            .await;
+    }
+    if crate::watch::sponsor::valid_video_id(vid) {
+        let (db, vid) = (app.db.clone(), vid.to_string());
+        tokio::spawn(async move {
+            let _ = crate::watch::sponsor::refresh(&db, media, &vid).await;
+        });
+    }
+}
+
 /// After a failed try: back in the queue later (30 min, 1 h, 2 h ...) or,
 /// for errors that won't go away or after the last try, failed.
 async fn retry_or_fail(app: &AppRef, import_id: i64, vid: &str, attempts: i64, e: String) -> Outcome {
+    if let Some(mins) = waiting_for_air(&e) {
+        println!("[nyxframe] playlist {import_id} video {vid}: not out yet, trying again in {mins} min");
+        let _ = app.db.exec("UPDATE playlist_import_items SET attempts=GREATEST(attempts-1, 0) WHERE import_id=$1 AND video_id=$2", &[import_id.into(), vid.into()]).await;
+        let when = if mins >= 1440 { format!("{} days", mins / 1440) } else if mins >= 120 { format!("{} hours", mins / 60) } else { format!("{mins} minutes") };
+        set_item(app, import_id, vid, "pending", None, Some(format!("Not out yet (premiere or live stream): trying again in {when}.")), Some(mins)).await;
+        return Outcome::Other;
+    }
     let retry = !permanent(&e) && attempts < MAX_ATTEMPTS;
     println!("[nyxframe] playlist {import_id} video {vid}: {e}{}", if retry { " (will retry)" } else { "" });
     if retry {
@@ -845,16 +1282,18 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             Err(e) => println!("[nyxframe] playlist {} listing failed: {e}", row.i("id").unwrap_or(0)),
         }
     }
+    listed += feed_checks(&app).await;
+    let per = per_pass(&app).await;
     let items = app
         .db
         .all(
             &format!(
-                "SELECT i.import_id, i.video_id, i.title, i.attempts, i.duration, (i.created_at > p.created_at + interval '10 minutes') AS is_new, to_jsonb(p) AS p \
+                "SELECT i.import_id, i.video_id, i.title, i.attempts, i.duration, i.url, i.view_count, i.upload_date::text AS upload_date, (i.created_at > p.created_at + interval '10 minutes') AS is_new, to_jsonb(p) AS p \
                  FROM playlist_import_items i JOIN playlist_imports p ON p.id = i.import_id \
                  WHERE p.{ACTIVE} AND i.status='pending' AND (i.retry_at IS NULL OR i.retry_at <= now()) \
-                 ORDER BY i.priority DESC, i.attempts, i.created_at, CASE WHEN p.source_kind = 'channel' THEN -i.position ELSE i.position END LIMIT $1"
+                 ORDER BY i.priority DESC, (i.created_at > p.created_at + interval '10 minutes') DESC, i.attempts, i.created_at, CASE WHEN p.source_kind = 'channel' THEN -i.position ELSE i.position END LIMIT $1"
             ),
-            &[DOWNLOADS_PER_PASS.into()],
+            &[per.into()],
         )
         .await;
     // Per playlist: (posted, failed, last post, the playlist row).
@@ -876,7 +1315,8 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
         }
     }
     for (posted, failed, last, p) in notes.into_values() {
-        if p["notify_owner"].as_bool() == Some(false) {
+        // Off, or saved up for the weekly summary (digest).
+        if p["notify_owner"].as_bool() == Some(false) || p["digest"].as_bool() == Some(true) {
             continue;
         }
         if let Some(text) = notice_text(&p.s("title").unwrap_or_else(|| "YouTube playlist".into()), posted, failed) {
@@ -887,7 +1327,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
 }
 
 /// Start a pass now (after a playlist is added or "Check now").
-fn kick(app: &AppRef) {
+pub(crate) fn kick(app: &AppRef) {
     let a = app.clone();
     tokio::spawn(async move {
         let _ = sweep(a).await;
@@ -908,6 +1348,31 @@ struct Settings {
     title_remove: Vec<String>,
     add_to_collection: bool,
     notify_owner: bool,
+    /// When a posted video leaves the playlist or YouTube: keep | hide | flag.
+    on_removed: String,
+    /// Highest download quality: 1080 | 720 | 480.
+    quality: String,
+    /// Let the squeeze pass re-encode this playlist's videos smaller.
+    squeeze: bool,
+    /// Skip a video that's already posted under another link (same length and title).
+    skip_reuploads: bool,
+    /// One weekly summary instead of a notice per pass.
+    digest: bool,
+}
+
+pub const ON_REMOVED: &[&str] = &["keep", "hide", "flag"];
+pub const QUALITIES: &[&str] = &["1080", "720", "480"];
+
+/// The settings added 2026-12-17 (own UPDATE so the older statements stay as they were).
+async fn save_extras(app: &AppRef, id: i64, s: &Settings) {
+    let f = &s.filters;
+    let _ = app
+        .db
+        .exec(
+            "UPDATE playlist_imports SET on_removed=$2, quality=$3, squeeze=$4, skip_reuploads=$5, digest=$6, min_views=$7, published_after=$8::text::date WHERE id=$1",
+            &[id.into(), s.on_removed.as_str().into(), s.quality.as_str().into(), s.squeeze.into(), s.skip_reuploads.into(), s.digest.into(), f.min_views.into(), f.published_after.clone().into()],
+        )
+        .await;
 }
 
 fn names(v: Option<&Value>) -> Vec<String> {
@@ -947,7 +1412,14 @@ fn read_settings(req: &Req, prev: Option<&Value>) -> Result<Settings, Reply> {
         Value::String(s) => matches!(s.as_str(), "true" | "1" | "on" | "yes"),
         _ => d,
     };
-    let filters = Filters { min_seconds, max_seconds, skip_shorts: bool_of("skip_shorts", false), include: words(&pick("include_words")), exclude: words(&pick("exclude_words")) };
+    let min_views = num(&pick("min_views")).filter(|n| *n > 0);
+    let published_after = match pick("published_after") {
+        Value::String(d) if d.trim().is_empty() => None,
+        Value::String(d) if valid_day(d.trim()) => Some(d.trim().to_string()),
+        Value::String(_) => return Err(Reply::err(400, "\u{201c}Uploaded after\u{201d} must be a date (YYYY-MM-DD).")),
+        _ => None,
+    };
+    let filters = Filters { min_seconds, max_seconds, skip_shorts: bool_of("skip_shorts", false), include: words(&pick("include_words")), exclude: words(&pick("exclude_words")), min_views, published_after };
     Ok(Settings {
         categories,
         subcategories,
@@ -958,6 +1430,23 @@ fn read_settings(req: &Req, prev: Option<&Value>) -> Result<Settings, Reply> {
         title_remove: words(&pick("title_remove")),
         add_to_collection: bool_of("add_to_collection", false),
         notify_owner: bool_of("notify_owner", true),
+        on_removed: {
+            let v = vstr_or(&pick("on_removed"), "keep");
+            if !ON_REMOVED.contains(&v.as_str()) {
+                return Err(Reply::err(400, "When a video is removed: keep, hide or flag."));
+            }
+            v
+        },
+        quality: {
+            let v = vstr_or(&pick("quality"), "1080");
+            if !QUALITIES.contains(&v.as_str()) {
+                return Err(Reply::err(400, "Quality must be 1080, 720 or 480."));
+            }
+            v
+        },
+        squeeze: bool_of("squeeze", true),
+        skip_reuploads: bool_of("skip_reuploads", true),
+        digest: bool_of("digest", false),
     })
 }
 
@@ -990,7 +1479,17 @@ const SELECT: &str = "SELECT p.*, \
    (SELECT COUNT(*) FROM playlist_import_items i WHERE i.import_id=p.id AND i.status='done') AS done_count, \
    (SELECT COUNT(*) FROM playlist_import_items i WHERE i.import_id=p.id AND i.status IN ('pending','downloading')) AS pending_count, \
    (SELECT COUNT(*) FROM playlist_import_items i WHERE i.import_id=p.id AND i.status='failed') AS failed_count, \
-   (SELECT COUNT(*) FROM playlist_import_items i WHERE i.import_id=p.id AND i.status='skipped') AS skipped_count \
+   (SELECT COUNT(*) FROM playlist_import_items i WHERE i.import_id=p.id AND i.status='skipped') AS skipped_count, \
+   (SELECT COUNT(*) FROM playlist_import_items i WHERE i.import_id=p.id AND i.gone_at IS NOT NULL) AS gone_count, \
+   (SELECT MAX(i.updated_at) FROM playlist_import_items i WHERE i.import_id=p.id AND i.status='done') AS last_posted_at, \
+   (SELECT COALESCE(jsonb_object_agg(k, n), '{}'::jsonb) FROM (SELECT CASE \
+       WHEN i.error ILIKE '%not a bot%' OR i.error ILIKE '%429%' OR i.error ILIKE '%too many requests%' THEN 'youtube_pushback' \
+       WHEN i.error ILIKE '%sign in%' OR i.error ILIKE '%cookies%' OR i.error ILIKE '%age%' THEN 'needs_account' \
+       WHEN i.error ILIKE '%larger than the upload limit%' THEN 'too_large' \
+       WHEN i.error ILIKE '%private%' OR i.error ILIKE '%unavailable%' OR i.error ILIKE '%removed%' THEN 'unavailable' \
+       WHEN i.error ILIKE '%timed out%' OR i.error ILIKE '%took over%' THEN 'timeout' ELSE 'other' END AS k, COUNT(*) AS n \
+     FROM playlist_import_items i WHERE i.import_id=p.id AND i.status='failed' GROUP BY 1) r) AS failure_reasons, \
+   (CASE WHEN p.fail_streak >= 3 THEN 'failing' WHEN p.last_error IS NOT NULL THEN 'warning' ELSE 'ok' END) AS health \
  FROM playlist_imports p";
 
 async fn owned(req: &Req, user_id: i64) -> R<Value> {
@@ -1027,7 +1526,7 @@ pub async fn create(req: Req) -> R<Reply> {
     let u = uid(&user);
     let url = req.js("url").unwrap_or_default();
     let Some(src) = parse_source(&url) else {
-        return Err(Reply::err(400, "Paste a YouTube playlist link (it has \u{201c}list=\u{201d} in it) or a channel link (youtube.com/@name). Mixes aren't supported."));
+        return Err(Reply::err(400, "Paste a YouTube playlist link (it has \u{201c}list=\u{201d} in it) or a channel link (youtube.com/@name), or a Vimeo, Twitch or Dailymotion channel or playlist. Mixes aren't supported."));
     };
     let s = read_settings(&req, None)?;
     let count = req.app.db.opt("SELECT COUNT(*) AS n FROM playlist_imports WHERE user_id=$1 AND archived_at IS NULL", &[u.into()]).await.and_then(|r| r.i("n")).unwrap_or(0);
@@ -1050,7 +1549,11 @@ pub async fn create(req: Req) -> R<Reply> {
 }
 
 async fn add_playlist(app: AppRef, u: i64, src: Source, s: Settings, (is_adult, comments, downloads, import_existing): (bool, bool, bool, bool), restore: Option<i64>) -> R<Reply> {
-    let (title, entries) = list_source(&src.url).await.map_err(|e| Reply::err(400, format!("Couldn't read that {}: {e}", if src.kind == "channel" { "channel" } else { "playlist" })))?;
+    let listing = match take_preview(u, &src.url) {
+        Some(l) => l,
+        None => list_source(&src.url).await.map_err(|e| Reply::err(400, format!("Couldn't read that {}: {e}", if src.kind == "channel" { "channel" } else { "playlist" })))?,
+    };
+    let Listing { title, entries, channel_id } = listing;
     let f = &s.filters;
     let params: Vec<P> = vec![
         u.into(),
@@ -1102,6 +1605,11 @@ async fn add_playlist(app: AppRef, u: i64, src: Source, s: Settings, (is_adult, 
             .and_then(|r| r.i("id"))
             .ok_or_else(|| Reply::err(409, "You already import this playlist."))?,
     };
+    save_extras(&app, id, &s).await;
+    if let Some(c) = &channel_id {
+        let _ = app.db.exec("UPDATE playlist_imports SET channel_id=$2 WHERE id=$1", &[id.into(), c.as_str().into()]).await;
+        crate::websub::subscribe_soon(&app);
+    }
     // This listing is the first check: no second read of the playlist. A
     // restored one only queues what it hasn't seen.
     let queued = store_listing(&app, id, title.clone(), &entries, restore.is_none() && !import_existing, &s.filters).await.unwrap_or(0);
@@ -1118,7 +1626,10 @@ pub async fn update(req: Req) -> R<Reply> {
     let id = row.i("id").unwrap_or(0);
     let db = &req.app.db;
     let mut applied = 0usize;
-    let settings_keys = ["category_names", "subcategory_names", "tags", "visibility", "check_every_minutes", "min_seconds", "max_seconds", "skip_shorts", "include_words", "exclude_words", "title_remove", "add_to_collection", "notify_owner", "is_adult", "comments_enabled", "downloads_enabled"];
+    let settings_keys = [
+        "category_names", "subcategory_names", "tags", "visibility", "check_every_minutes", "min_seconds", "max_seconds", "skip_shorts", "include_words", "exclude_words", "title_remove",
+        "add_to_collection", "notify_owner", "is_adult", "comments_enabled", "downloads_enabled", "on_removed", "quality", "squeeze", "skip_reuploads", "digest", "min_views", "published_after",
+    ];
     if settings_keys.iter().any(|k| req.json.get(*k).is_some()) {
         let s = read_settings(&req, Some(&row))?;
         let f = &s.filters;
@@ -1129,8 +1640,8 @@ pub async fn update(req: Req) -> R<Reply> {
                 id.into(),
                 P::Json(json!(s.categories)),
                 P::Json(json!(s.subcategories)),
-                s.tags.into(),
-                s.visibility.into(),
+                s.tags.clone().into(),
+                s.visibility.clone().into(),
                 flag(&req, "is_adult", row["is_adult"].as_bool().unwrap_or(false)).into(),
                 flag(&req, "comments_enabled", row["comments_enabled"].as_bool().unwrap_or(true)).into(),
                 flag(&req, "downloads_enabled", row["downloads_enabled"].as_bool().unwrap_or(true)).into(),
@@ -1147,6 +1658,7 @@ pub async fn update(req: Req) -> R<Reply> {
         )
         .await
         .map_err(crate::media::query_failed)?;
+        save_extras(&req.app, id, &s).await;
         if *f != Filters::of(&row) {
             refilter(&req.app, id, f).await;
         }
@@ -1380,6 +1892,139 @@ pub async fn item_action(req: Req) -> R<Reply> {
     Ok(Reply::ok(json!({ "ok": true })))
 }
 
+// ---- preview ---------------------------------------------------------------------------------------
+
+/// Listings made by Preview, reused by the Save that usually follows
+/// (per user and link, 15 minutes).
+static PREVIEWS: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Listing)>>> = std::sync::LazyLock::new(Default::default);
+const PREVIEW_KEEP: Duration = Duration::from_secs(900);
+
+fn take_preview(user: i64, url: &str) -> Option<Listing> {
+    let mut m = PREVIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    m.retain(|_, (at, _)| at.elapsed() < PREVIEW_KEEP);
+    m.remove(&(user, url.to_string())).map(|(_, l)| l)
+}
+
+/// POST /api/playlists/preview {url, ...filters}: what following this link
+/// would do, before saving it: its title, how many videos, how long they
+/// run, how many the filters leave out (and why), the first few videos.
+pub async fn preview(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let u = uid(&user);
+    req.app.rate_check(&format!("playlist-preview:{u}"), 30, 3600).await?;
+    let url = req.js("url").unwrap_or_default();
+    let Some(src) = parse_source(&url) else {
+        return Err(Reply::err(400, "Paste a YouTube playlist or channel link, or a Vimeo, Twitch or Dailymotion channel or playlist."));
+    };
+    let cached = PREVIEWS.lock().unwrap_or_else(|e| e.into_inner()).get(&(u, src.url.clone())).filter(|(at, _)| at.elapsed() < PREVIEW_KEEP).map(|(_, l)| l.clone());
+    let listing = match cached {
+        Some(l) => l,
+        None => list_source(&src.url).await.map_err(|e| Reply::err(400, format!("Couldn't read that link: {e}")))?,
+    };
+    // Lenient: the filters as typed so far (bad values are ignored here).
+    let lenient = |k: &str| req.json.get(k).cloned().unwrap_or(Value::Null);
+    let secs = |k: &str| num(&lenient(k)).filter(|n| *n > 0);
+    let filters = Filters {
+        min_seconds: secs("min_seconds"),
+        max_seconds: secs("max_seconds"),
+        skip_shorts: lenient("skip_shorts").as_bool().unwrap_or(false),
+        include: words(&lenient("include_words")),
+        exclude: words(&lenient("exclude_words")),
+        min_views: secs("min_views"),
+        published_after: lenient("published_after").as_str().map(str::trim).filter(|d| valid_day(d)).map(str::to_string),
+    };
+    let mut reasons: HashMap<String, usize> = HashMap::new();
+    let (mut kept, mut seconds, mut unavailable) = (0usize, 0f64, 0usize);
+    for e in &listing.entries {
+        if e.unavailable {
+            unavailable += 1;
+            continue;
+        }
+        match filters.reason_full(e.title.as_deref().unwrap_or(""), e.duration, e.short, e.views, e.uploaded.as_deref()) {
+            Some(r) => *reasons.entry(r.trim_start_matches(FILTERED).to_string()).or_default() += 1,
+            None => {
+                kept += 1;
+                seconds += e.duration.unwrap_or(0.0);
+            }
+        }
+    }
+    let sample: Vec<Value> = listing
+        .entries
+        .iter()
+        .filter(|e| !e.unavailable)
+        .take(12)
+        .map(|e| {
+            let thumb = (!e.id.contains(':')).then(|| format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", e.id));
+            json!({ "id": e.id, "title": e.title, "duration": e.duration, "views": e.views, "uploaded": e.uploaded, "thumb": thumb })
+        })
+        .collect();
+    let following = req.app.db.opt("SELECT id, archived_at FROM playlist_imports WHERE user_id=$1 AND playlist_id=$2", &[u.into(), src.key.as_str().into()]).await;
+    let mut reasons: Vec<(String, usize)> = reasons.into_iter().collect();
+    reasons.sort_by(|a, b| b.1.cmp(&a.1));
+    let out = json!({
+        "title": listing.title, "kind": src.kind, "videos": listing.entries.len(), "unavailable": unavailable, "would_import": kept,
+        "total_seconds": seconds.round(), "filtered": reasons.iter().map(|(r, n)| json!({ "reason": r, "count": n })).collect::<Vec<_>>(),
+        "sample": sample, "following": following.as_ref().is_some_and(|f| f["archived_at"].is_null()), "saved_before": following.is_some(),
+        "truncated": listing.entries.len() >= MAX_LISTED,
+    });
+    {
+        let mut m = PREVIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        m.retain(|_, (at, _)| at.elapsed() < PREVIEW_KEEP);
+        if m.len() < 200 {
+            m.insert((u, src.url.clone()), (std::time::Instant::now(), listing));
+        }
+    }
+    Ok(Reply::ok(out))
+}
+
+// ---- weekly digest ----------------------------------------------------------------------------------
+
+/// Importers who chose the weekly summary get one notice a week for all
+/// their digest playlists: posted / failed / skipped, busiest first.
+pub async fn digest_sweep(app: AppRef) -> Option<Value> {
+    let users = app
+        .db
+        .all(&format!("SELECT DISTINCT user_id FROM playlist_imports WHERE {ACTIVE} AND digest AND (digest_sent_at IS NULL OR digest_sent_at < now() - interval '7 days')"), &[])
+        .await;
+    let mut sent = 0;
+    for u in users {
+        let user = u.i("user_id").unwrap_or(0);
+        let rows = app
+            .db
+            .all(
+                &format!(
+                    "SELECT p.id, p.title, COUNT(*) FILTER (WHERE i.status='done' AND i.error IS NULL) AS posted, COUNT(*) FILTER (WHERE i.status='failed') AS failed, \
+                     COUNT(*) FILTER (WHERE i.status='skipped') AS skipped, MAX(i.media_id) FILTER (WHERE i.status='done') AS last_media \
+                     FROM playlist_imports p LEFT JOIN playlist_import_items i ON i.import_id=p.id AND i.updated_at > COALESCE(p.digest_sent_at, now() - interval '7 days') \
+                     WHERE p.user_id=$1 AND p.{ACTIVE} AND p.digest GROUP BY p.id, p.title ORDER BY 3 DESC"
+                ),
+                &[user.into()],
+            )
+            .await;
+        let total = |k: &str| rows.iter().map(|r| r.i(k).unwrap_or(0)).sum::<i64>();
+        let (posted, failed, skipped) = (total("posted"), total("failed"), total("skipped"));
+        let _ = app.db.exec(&format!("UPDATE playlist_imports SET digest_sent_at=now() WHERE user_id=$1 AND {ACTIVE} AND digest"), &[user.into()]).await;
+        if posted + failed == 0 {
+            continue;
+        }
+        let top: Vec<String> = rows.iter().filter(|r| r.i("posted").unwrap_or(0) > 0).take(3).map(|r| format!("{} {}", r.s("title").unwrap_or_else(|| "Playlist".into()), r.i("posted").unwrap_or(0))).collect();
+        let mut text = format!("This week from your playlists: {posted} posted");
+        if failed > 0 {
+            text.push_str(&format!(", {failed} failed"));
+        }
+        if skipped > 0 {
+            text.push_str(&format!(", {skipped} skipped"));
+        }
+        if !top.is_empty() {
+            text.push_str(&format!(" ({})", top.join(", ")));
+        }
+        let last = rows.iter().filter_map(|r| r.i("last_media")).max();
+        crate::routes::notify::create(&app, user, None, "playlist_import", last, Some(&text)).await;
+        sent += 1;
+    }
+    (sent > 0).then(|| json!({ "digests": sent }))
+}
+
 /// GET /api/playlists/{id}/items: its videos (in progress first).
 pub async fn items(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
@@ -1403,6 +2048,16 @@ mod tests {
 
     fn key(s: &str) -> Option<(String, String)> {
         parse_source(s).map(|x| (x.kind.to_string(), x.key))
+    }
+
+    #[test]
+    fn premieres_wait() {
+        assert_eq!(waiting_for_air("ERROR: [youtube] abc: Premieres in 3 hours"), Some(210));
+        assert_eq!(waiting_for_air("Premieres in 25 minutes"), Some(55));
+        assert_eq!(waiting_for_air("This live event will begin in 2 days"), Some(2 * 1440 + 30));
+        assert_eq!(waiting_for_air("ERROR: abc: This live event has ended. It is being processed"), Some(120));
+        assert_eq!(waiting_for_air("Private video"), None);
+        assert!(!permanent("Premieres in 3 hours"));
     }
 
     #[test]
@@ -1446,7 +2101,7 @@ mod tests {
 
     #[test]
     fn filters_say_why() {
-        let f = Filters { min_seconds: Some(120), max_seconds: Some(3600), skip_shorts: true, include: vec!["Ep".into()], exclude: vec!["trailer".into()] };
+        let f = Filters { min_seconds: Some(120), max_seconds: Some(3600), skip_shorts: true, include: vec!["Ep".into()], exclude: vec!["trailer".into()], ..Default::default() };
         assert_eq!(f.reason("Ep 1", Some(890.0), false), None);
         assert_eq!(f.reason("Ep 1", None, false), None, "unknown length passes");
         assert!(f.reason("Ep 1", Some(45.0), false).unwrap().contains("a Short"));

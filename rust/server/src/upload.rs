@@ -375,6 +375,33 @@ pub async fn finalize(req: &Req, user: &Value, mut path: String, mut size: u64, 
     };
     let Some((mime, kind)) = crate::sniff::sniff_magic(&prefix) else { return err(400, "Unsupported or invalid file bytes.") };
     let Some(ext) = crate::sniff::safe_extension(filename, mime) else { return err(400, "Unsupported file extension.") };
+    // Pictures lose their private metadata (GPS position, camera serial,
+    // time taken) unless the uploader chose to keep it (metastrip.rs).
+    if kind == "image" && !form_bool(form.get("keep_metadata"), false) {
+        let (p, m) = (path.clone(), mime.to_string());
+        let stripped = crate::util::blocking(move || crate::metastrip::strip_file(&p, &m));
+        if let Some(n) = stripped {
+            size = n;
+            stage(Stage::Source(path.clone(), size));
+        }
+    }
+    // Trim / rotate chosen on the upload page.
+    let (trim_start, trim_end, rotate) = crate::upload_more::edits(form);
+    if kind == "video" && (trim_start.is_some() || trim_end.is_some() || rotate != 0) {
+        stage(Stage::Stage("editing"));
+        if let Some((p, s)) = crate::upload_more::edit_video(&app, &path, mime, trim_start, trim_end, rotate).await {
+            path = p;
+            size = s;
+            stage(Stage::Source(path.clone(), size));
+        }
+    }
+    if kind == "image" && rotate != 0 {
+        let p = path.clone();
+        if let Some(n) = crate::util::blocking(move || crate::upload_more::rotate_image(&p, rotate)) {
+            size = n;
+            stage(Stage::Source(path.clone(), size));
+        }
+    }
     if kind == "video" {
         stage(Stage::Stage("optimizing"));
         if let Some((p, s)) = faststart(&app, &path, mime).await {
@@ -904,6 +931,7 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
             app.telemetry.record("upload", Some("chunked"), Some("success"), Some(ms), Some(json!({ "bytes": size, "media_id": body["media"]["id"], "attempts": attempt })));
             job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
             persist(json!({ "status": "done", "stage": "done", "response": body, "attempts": attempt })).await;
+            after_upload(&app, &user, &body["media"], ms).await;
             break;
         }
         let detail = body.s("detail").unwrap_or_else(|| "Upload failed.".into());
@@ -919,8 +947,18 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
             }
         }
         if status < 500 || file_size(&temp) == 0 || attempt >= 3 {
-            job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
-            persist(json!({ "status": "error", "detail": detail, "attempts": attempt, "retrying": false })).await;
+            // A server-side failure keeps the file a day so "Retry" in the
+            // upload history can try again without sending it again.
+            let keep = status >= 500 && file_size(&temp) > 0;
+            let mut kept = None;
+            if keep {
+                let k = format!("{temp}.kept");
+                if tokio::fs::rename(&temp, &k).await.is_ok() {
+                    kept = Some(k);
+                }
+            }
+            let input = job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
+            persist(json!({ "status": "error", "detail": detail, "attempts": attempt, "retrying": false, "kept": kept, "kept_input": if kept.is_some() { input } else { None } })).await;
             break;
         }
         persist(json!({ "status": "error", "detail": detail, "attempts": attempt, "retrying": true })).await;
@@ -929,6 +967,21 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
     }
     let _ = tokio::fs::remove_file(&temp).await;
     ACTIVE_JOBS.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// A finished upload: captions start right away for videos (ahead of the
+/// backlog, so chapters follow soon after), and an upload that took over a
+/// minute to process tells its uploader it's ready (they've likely moved on).
+async fn after_upload(app: &AppRef, user: &Value, media: &Value, ms: i64) {
+    let Some(id) = media.i("id") else { return };
+    if media.s("media_kind").as_deref() == Some("video") {
+        crate::localai::want_captions(id);
+    }
+    if ms >= 60_000 {
+        let title = media.s("title").unwrap_or_else(|| "Your upload".into());
+        let text = format!("\u{201c}{}\u{201d} is ready.", cut(&title, 80));
+        crate::routes::notify::create(app, uid(user), None, "upload_ready", Some(id), Some(&text)).await;
+    }
 }
 
 /// Resume (or fail cleanly) jobs whose process restarted mid-finalize.
@@ -979,7 +1032,7 @@ pub async fn recover_jobs(app: &AppRef) {
     }
 }
 
-/// Delete abandoned sessions/staging files (sessions after 2h, leftovers after 24h).
+/// Delete abandoned sessions/staging files (sessions after 12 h idle, so a reloaded page can resume; leftovers after 24 h).
 pub async fn prune(app: &App) {
     let dir = staging_dir(app);
     let Ok(mut rd) = tokio::fs::read_dir(&dir).await else { return };
@@ -988,7 +1041,7 @@ pub async fn prune(app: &App) {
         let name = e.file_name().to_string_lossy().to_string();
         let Ok(age) = e.metadata().await.and_then(|m| m.modified()).map(|m| now.duration_since(m).unwrap_or_default().as_secs()) else { continue };
         let p = e.path();
-        if name.starts_with("_upload_sessions_") && name.ends_with(".part") && age > 2 * 3600 {
+        if name.starts_with("_upload_sessions_") && name.ends_with(".part") && age > 12 * 3600 {
             let _ = tokio::fs::remove_file(&p).await;
             let _ = tokio::fs::remove_file(format!("{}.log", p.to_string_lossy())).await;
             if let Some(sid) = name.strip_prefix("_upload_sessions_").and_then(|n| n.strip_suffix(".part")) {
@@ -997,6 +1050,9 @@ pub async fn prune(app: &App) {
         } else if age > 86400
             && (name.starts_with("_upload_direct_") && name.ends_with(".part")
                 || name.starts_with("faststart_")
+                || name.ends_with(".kept")
+                || name.ends_with(".edit")
+                || name.ends_with(".rot")
                 || name.contains(".tmp.")
                 || name.starts_with("_thumb_stage_")
                 || (name.starts_with("_upload_jobs_") || name.starts_with("_upload_sessions_")) && name.ends_with(".json"))
@@ -1221,6 +1277,13 @@ pub async fn chunk_append(req: Req) -> R<Reply> {
     if chunk.len() > MAX_CHUNK {
         return Err(Reply::err(413, "Chunk is too large."));
     }
+    // The client's SHA-256 of this chunk: a piece damaged on the way is
+    // refused (the client sends it again) instead of ending up in the file.
+    if let Some(want) = req.header("x-chunk-sha256").map(str::trim).filter(|h| !h.is_empty()) {
+        if !mf::sha256_bytes(chunk).eq_ignore_ascii_case(want) {
+            return Err(Reply::json(400, json!({ "detail": "A piece of the upload arrived damaged. Sending it again.", "retry": true, "checksum": false })));
+        }
+    }
     let temp = session.s("temp_path").unwrap_or_default();
     let total = session.i("total_size").unwrap_or(0);
     if let Some(off) = req.q("offset").and_then(|o| o.parse::<f64>().ok()) {
@@ -1316,6 +1379,125 @@ pub async fn chunk_finish(req: Req) -> R<Reply> {
         .unwrap_or_default();
     let filename = session.s("filename").unwrap_or_else(|| "upload".into());
     start_job(&req, &user, temp, total as u64, &filename, form).await
+}
+
+/// GET /api/media/upload/session/{session_id}: what arrived so far, for a
+/// page that was reloaded mid-upload: `{total_size, filename, ranges:[[offset,len]...], received}`.
+pub async fn session_status(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let nf = || Reply::err(404, "Upload session not found or expired.");
+    let sid = req.params.get("session_id").filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(nf)?.clone();
+    let session = read_json(&session_path(&req.app, &sid)).await.filter(|s| s.i("user_id") == Some(uid(&user))).ok_or_else(nf)?;
+    let temp = session.s("temp_path").unwrap_or_default();
+    if !mf::exists(&temp) {
+        return Err(nf());
+    }
+    let total = session.i("total_size").unwrap_or(0);
+    let ranges = match tokio::fs::read_to_string(format!("{temp}.log")).await {
+        Ok(log) => merge_ranges(log.lines().filter_map(|l| l.split_once(' ').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).collect()),
+        Err(_) => {
+            let r = session.i("received_bytes").unwrap_or(0);
+            if r > 0 { vec![(0, r)] } else { vec![] }
+        }
+    };
+    let received: i64 = ranges.iter().map(|r| r.1).sum();
+    Ok(Reply::ok(json!({ "session_id": sid, "total_size": total, "filename": session.s("filename"), "ranges": ranges.iter().map(|(o, l)| json!([o, l])).collect::<Vec<_>>(), "received": received })))
+}
+
+/// Sorted, overlapping/touching ranges joined.
+pub fn merge_ranges(mut r: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    r.retain(|x| x.1 > 0);
+    r.sort();
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for (o, l) in r {
+        match out.last_mut() {
+            Some(last) if o <= last.0 + last.1 => last.1 = last.1.max(o + l - last.0),
+            _ => out.push((o, l)),
+        }
+    }
+    out
+}
+
+/// POST /api/media/upload/precheck {sha256, size, kind}: is this exact file
+/// already up? `{own:[...], site:[...]}` (posts the viewer may see), before
+/// a single byte of it is sent.
+pub async fn precheck_hash(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    req.app.rate_check(&format!("precheck:{}", uid(&user)), 600, 3600).await?;
+    let sha = req.js("sha256").unwrap_or_default().to_lowercase();
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Reply::err(400, "sha256 must be 64 hex characters."));
+    }
+    let (own, site) = exact_duplicates(&req, uid(&user), &sha, None).await;
+    Ok(Reply::ok(json!({ "own": own, "site": site })))
+}
+
+/// GET /api/me/upload-quota -> `{used, quota, free_hint}` (quota null = no limit).
+pub async fn quota_status(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let used = used_bytes(&req.app, uid(&user)).await;
+    let quota = user_quota(&req.app, &user).await;
+    Ok(Reply::ok(json!({ "used": used, "quota": quota, "max_upload": req.app.settings.max_upload_bytes, "line": usage_line(&req.app, &user).await })))
+}
+
+/// GET /api/media/upload/jobs: your uploads of the last day (newest first):
+/// `{jobs:[{id, filename, size, status, stage, detail, media_id, created_at, can_retry}]}`.
+pub async fn my_jobs(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let me = uid(&user).to_string();
+    let dir = staging_dir(&req.app);
+    let mut out = Vec::new();
+    if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(e)) = rd.next_entry().await {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(id) = name.strip_prefix("_upload_jobs_").and_then(|n| n.strip_suffix(".json")).map(str::to_string) else { continue };
+            let Some(j) = read_json(&e.path().to_string_lossy()).await else { continue };
+            if vstr(j.get("user_id")).as_deref() != Some(me.as_str()) {
+                continue;
+            }
+            let media_id = j["response"]["media"]["id"].as_i64().or(j["media_id"].as_i64());
+            let can_retry = j.s("status").as_deref() == Some("error") && j["retrying"].as_bool() != Some(true) && j.get("kept").is_some_and(|k| k.as_str().is_some_and(|p| mf::exists(p)));
+            out.push(json!({
+                "id": id, "filename": j.s("filename"), "size": j["size"], "status": j.s("status"), "stage": j.s("stage"), "detail": j.s("detail"),
+                "media_id": media_id, "title": j["response"]["media"]["title"], "created_at": j["created_at"], "can_retry": can_retry,
+            }));
+        }
+    }
+    out.sort_by(|a, b| b["created_at"].as_i64().cmp(&a["created_at"].as_i64()));
+    out.truncate(100);
+    Ok(Reply::ok(json!({ "jobs": out })))
+}
+
+/// POST /api/media/upload/job/{job_id}/retry: process a failed upload again
+/// (its file is kept for a day after a failure).
+pub async fn retry_job(req: Req) -> R<Reply> {
+    let user = req.current_user().await?;
+    let nf = || Reply::err(404, "That upload can't be retried any more. Upload the file again.");
+    let id = req.params.get("job_id").filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(nf)?.clone();
+    let path = job_path(&req.app, &id);
+    let mut job = read_json(&path).await.filter(|j| vstr(j.get("user_id")) == Some(uid(&user).to_string())).ok_or_else(nf)?;
+    if job.s("status").as_deref() != Some("error") {
+        return Err(Reply::err(409, "Only failed uploads can be retried."));
+    }
+    let kept = job.s("kept").filter(|p| mf::exists(p)).ok_or_else(nf)?;
+    let input = job.get("kept_input").cloned().ok_or_else(nf)?;
+    let mut input = input;
+    input["temp_path"] = json!(kept);
+    job["input"] = input;
+    job["status"] = json!("queued");
+    job["stage"] = json!("queued");
+    job["detail"] = Value::Null;
+    job["owner_port"] = json!(req.app.settings.port);
+    job["owner_boot"] = json!(boot_id());
+    if let Some(o) = job.as_object_mut() {
+        o.remove("kept");
+        o.remove("kept_input");
+    }
+    write_json(&path, &job).await;
+    let headers = job["input"]["headers"].clone();
+    let (app, u) = (req.app.clone(), user.clone());
+    tokio::spawn(async move { run_job(app, id, job, u, headers).await });
+    Ok(Reply::json(202, json!({ "status": "processing" })))
 }
 
 pub async fn job_status(req: Req) -> R<Reply> {

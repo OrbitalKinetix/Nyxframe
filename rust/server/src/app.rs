@@ -261,6 +261,12 @@ impl Req {
                 id = self.app.resolve_api_key(&k).await;
             }
         }
+        // A phone sending files through a handoff link (upload endpoints
+        // only): they go to the account that made the link, even when the
+        // phone is signed in as someone else.
+        if let Some(h) = crate::upload_more::handoff_user(self).await {
+            id = Some(h);
+        }
         let Some(id) = id else { return Err(Reply::err(401, "Login required")) };
         let Some((user, banned)) = self.app.get_user_ban(id).await else { return Err(Reply::err(401, "Login required")) };
         if banned {

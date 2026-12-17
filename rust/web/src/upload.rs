@@ -16,7 +16,11 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, Element, File, HtmlInputElement, KeyboardEvent, XmlHttpRequest};
 
-const TOGGLES: [&str; 6] = ["auto_ai", "is_adult", "comments_enabled", "downloads_enabled", "pinned", "check_site_duplicates"];
+mod extras;
+
+const TOGGLES: [&str; 7] = ["auto_ai", "is_adult", "comments_enabled", "downloads_enabled", "pinned", "check_site_duplicates", "keep_metadata"];
+/// Per-file edits kept with its details: trim (seconds) and rotation.
+const EDITS: [&str; 3] = ["trim_start", "trim_end", "rotate"];
 const SLOT_LABELS: [(&str, &str); 3] = [("Series or group", "e.g. Final Fantasy"), ("Character or subject", "e.g. Cloud Strife"), ("Variant or context", "e.g. Advent Children")];
 const ORD: [&str; 6] = ["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"];
 
@@ -25,8 +29,8 @@ struct Sending {
     cancelled: Cell<bool>,
 }
 
-struct U {
-    form: Element,
+pub(crate) struct U {
+    pub(crate) form: Element,
     drop: Element,
     file_input: HtmlInputElement,
     err: Element,
@@ -262,6 +266,9 @@ fn snapshot(u: &U) -> Value {
     for k in TOGGLES {
         d[k] = json!(fchecked(f, k));
     }
+    for k in EDITS {
+        d[k] = json!(fval(f, k));
+    }
     d
 }
 
@@ -285,16 +292,30 @@ fn restore(u: &Rc<U>, d: &Value) {
             set_checked(&e, truthy(v));
         }
     }
+    for k in EDITS {
+        set(k, s(d, k));
+    }
     set_placement(u, s(d, "category"), strings(&d["extras"]), strings(&d["subs"]));
 }
 
 fn fresh_for(u: &U, i: usize) -> Value {
     let title = u.files.borrow().get(i).map(|f| title_from_filename(&f.name())).unwrap_or_default();
+    // From a chosen folder: the file's own folder becomes its first subcategory.
+    let folder = u.files.borrow().get(i).map(relative_folder).unwrap_or_default();
+    let subs: Vec<String> = if folder.is_empty() { Vec::new() } else { vec![folder] };
     json!({
+        "keep_metadata": false, "trim_start": "", "trim_end": "", "rotate": "0",
         "visibility": "public", "publish_at": "", "expires_in_hours": "", "auto_ai": true, "is_adult": false, "comments_enabled": true,
         "downloads_enabled": true, "pinned": false, "check_site_duplicates": true,
-        "title": title, "description": "", "source_url": "", "tags": [], "category": "", "extras": [], "subs": [],
+        "title": title, "description": "", "source_url": "", "tags": [], "category": "", "extras": [], "subs": subs,
     })
+}
+
+/// The folder a file came from when a folder was chosen ("" otherwise).
+fn relative_folder(f: &File) -> String {
+    let rel = js_sys::Reflect::get(f, &"webkitRelativePath".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.len() < 2 { String::new() } else { clean_text(parts[parts.len() - 2]) }
 }
 
 fn problem(d: &Value) -> Option<String> {
@@ -560,13 +581,17 @@ fn remove_file(u: &Rc<U>, i: usize) {
 }
 
 fn set_files(u: &Rc<U>, list: Option<web_sys::FileList>) {
+    let Some(list) = list else { return };
+    set_file_vec(u, (0..list.length()).filter_map(|i| list.get(i)).collect());
+}
+
+pub(crate) fn set_file_vec(u: &Rc<U>, list: Vec<File>) {
     if u.sending.borrow().is_some() {
         return;
     }
-    let Some(list) = list else { return };
     let exts = [".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".avif"];
-    let picked: Vec<File> = (0..list.length())
-        .filter_map(|i| list.get(i))
+    let picked: Vec<File> = list
+        .into_iter()
         .filter(|f| {
             let t = f.type_();
             let n = f.name().to_lowercase();
@@ -813,10 +838,13 @@ fn open_picker(u: &Rc<U>, kind: &str) {
 
 // ---- sending ------------------------------------------------------------------------------------
 /// One POST with upload progress; the error carries the status and reply.
-async fn xhr(u: &U, url: &str, body: Blob, on_progress: Rc<dyn Fn(f64)>) -> Result<Value, ApiErr> {
+async fn xhr(u: &U, url: &str, body: &[u8], headers: &[(&str, String)], on_progress: Rc<dyn Fn(f64)>) -> Result<Value, ApiErr> {
     let x = XmlHttpRequest::new().map_err(|_| ApiErr::from("xhr"))?;
     x.open_with_async("POST", url, true).map_err(|_| ApiErr::from("xhr"))?;
     x.set_with_credentials(true);
+    for (k, v) in headers {
+        let _ = x.set_request_header(k, v);
+    }
     if let Ok(up) = x.upload() {
         let cb = Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(move |e: web_sys::ProgressEvent| on_progress(e.loaded()));
         up.set_onprogress(Some(cb.as_ref().unchecked_ref()));
@@ -840,7 +868,7 @@ async fn xhr(u: &U, url: &str, body: Blob, on_progress: Rc<dyn Fn(f64)>) -> Resu
         });
         x2.set_onabort(Some(abort.unchecked_ref()));
     });
-    x.send_with_opt_blob(Some(&body)).map_err(|_| ApiErr::from("Network error"))?;
+    x.send_with_opt_u8_array(Some(body)).map_err(|_| ApiErr::from("Network error"))?;
     if let Some(s) = u.sending.borrow().as_ref() {
         s.xhrs.borrow_mut().push(x.clone());
     }
@@ -909,40 +937,221 @@ fn fields_of(u: &U, d: &Value) -> Value {
     if !s(d, "expires_in_hours").is_empty() {
         out["expires_in_hours"] = json!(s(d, "expires_in_hours"));
     }
+    for k in ["trim_start", "trim_end"] {
+        if let Some(sec) = parse_time(s(d, k)) {
+            out[k] = json!(sec.to_string());
+        }
+    }
+    if !matches!(s(d, "rotate"), "" | "0") {
+        out["rotate"] = json!(s(d, "rotate"));
+    }
     out
 }
 
-async fn send_file(u: Rc<U>, file: File, extra: Value, on_bytes: Rc<dyn Fn(f64)>) -> Result<Value, ApiErr> {
-    let size_total = file.size();
-    let init = retry(|| post("/api/media/upload/init", json!({ "total_size": size_total, "filename": file.name() }))).await?;
-    let size = init["chunk_size"].as_f64().filter(|v| *v > 0.0).unwrap_or(u.chunk);
+/// "75", "1:15" or "0:01:15.5" as seconds.
+pub(crate) fn parse_time(t: &str) -> Option<f64> {
+    let t = t.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let mut sec = 0.0;
+    for part in t.split(':') {
+        sec = sec * 60.0 + part.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)?;
+    }
+    Some(sec)
+}
+
+fn clock(sec: f64) -> String {
+    let s = sec.max(0.0);
+    format!("{}:{:04.1}", (s / 60.0).floor() as i64, s % 60.0)
+}
+
+/// The bytes of part of a blob.
+pub(crate) async fn read_bytes(b: &Blob, start: f64, end: f64) -> Result<Vec<u8>, ApiErr> {
+    let piece = b.slice_with_f64_and_f64(start, end).map_err(|_| ApiErr::from("Couldn't read the file."))?;
+    let buf = JsFuture::from(piece.array_buffer()).await.map_err(|_| ApiErr::from("Couldn't read the file."))?;
+    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+}
+
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// SHA-256 of a whole blob, read 8 MB at a time.
+async fn sha256_blob(b: &Blob) -> Result<String, ApiErr> {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    let (size, step) = (b.size(), 8.0 * 1024.0 * 1024.0);
+    let mut at = 0.0;
+    while at < size {
+        let end = (at + step).min(size);
+        h.update(read_bytes(b, at, end).await?);
+        at = end;
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Network speed hint (Mbit/s) from the browser, when it gives one.
+fn downlink() -> Option<f64> {
+    let c = js_sys::Reflect::get(&win().navigator(), &"connection".into()).ok().filter(|c| !c.is_undefined())?;
+    js_sys::Reflect::get(&c, &"downlink".into()).ok()?.as_f64().filter(|d| *d > 0.0)
+}
+
+/// Chunk size and how many go at once, from the connection: big pieces
+/// and more of them on fast links, small ones on slow or phone links.
+fn pace(max_chunk: f64) -> (f64, usize) {
+    const MB: f64 = 1024.0 * 1024.0;
+    let (size, workers) = match downlink() {
+        Some(d) if d >= 50.0 => (16.0 * MB, 6),
+        Some(d) if d >= 10.0 => (8.0 * MB, 4),
+        Some(d) if d < 2.0 => (2.0 * MB, 2),
+        _ => (4.0 * MB, 3),
+    };
+    (size.min(max_chunk.max(MB)), workers)
+}
+
+const RESUME_KEY: &str = "nyx-upload-sessions";
+
+fn file_key(f: &File) -> String {
+    format!("{}|{}|{}", f.name(), f.size(), f.last_modified())
+}
+
+fn resume_map() -> serde_json::Map<String, Value> {
+    store_get(RESUME_KEY).and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+
+fn resume_save(key: &str, v: Option<Value>) {
+    let mut m = resume_map();
+    let now = js_sys::Date::now();
+    // Sessions last 12 hours on the server.
+    m.retain(|_, x| now - x["at"].as_f64().unwrap_or(0.0) < 12.0 * 3600.0 * 1000.0);
+    match v {
+        Some(v) => {
+            m.insert(key.to_string(), v);
+        }
+        None => {
+            m.remove(key);
+        }
+    }
+    store_set(RESUME_KEY, &Value::Object(m).to_string());
+}
+
+/// A session this browser started for the same file (before a reload or a
+/// lost connection): its id, chunk size, and the chunks already there.
+async fn resumable(key: &str, size_total: f64) -> Option<(String, f64, std::collections::HashSet<usize>)> {
+    let saved = resume_map().get(key).cloned()?;
+    let (sid, size) = (s(&saved, "sid").to_string(), saved["chunk"].as_f64().filter(|c| *c > 0.0)?);
+    let st = get(&format!("/api/media/upload/session/{}", enc(&sid))).await.ok()?;
+    if st["total_size"].as_f64() != Some(size_total) {
+        return None;
+    }
+    let ranges: Vec<(f64, f64)> = arr(&st["ranges"]).iter().filter_map(|r| Some((r[0].as_f64()?, r[1].as_f64()?))).collect();
     let total = ((size_total / size).ceil() as usize).max(1);
-    let parallel = truthy(&init["parallel"]);
-    let session = s(&init, "session_id").to_string();
-    let done = Rc::new(Cell::new(0.0));
+    let have = (0..total)
+        .filter(|i| {
+            let (a, b) = (*i as f64 * size, ((*i + 1) as f64 * size).min(size_total));
+            ranges.iter().any(|(o, l)| *o <= a && o + l >= b)
+        })
+        .collect();
+    Some((sid, size, have))
+}
+
+/// Before sending a byte: is this exact file already posted? Your own copy
+/// asks first; one by someone else is just mentioned.
+async fn precheck(body: &Blob, name: &str) -> Result<(), ApiErr> {
+    if body.size() > 256.0 * 1024.0 * 1024.0 {
+        return Ok(());
+    }
+    if let Some(t) = q("#up-status") {
+        text(&t, &format!("Checking {name}…"));
+    }
+    let sha = sha256_blob(body).await?;
+    let Ok(r) = post("/api/media/upload/precheck", json!({ "sha256": sha })).await else { return Ok(()) };
+    if let Some(m) = arr(&r["own"]).first() {
+        let t = m["title"].as_str().unwrap_or("one of your posts");
+        if !confirm(&format!("You already posted this exact file (\u{201c}{t}\u{201d}). Upload it again anyway?")) {
+            return Err(ApiErr { msg: format!("Skipped: already posted as \u{201c}{t}\u{201d}."), status: 409, payload: json!({ "skipped": true, "media_id": m["id"] }) });
+        }
+    } else if !arr(&r["site"]).is_empty() {
+        toast_kind(&format!("{name}: the same file is already on Nyxframe."), "");
+    }
+    Ok(())
+}
+
+async fn send_file(u: Rc<U>, file: File, extra: Value, on_bytes: Rc<dyn Fn(f64)>) -> Result<Value, ApiErr> {
+    // Pictures leave the device without their GPS position / camera
+    // details (unless "Keep camera info" is on): the same stripping the
+    // server does, done here so they never travel.
+    let mut body: Blob = file.clone().into();
+    let mime = file.type_();
+    if mime.starts_with("image/") && extra["keep_metadata"].as_str() != Some("true") && file.size() <= 64.0 * 1024.0 * 1024.0 {
+        let raw = read_bytes(&body, 0.0, file.size()).await?;
+        if let Some(clean) = nyxframe_forms::metastrip::strip(&raw, &mime) {
+            let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(clean.as_slice()));
+            let bag = web_sys::BlobPropertyBag::new();
+            bag.set_type(&mime);
+            if let Ok(b) = Blob::new_with_u8_array_sequence_and_options(&parts, &bag) {
+                body = b;
+            }
+        }
+    }
+    precheck(&body, &file.name()).await?;
+    let size_total = body.size();
+    let key = file_key(&file);
+    let resumed = resumable(&key, size_total).await;
+    let (session, size, have) = match resumed {
+        Some((sid, size, have)) => {
+            if !have.is_empty() {
+                toast_kind(&format!("Picking {} up where it left off.", file.name()), "good");
+            }
+            (sid, size, have)
+        }
+        None => {
+            let init = retry(|| post("/api/media/upload/init", json!({ "total_size": size_total, "filename": file.name() }))).await?;
+            let (size, _) = pace(init["max_chunk_size"].as_f64().unwrap_or(u.chunk));
+            let sid = s(&init, "session_id").to_string();
+            resume_save(&key, Some(json!({ "sid": sid, "chunk": size, "at": js_sys::Date::now() })));
+            (sid, size, Default::default())
+        }
+    };
+    let workers_max = pace(size).1;
+    let total = ((size_total / size).ceil() as usize).max(1);
+    let have = Rc::new(have);
+    let done = Rc::new(Cell::new(have.iter().map(|i| ((*i + 1) as f64 * size).min(size_total) - *i as f64 * size).sum::<f64>()));
     let in_flight: Rc<RefCell<Vec<(usize, f64)>>> = Rc::new(RefCell::new(Vec::new()));
     let report = {
         let (done, in_flight, on_bytes) = (done.clone(), in_flight.clone(), on_bytes.clone());
         Rc::new(move || on_bytes(done.get() + in_flight.borrow().iter().map(|(_, b)| b).sum::<f64>()))
     };
+    report();
     let send_from = |from: usize| {
         let next = Rc::new(Cell::new(from));
         let fail: Rc<RefCell<Option<ApiErr>>> = Rc::new(RefCell::new(None));
-        let workers = if parallel { 3 } else { 1 }.min(total.saturating_sub(from));
+        let workers = workers_max.min(total.saturating_sub(from)).max(1);
         let futs: Vec<Pin<Box<dyn Future<Output = ()>>>> = (0..workers)
             .map(|_| {
-                let (u, file, session, next, fail, done, in_flight, report) = (u.clone(), file.clone(), session.clone(), next.clone(), fail.clone(), done.clone(), in_flight.clone(), report.clone());
+                let (u, body, session, next, fail, done, in_flight, report, have) = (u.clone(), body.clone(), session.clone(), next.clone(), fail.clone(), done.clone(), in_flight.clone(), report.clone(), have.clone());
                 Box::pin(async move {
                     while fail.borrow().is_none() && next.get() < total {
                         let i = next.get();
                         next.set(i + 1);
+                        if have.contains(&i) && from == 0 {
+                            continue;
+                        }
                         let start = i as f64 * size;
                         let end = ((i + 1) as f64 * size).min(size_total);
-                        let Ok(piece) = file.slice_with_f64_and_f64(start, end) else {
-                            *fail.borrow_mut() = Some("Couldn't read the file.".into());
-                            break;
+                        let piece = match read_bytes(&body, start, end).await {
+                            Ok(p) => p,
+                            Err(e) => {
+                                *fail.borrow_mut() = Some(e);
+                                break;
+                            }
                         };
-                        let url = format!("/api/media/upload/chunk?session_id={}&index={i}{}", enc(&session), if parallel { format!("&offset={}", start as i64) } else { String::new() });
+                        // Its checksum: a piece damaged on the way is refused and sent again.
+                        let headers = [("X-Chunk-Sha256", sha256_hex(&piece))];
+                        let url = format!("/api/media/upload/chunk?session_id={}&index={i}&offset={}", enc(&session), start as i64);
+                        let piece = Rc::new(piece);
                         let r = retry(|| {
                             in_flight.borrow_mut().retain(|(k, _)| *k != i);
                             in_flight.borrow_mut().push((i, 0.0));
@@ -953,11 +1162,16 @@ async fn send_file(u: Rc<U>, file: File, extra: Value, on_bytes: Rc<dyn Fn(f64)>
                                 }
                                 rep();
                             });
-                            let (u, url, piece) = (u.clone(), url.clone(), piece.clone());
-                            async move { xhr(&u, &url, piece, progress).await }
+                            let (u, url, piece, headers) = (u.clone(), url.clone(), piece.clone(), headers.clone());
+                            async move {
+                                match xhr(&u, &url, &piece, &headers, progress).await {
+                                    // A damaged piece: send it again (as a retryable error).
+                                    Err(e) if e.payload["checksum"] == json!(false) => Err(ApiErr { status: 503, ..e }),
+                                    r => r,
+                                }
+                            }
                         })
-                        .await;
-                        in_flight.borrow_mut().retain(|(k, _)| *k != i);
+                        .await;                        in_flight.borrow_mut().retain(|(k, _)| *k != i);
                         match r {
                             Ok(_) => {
                                 done.set(done.get() + (end - start));
@@ -994,6 +1208,7 @@ async fn send_file(u: Rc<U>, file: File, extra: Value, on_bytes: Rc<dyn Fn(f64)>
             post("/api/media/upload/finish", payload).await?
         }
     };
+    resume_save(&key, None);
     if job.get("media").is_some_and(|m| !m.is_null()) {
         return Ok(job);
     }
@@ -1407,4 +1622,5 @@ pub fn start() {
     }
     render_slots(&u, Some(Vec::new()));
     render_extras(&u);
+    extras::start(&u);
 }

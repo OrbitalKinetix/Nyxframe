@@ -97,7 +97,7 @@ pub async fn replace_image(request: Request) -> R<Reply> {
 }
 
 /// Everything after the upload landed in `temp`.
-async fn store(req: &Req, user: &serde_json::Value, row: &serde_json::Value, temp: &str, fname: &str, size: u64) -> Result<(), Reply> {
+async fn store(req: &Req, user: &serde_json::Value, row: &serde_json::Value, temp: &str, fname: &str, mut size: u64) -> Result<(), Reply> {
     let app = &req.app;
     let id = row.i("id").unwrap_or(0);
     let prefix = {
@@ -113,6 +113,12 @@ async fn store(req: &Req, user: &serde_json::Value, row: &serde_json::Value, tem
     let sniffed = crate::sniff::sniff_magic(&prefix);
     check_kind(sniffed.map(|s| s.1), "image").map_err(|e| Reply::err(400, e))?;
     let mime = sniffed.map(|s| s.0).unwrap_or("image/jpeg");
+    if !req.query.get("keep_metadata").is_some_and(|v| v == "1" || v == "true") {
+        let (p, m) = (temp.to_string(), mime.to_string());
+        if let Some(n) = crate::util::blocking(move || crate::metastrip::strip_file(&p, &m)) {
+            size = n;
+        }
+    }
     let filename = crate::sniff::clean_filename(fname, "image");
     let ext = crate::sniff::safe_extension(&filename, mime).ok_or_else(|| Reply::err(400, "Unsupported file extension."))?;
     let old_size = row.i("file_size").unwrap_or(0);

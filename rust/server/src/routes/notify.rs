@@ -7,7 +7,7 @@ use crate::http::{R, Reply, Req};
 use crate::util::{cut, tobool, vstr};
 use serde_json::{Map, Value, json};
 
-const KINDS: &[&str] = &["follow", "friend_request", "friend_accept", "comment", "message", "mention", "reply", "reaction", "saved_search", "comment_reaction", "new_upload", "playlist_import", "premiere"];
+const KINDS: &[&str] = &["follow", "friend_request", "friend_accept", "comment", "message", "mention", "reply", "reaction", "saved_search", "comment_reaction", "new_upload", "playlist_import", "premiere", "upload_ready"];
 
 fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Option<&str>) -> (String, String) {
     let a = actor.unwrap_or("Someone");
@@ -24,6 +24,7 @@ fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Opti
         "new_upload" => ("New upload", format!("{a} uploaded{}.", title.map(|t| format!(" \"{t}\"")).unwrap_or_else(|| " something new".into()))),
         "premiere" => ("Premiere starting", format!("{} is premiering now. Watch it together.", title.map(|t| format!("\"{t}\"")).unwrap_or_else(|| "A video".into()))),
         "playlist_import" => ("Playlist import", preview.unwrap_or("Your playlist import has news.").to_string()),
+        "upload_ready" => ("Your upload is ready", preview.unwrap_or("Your upload finished processing.").to_string()),
         "saved_search" => ("Saved search match", preview.unwrap_or("A new post matches one of your saved searches.").to_string()),
         _ => ("Nyxframe", preview.map(str::to_string).unwrap_or_else(|| format!("{a} did something."))),
     };

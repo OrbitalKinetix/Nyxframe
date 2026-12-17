@@ -839,3 +839,16 @@ DB: `scripts/pg_music_overhaul.sql` (columns on background_music, music_stations
 - [x] YouTube captions: the lookup no longer passes --ignore-no-formats-error (a bot check returned "success" with no captions, so Whisper ran: post 8086); signed-in retry uses the signed-in clients; backlog takes YouTube-sourced videos first.
 - [x] Downloader lighter (2026-12-15): the download starts from the lookup's details (`--load-info-json`, no second extraction / JS solve; falls back to the link once if they went stale); a new link stops the user's previous lookup (process group killed); same link within 10 min answered from memory; 2 lookups at once site-wide; downloads SCHED_IDLE + idle I/O, 1 fragment, `GALLERY_YTDLP_RATE` cap, `--progress-delta 1`.
 
+
+## 2026-12-17 — upload + playlist upgrades (30 items)
+
+Done (server: `upload.rs`, `upload_more.rs`, `metastrip.rs`, `playlists.rs`, `websub.rs`, `upgrades.rs`, `tidy.rs`; forms: `metastrip.rs`; web: `upload.rs`, `upload/extras.rs`, `phone.rs`, `quickdrop.rs`, `playlists.rs`):
+- Uploads: resume after reload (`GET /api/media/upload/session/{sid}` + localStorage), per-chunk SHA-256 (`X-Chunk-Sha256`), adaptive chunk size / parallelism, drafts (`/api/upload/drafts`), exact-duplicate precheck (`/api/media/upload/precheck`), frame scrubber, apply-to-all, drop/paste anywhere (IndexedDB handover), phone handoff (signed 30-min token, upload endpoints only, QR via `qrcode`), "upload ready" notice, captions queued first, folder pick (folder -> subcategory), trim/rotate (ffmpeg stream copy + `-display_rotation`; images via `image`), quota preview, job history + Retry (failed files kept 24 h as `.kept`), EXIF/XMP/IPTC stripping on device and server (+ backfill job `metadata_strip`).
+- Playlists: premieres/live wait instead of failing (old failures requeued), WebSub push (`/api/websub/youtube/{channel}`, job `websub_renew`, needs a public https origin), RSS feed checks between listings, removed-from-source handling (`on_removed` keep/flag/hide, 50% sanity guard), adaptive downloads per pass, new videos first, min views / published-after filters, skip re-uploads, preview (`POST /api/playlists/preview`, 15-min cache reused by Save), health (fail streak, failure categories, alert after 3), quality 1080/720/480 + squeeze opt-out, chapters + SponsorBlock on post, weekly digest (job `playlist_digest`), Vimeo/Twitch/Dailymotion sources, channel imports split into per-show series.
+- Schema: `scripts/pg_add_upload_playlist_upgrades.sql` (also run at start by `upgrades::ensure`); dry-run verified against the live DB in a rolled-back transaction.
+
+Open:
+- WebSub needs GALLERY_CLOUDFLARE_PUBLIC_URL to be https and reachable by Google's hub; check `websub_until` fills in after deploy.
+- Trim cuts at keyframes (stream copy); a frame-accurate option would need a re-encode.
+- Folder drag-and-drop (webkitGetAsEntry) is not wired; the folder button is.
+- iOS app: no handoff/drafts/trim UI yet (server APIs are ready).

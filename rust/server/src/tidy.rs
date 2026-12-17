@@ -182,6 +182,8 @@ pub(crate) async fn series(app: &AppRef) -> (Vec<Group>, HashMap<i64, i64>) {
         .await;
     let mut in_playlist = std::collections::HashSet::new();
     let mut by_import: Vec<(i64, bool, Vec<(i64, Option<u32>)>)> = Vec::new();
+    // Per item of a channel import: its series stem and title ("Show A").
+    let mut stems: HashMap<i64, (String, String)> = HashMap::new();
     let mut import_meta: HashMap<i64, (i64, String)> = HashMap::new();
     for r in &rows {
         let (imp, id) = (r.i("import_id").unwrap_or(0), r.i("id").unwrap_or(0));
@@ -190,13 +192,30 @@ pub(crate) async fn series(app: &AppRef) -> (Vec<Group>, HashMap<i64, i64>) {
         }
         times.insert(id, r.i("ts").unwrap_or(0));
         import_meta.entry(imp).or_insert_with(|| (r.i("user_id").unwrap_or(0), r.s("playlist_title").or(r.s("title").map(|t| series_title(&t))).unwrap_or_default()));
-        let n = r.s("title").and_then(|t| series_part(&t)).map(|(_, n)| n);
+        let part = r.s("title").and_then(|t| series_part(&t));
+        if let Some((stem, _)) = &part {
+            stems.insert(id, (stem.clone(), series_title(&r.s("title").unwrap_or_default())));
+        }
+        let n = part.map(|(_, n)| n);
         match by_import.last_mut() {
             Some((i, _, v)) if *i == imp => v.push((id, n)),
             _ => by_import.push((imp, r.s("source_kind").as_deref() == Some("channel"), vec![(id, n)])),
         }
     }
     for (imp, channel, mut items) in by_import {
+        // A channel that uploads several shows: one series per show
+        // ("Show A Ep 1..", "Show B Part 1.."), not one for the whole channel.
+        if channel {
+            let shows = split_shows(&items, &stems);
+            if shows.len() >= 2 {
+                let user_id = import_meta.get(&imp).map(|m| m.0).unwrap_or_default();
+                for (stem, title, mut eps) in shows {
+                    eps.sort_by_key(|e| e.1);
+                    out.push(Group { key: format!("import:{imp}:{stem}"), title, user_id, ids: eps.into_iter().map(|e| e.0).collect() });
+                }
+                continue;
+            }
+        }
         let numbers: Vec<u32> = items.iter().filter_map(|i| i.1).collect();
         // A channel lists newest first; a playlist oldest first, unless
         // its episode numbers say otherwise.
@@ -249,6 +268,29 @@ pub(crate) async fn series(app: &AppRef) -> (Vec<Group>, HashMap<i64, i64>) {
         out.push(Group { key: format!("title:{user_id}:{stem}"), title, user_id, ids: g.into_iter().map(|x| x.1).collect() });
     }
     (out, times)
+}
+
+/// The shows in a channel import: stems with at least two numbered,
+/// distinct parts. Fewer than two shows means the channel is one series.
+fn split_shows(items: &[(i64, Option<u32>)], stems: &HashMap<i64, (String, String)>) -> Vec<(String, String, Vec<(i64, u32)>)> {
+    let mut by: HashMap<String, (String, Vec<(i64, u32)>)> = HashMap::new();
+    for (id, n) in items {
+        if let (Some(n), Some((stem, title))) = (n, stems.get(id)) {
+            by.entry(stem.clone()).or_insert_with(|| (title.clone(), vec![])).1.push((*id, *n));
+        }
+    }
+    let mut shows: Vec<(String, String, Vec<(i64, u32)>)> = by
+        .into_iter()
+        .filter(|(_, (_, eps))| {
+            let mut nums: Vec<u32> = eps.iter().map(|e| e.1).collect();
+            nums.sort_unstable();
+            nums.dedup();
+            eps.len() >= 2 && nums.len() == eps.len()
+        })
+        .map(|(stem, (title, eps))| (stem, title, eps))
+        .collect();
+    shows.sort_by(|a, b| a.0.cmp(&b.0));
+    shows
 }
 
 /// One pass: fixes the order of every series that's out of order.
@@ -347,5 +389,20 @@ mod tests {
         assert!(reorder(&[(1, 10), (2, 20)]).is_empty());
         // Ties get pulled apart.
         assert_eq!(reorder(&[(1, 10), (2, 10)]), vec![(2, 11)]);
+    }
+
+    #[test]
+    fn channel_with_two_shows_splits() {
+        let mut stems = HashMap::new();
+        let items = vec![(1, Some(2)), (2, Some(1)), (3, Some(1)), (4, Some(2)), (5, None)];
+        for (id, stem) in [(1, "show a"), (2, "show a"), (3, "show b"), (4, "show b")] {
+            stems.insert(id, (stem.to_string(), stem.to_string()));
+        }
+        let shows = split_shows(&items, &stems);
+        assert_eq!(shows.len(), 2);
+        assert_eq!(shows[0].2.len(), 2);
+        stems.remove(&3);
+        stems.remove(&4);
+        assert_eq!(split_shows(&items, &stems).len(), 1);
     }
 }

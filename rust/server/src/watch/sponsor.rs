@@ -90,7 +90,7 @@ async fn lookup(yt: &str) -> Option<Vec<Value>> {
     }
 }
 
-async fn refresh(db: &crate::db::Db, media: i64, yt: &str) -> Option<Vec<Value>> {
+pub(crate) async fn refresh(db: &crate::db::Db, media: i64, yt: &str) -> Option<Vec<Value>> {
     let segs = lookup(yt).await?;
     let _ = db
         .exec(

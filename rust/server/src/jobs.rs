@@ -48,7 +48,7 @@ const MAX_LOAD_DEFER_SECS: u64 = 30 * 60;
 
 /// The host's 1-minute load average per online CPU (a container reads the
 /// host's /proc/loadavg; CPUs from sysconf, not the container's CPU quota).
-fn load_per_cpu() -> Option<f64> {
+pub(crate) fn load_per_cpu() -> Option<f64> {
     let load: f64 = std::fs::read_to_string("/proc/loadavg").ok()?.split_whitespace().next()?.parse().ok()?;
     let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
     (cpus > 0).then(|| load / cpus as f64)
@@ -102,7 +102,7 @@ where
         // Sweeps that walk or write the media drive wait out disk stalls.
         let disk_heavy = matches!(
             name,
-            "stale_transcode_cleanup" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill" | "audio_scan" | "duration_backfill" | "auto_chapters"
+            "stale_transcode_cleanup" | "metadata_strip" | "cache_orphan_sweep" | "deleted_media_purge" | "external_comments" | "playlist_imports" | "storage_doctor" | "palette_backfill" | "storage_rebalance" | "auto_captions" | "clip_embeddings" | "music_migrate" | "source_info_backfill" | "keyframe_backfill" | "audio_scan" | "duration_backfill" | "auto_chapters"
         );
         // Sweeps that start CPU-heavy work (yt-dlp and its JS runtime,
         // Whisper/CLIP, ffmpeg passes) wait while the host is busy.
@@ -1262,8 +1262,13 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "downloader_cleanup", 600, 3600, crate::downloader::sweep);
     spawn_loop(app, "end_cards", 300, 600, crate::endcards::sweep);
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
+    spawn_loop(app, "playlist_digest", 900, 21600, crate::playlists::digest_sweep);
+    // YouTube push notices (WebSub) for followed channels, renewed before they lapse.
+    spawn_loop(app, "websub_renew", 180, 21600, crate::websub::renew);
     // Imported videos re-encoded to ~2/3 of their size when they look the same (2026-12-08).
     spawn_loop(app, "squeeze", 600, 600, crate::squeeze::sweep);
+    // Older pictures lose their GPS/camera metadata (metastrip.rs), 200 a pass.
+    spawn_loop(app, "metadata_strip", 420, 300, crate::metastrip::sweep);
     // Puts series (playlist imports, "Part 1/2/3" posts) back in order.
     spawn_loop(app, "order_keeper", 45, 600, crate::tidy::sweep);
     // Nocturne: colour palettes from cached thumbnails; old clip files.

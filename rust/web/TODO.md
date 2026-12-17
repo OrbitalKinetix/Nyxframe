@@ -73,3 +73,7 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
       shakes; new messages pop a card; glowing ring + count pill; panel restyled as cards
 - [x] Player: see-through Nyxframe mark (logo + name) top centre, also fullscreen / mini / embeds; 2× hint moved down
 - [ ] Deploy with the background-music overhaul (one downtime, one iOS release)
+
+## 2026-12-17 — upload page + playlists
+- Done: resume, chunk checksums (sha2, members-only dep), precheck, client-side metadata strip (`nyxframe_forms::metastrip`), adaptive pace, drafts, apply-to-all, frame scrubber, trim/rotate fields, folder pick, quota preview, recent uploads + Retry, phone handoff page (`phone.rs`, page `upload_phone`), drop/paste anywhere (`quickdrop.rs`, IndexedDB via Reflect), playlist preview / new settings / health line.
+- Open: folder drag-and-drop; a progress bar per file on the phone page (it shows a percentage now).

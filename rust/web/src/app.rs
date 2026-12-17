@@ -13,6 +13,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{HtmlImageElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 pub fn start() {
+    crate::quickdrop::start();
     service_worker();
     announcement();
     bell();
@@ -44,6 +45,8 @@ pub fn start() {
         "downloader" => crate::downloader::start_page(),
         #[cfg(feature = "members")]
         "upload" => crate::upload::start(),
+        #[cfg(feature = "members")]
+        "upload_phone" => crate::phone::start(),
         #[cfg(feature = "members")]
         "studio" => crate::studio::start(),
         #[cfg(feature = "members")]
@@ -125,7 +128,7 @@ fn announcement() {
 
 fn note_text(n: &Value) -> (String, String) {
     let kind = s(n, "kind");
-    if kind == "playlist_import" {
+    if kind == "playlist_import" || kind == "upload_ready" {
         let href = if id(n, "media_id") > 0 { format!("/media/{}", id(n, "media_id")) } else { "/upload/playlists".into() };
         return (n["preview"].as_str().filter(|p| !p.is_empty()).unwrap_or("Your playlist import has news.").to_string(), href);
     }

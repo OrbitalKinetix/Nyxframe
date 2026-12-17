@@ -1492,6 +1492,10 @@ pub async fn upload(req: Req) -> R<Reply> {
                         div.drop-empty { (icon("upload")) b { "Drop files here or click to choose" } span { "Add several at once: you fill in the details for each one in turn, then they upload in the order you picked them." } }
                         div.drop-preview hidden {}
                     }
+                    div.drop-more {
+                        label.btn.sm title="Every picture and video in a folder; each file's folder becomes its subcategory" { (icon("library")) "Choose a folder" input type="file" #folder multiple hidden; }
+                        button.btn.sm type="button" #handoff-open title="Show a QR code: scan it to send photos and videos from your phone here" { (icon("upload")) "Send from your phone" }
+                    }
                     div.file-info #file-info hidden {}
                     div.thumb-chooser #thumb-chooser hidden {
                         div.set-head { span.set-ico { (icon("camera")) } div { h3 { "Thumbnail" } p { "Pause the preview where you like and capture it, use an image, or take it from the source link." } } }
@@ -1504,9 +1508,11 @@ pub async fn upload(req: Req) -> R<Reply> {
                                 button.link type="button" #thumb-clear hidden { "Back to automatic" }
                             }
                         }
+                        input.thumb-scrub type="range" #thumb-scrub min="0" max="1000" value="0" aria-label="Choose a frame";
                     }
                     section.queue #queue hidden {
                         div.queue-head { h3 { "Your files" } span.dim #queue-count {} }
+                        button.btn.sm type="button" #apply-all title="Copy this file's categories, tags, visibility and options to every other file (their titles stay)" { "Use these details for all files" }
                         p.dim.small { "Fill in each file's details, then upload them all. Click a file to go back to it." }
                         ol.list #queue-list {}
                     }
@@ -1517,6 +1523,11 @@ pub async fn upload(req: Req) -> R<Reply> {
                     }
                 }
                 div.up-form {
+                    div.draft-row {
+                        select #draft-pick aria-label="Saved details" { option value="" { "Use saved details…" } }
+                        button.link type="button" #draft-save { "Save these details" }
+                        button.link type="button" #draft-del hidden { "Delete" }
+                    }
                     section.set-card {
                         h2 { "Details" }
                         div.field { label { "Title" } input name="title" maxlength="160" placeholder="Leave blank for AI"; }
@@ -1554,6 +1565,18 @@ pub async fn upload(req: Req) -> R<Reply> {
                             (toggle("downloads_enabled", "Downloads", "Show the download button.", true))
                             (toggle("pinned", "Pin to channel", "Keep it at the top of your channel.", false))
                             (toggle("check_site_duplicates", "Check the whole site for duplicates", "Warn when something similar is already on Nyxframe.", true))
+                            (toggle("keep_metadata", "Keep camera info", "Pictures keep their location, camera and time taken. Off: removed before they leave your device.", false))
+                        }
+                    }
+                    section.set-card {
+                        h2 { "Edit" }
+                        div.field { label { "Turn" } select name="rotate" { option value="0" { "As it is" } option value="90" { "90° right" } option value="180" { "Upside down" } option value="270" { "90° left" } } }
+                        div #edit-trim hidden {
+                            div.row2 {
+                                div.field { label { "Start at" } input name="trim_start" placeholder="0:00" inputmode="decimal"; button.link type="button" #trim-from-here { "From the preview" } }
+                                div.field { label { "End at" } input name="trim_end" placeholder="the end" inputmode="decimal"; button.link type="button" #trim-to-here { "From the preview" } }
+                            }
+                            p.dim.small { "Cuts land on the nearest keyframe, without re-encoding. " button.link type="button" #trim-clear { "Clear" } }
                         }
                     }
                     div.up-submit {
@@ -1568,6 +1591,18 @@ pub async fn upload(req: Req) -> R<Reply> {
                     }
                 }
             }
+            section.set-card.up-history #up-history hidden {
+                h2 { "Recent uploads" }
+                ol.list {}
+            }
+            dialog #handoff-dialog {
+                div.picker.handoff {
+                    div.drawer-head { h2 { "Send from your phone" } button.iconbtn type="button" #handoff-close aria-label="Close" { (icon("x")) } }
+                    p { "Scan this with your phone's camera. For the next 30 minutes it can send photos and videos to your account without signing in. They arrive private; finish their details here." }
+                    div.handoff-qr #handoff-qr {}
+                    input #handoff-link readonly aria-label="Link";
+                }
+            }
             dialog #picker-dialog {
                 div.picker {
                     div.drawer-head { h2 #picker-title { "Reuse tags from a post" } button.iconbtn type="button" #picker-close aria-label="Close" { (icon("x")) } }
@@ -1580,6 +1615,21 @@ pub async fn upload(req: Req) -> R<Reply> {
         }
     };
     Ok(layout(&req, Some(&user), "", Head::t("Upload"), body))
+}
+
+/// /upload/phone#<token>: sending files from a phone (see `upload_more::handoff`).
+pub async fn upload_phone(req: Req) -> R<Reply> {
+    let body = html! {
+        main.page.narrow data-page="upload_phone" {
+            div.page-head { div.grow { h1 { "Send to Nyxframe" } p { "Pick photos or videos. They go to the account that showed the QR code, as private posts to finish on the computer." } } }
+            label.drop.big {
+                input type="file" #phone-file accept="image/*,video/*" multiple hidden;
+                div.drop-empty { (icon("upload")) b { "Choose photos or videos" } }
+            }
+            ol.list #phone-list {}
+        }
+    };
+    Ok(layout(&req, None, "", Head::t("Send to Nyxframe"), body).header("Referrer-Policy", "no-referrer"))
 }
 
 /// The tabs over both upload pages.
@@ -1677,15 +1727,29 @@ pub async fn upload_playlists(req: Req) -> R<Reply> {
                     }
                     div.field { label { "Title must include one of" } input name="include_words" placeholder="Comma separated, e.g. Ep, Episode"; }
                     div.field { label { "Skip titles with" } input name="exclude_words" placeholder="Comma separated, e.g. trailer, teaser"; }
+                    div.pl-grid {
+                        div.field { label { "At least this many views" } input name="min_views" type="number" min="0" step="1" placeholder="Any"; }
+                        div.field { label { "Published on or after" } input name="published_after" type="date"; }
+                    }
+                    div.toggles { (toggle("skip_reuploads", "Skip re-uploads", "Leave out a video when one of your posts has the same title and length.", true)) }
+                    h3.pl-sub { "Downloads" }
+                    div.pl-grid {
+                        div.field { label { "Quality" } select name="quality" { option value="1080" { "Up to 1080p" } option value="720" { "Up to 720p (smaller files)" } option value="480" { "Up to 480p (smallest)" } } }
+                        div.field { label { "When a video leaves the playlist" } select name="on_removed" { option value="keep" { "Keep the post" } option value="flag" { "Keep it and tell me" } option value="hide" { "Make the post private" } } }
+                    }
+                    div.toggles { (toggle("squeeze", "Shrink big files later", "Big videos nobody is watching get re-encoded smaller to save room.", true)) }
                     h3.pl-sub { "Titles and extras" }
                     div.field { label { "Remove from titles" } input name="title_remove" placeholder="Comma separated, e.g.  - Nekopara Vol. 0"; }
                     div.toggles {
                         (toggle("add_to_collection", "Add to a collection", "Posts also go in a collection named after the playlist.", false))
                         (toggle("notify_owner", "Notify me", "A notification when videos are posted or fail.", true))
+                        (toggle("digest", "Weekly summary instead", "One notification a week with what was posted and what failed.", false))
                     }
+                    div.pl-preview #pl-preview hidden {}
                     p.dim.small { "Every video is checked against the whole site first: one that's already on Nyxframe isn't posted again." }
                     div.err {}
                     div.row-actions {
+                        button.btn type="button" #pl-preview-go { (icon("search")) "Preview" }
                         button.btn.primary type="submit" #pl-go { (icon("plus")) "Start importing" }
                         button.btn type="button" #pl-cancel hidden { "Cancel" }
                     }

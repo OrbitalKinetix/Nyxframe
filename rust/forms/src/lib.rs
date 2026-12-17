@@ -13,6 +13,7 @@
 //!   attributes and CSS variables (server render + live preview).
 
 pub mod look;
+pub mod metastrip;
 
 /// Longest title the server stores.
 pub const TITLE_MAX: usize = 160;

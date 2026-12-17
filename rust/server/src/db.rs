@@ -32,6 +32,8 @@ pub enum P {
     Bytes(Vec<u8>),
     /// A bigint[] (for `= ANY($n)` instead of building `IN (...)` lists).
     IntArray(Vec<i64>),
+    /// A text[] (`= ANY($n)` over strings).
+    TextArray(Vec<String>),
 }
 
 impl From<i64> for P {
@@ -111,6 +113,7 @@ fn as_text(p: &P) -> String {
         P::Json(v) => v.to_string(),
         P::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
         P::IntArray(v) => format!("{{{}}}", v.iter().map(i64::to_string).collect::<Vec<_>>().join(",")),
+        P::TextArray(v) => format!("{{{}}}", v.iter().map(|x| format!("\"{}\"", x.replace('\\', "\\\\").replace('"', "\\\""))).collect::<Vec<_>>().join(",")),
     }
 }
 fn as_i64(p: &P) -> Result<i64, BoxErr> {
@@ -168,6 +171,9 @@ impl ToSql for P {
     fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, BoxErr> {
         if matches!(self, P::Null) {
             return Ok(IsNull::Yes);
+        }
+        if let P::TextArray(v) = self {
+            return v.to_sql(ty, out);
         }
         if let P::IntArray(v) = self {
             return match *ty {

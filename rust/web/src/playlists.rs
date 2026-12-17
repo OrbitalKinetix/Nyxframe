@@ -121,6 +121,16 @@ fn fill(p: &Rc<P>, pl: Option<&Value>) {
     set("title_remove", &pl.map(|x| words(&x["title_remove"])).unwrap_or_default());
     tick("add_to_collection", pl.is_some_and(|x| truthy(&x["add_to_collection"])));
     tick("notify_owner", pl.is_none_or(|x| x["notify_owner"] != json!(false)));
+    tick("digest", pl.is_some_and(|x| truthy(&x["digest"])));
+    tick("skip_reuploads", pl.is_none_or(|x| x["skip_reuploads"] != json!(false)));
+    tick("squeeze", pl.is_none_or(|x| x["squeeze"] != json!(false)));
+    set("min_views", &pl.map(|x| n(x, "min_views")).filter(|v| *v > 0.0).map(|v| v.to_string()).unwrap_or_default());
+    set("published_after", pl.map(|x| s(x, "published_after")).unwrap_or(""));
+    set("quality", pl.map(|x| s(x, "quality")).filter(|v| !v.is_empty()).unwrap_or("1080"));
+    set("on_removed", pl.map(|x| s(x, "on_removed")).filter(|v| !v.is_empty()).unwrap_or("keep"));
+    if let Some(pv) = q("#pl-preview") {
+        set_hidden(&pv, true);
+    }
     check(p);
 }
 
@@ -138,6 +148,10 @@ fn set_editing(p: &Rc<P>, pl: Option<Value>) {
             Some(x) => format!("Edit “{}”", x["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("playlist")),
             None => "Add a playlist".into(),
         });
+    }
+    if let Some(b) = q("#pl-preview-go") {
+        let f = p.form.clone();
+        on(&b, "click", move |_| guard(preview(f.clone())));
     }
     if let Some(g) = q("#pl-go") {
         g.set_inner_html(&if pl.is_some() { format!("{} Save", small_icon("check")) } else { format!("{} Start importing", small_icon("plus")) });
@@ -194,6 +208,15 @@ fn filter_line(pl: &Value) -> String {
     if !exc.is_empty() {
         parts.push(format!("skips: {}", exc.join(", ")));
     }
+    if n(pl, "min_views") > 0.0 {
+        parts.push(format!("≥ {} views", compact(n(pl, "min_views"))));
+    }
+    if !s(pl, "published_after").is_empty() {
+        parts.push(format!("from {}", esc(s(pl, "published_after"))));
+    }
+    if !matches!(s(pl, "quality"), "" | "1080") {
+        parts.push(format!("{}p", esc(s(pl, "quality"))));
+    }
     if !arr(&pl["title_remove"]).is_empty() {
         parts.push("title cleanup".into());
     }
@@ -238,12 +261,84 @@ fn card(p: &P, pl: &Value) -> String {
         every_label(id(pl, "check_every_minutes")),
         if s(pl, "last_checked_at").is_empty() { " · not checked yet".to_string() } else { format!(" · last {}", ago(s(pl, "last_checked_at"))) },
         if enabled && !s(pl, "next_check_at").is_empty() { format!(" · next {}", until(s(pl, "next_check_at"))) } else { String::new() },
-        if s(pl, "last_error").is_empty() { String::new() } else { format!(r#" · <span class="pl-errtext">{}</span>"#, esc(s(pl, "last_error"))) },
+        health_line(pl),
         if is_open { "Hide videos" } else { "Videos" },
         if n(pl, "failed_count") > 0.0 { r#"<button class="btn sm" data-pl="retry">Retry failed</button>"# } else { "" },
         if enabled { "Pause" } else { "Resume" },
         if is_open { "" } else { "hidden" }
     )
+}
+
+/// Why it's struggling, in words: the last listing error, a failing
+/// streak, what most failures were, videos that left the source.
+fn health_line(pl: &Value) -> String {
+    let mut out = String::new();
+    if !s(pl, "last_error").is_empty() {
+        out.push_str(&format!(r#" · <span class="pl-errtext">{}</span>"#, esc(s(pl, "last_error"))));
+    }
+    if s(pl, "health") == "failing" {
+        out.push_str(r#" · <span class="pl-errtext">couldn't be checked several times in a row</span>"#);
+    }
+    let reasons = pl["failure_reasons"].as_object().cloned().unwrap_or_default();
+    if let Some((k, v)) = reasons.iter().max_by_key(|(_, v)| v.as_i64().unwrap_or(0)) {
+        let what = match k.as_str() {
+            "youtube_pushback" => "YouTube is slowing downloads down",
+            "needs_account" => "needs a signed-in YouTube account",
+            "too_large" => "over the upload size limit",
+            "unavailable" => "private or removed",
+            "timeout" => "timed out",
+            _ => "other errors",
+        };
+        out.push_str(&format!(r#" · <span class="dim">failed mostly: {what} ({})</span>"#, v.as_i64().unwrap_or(0)));
+    }
+    if n(pl, "gone_count") > 0.0 {
+        out.push_str(&format!(" · {} left the source", n(pl, "gone_count")));
+    }
+    out
+}
+
+/// Preview: what following this link would bring in, before saving.
+async fn preview(f: Element) -> Result<(), ApiErr> {
+    let Some(box_) = q("#pl-preview") else { return Ok(()) };
+    let url = fval(&f, "url").trim().to_string();
+    if url.is_empty() {
+        return Err("Paste a playlist or channel link first.".into());
+    }
+    set_hidden(&box_, false);
+    box_.set_inner_html(r#"<p class="dim">Reading the playlist…</p>"#);
+    let mins = |k: &str| fval(&f, k).parse::<f64>().ok().map(|m| (m * 60.0).round() as i64);
+    let body = json!({
+        "url": url, "skip_shorts": fchecked(&f, "skip_shorts"), "min_seconds": mins("min_minutes"), "max_seconds": mins("max_minutes"),
+        "include_words": fval(&f, "include_words"), "exclude_words": fval(&f, "exclude_words"),
+        "min_views": fval(&f, "min_views").trim().parse::<i64>().ok(), "published_after": fval(&f, "published_after"),
+    });
+    let r = match post("/api/playlists/preview", body).await {
+        Ok(r) => r,
+        Err(e) => {
+            box_.set_inner_html(&format!(r#"<p class="bad">{}</p>"#, esc(&e.msg)));
+            return Ok(());
+        }
+    };
+    let hours = n(&r, "total_seconds") / 3600.0;
+    let filtered: String = arr(&r["filtered"]).iter().map(|x| format!("<li>{} · {}</li>", n(x, "count"), esc(s(x, "reason")))).collect();
+    let sample: String = arr(&r["sample"])
+        .iter()
+        .map(|v| {
+            let img = v["thumb"].as_str().map(|t| format!(r#"<img src="{}" alt="" loading="lazy">"#, esc(t))).unwrap_or_default();
+            format!(r#"<li>{img}<span>{}</span></li>"#, esc(s(v, "title")))
+        })
+        .collect();
+    box_.set_inner_html(&format!(
+        r#"<h4>{}</h4><p><b>{}</b> of {} videos would be imported (about {:.1} hours){}{}</p>{}<ul class="pl-sample">{sample}</ul>"#,
+        esc(r["title"].as_str().unwrap_or("Playlist")),
+        n(&r, "would_import"),
+        n(&r, "videos"),
+        hours,
+        if n(&r, "unavailable") > 0.0 { format!(", {} unavailable", n(&r, "unavailable")) } else { String::new() },
+        if truthy(&r["following"]) { ". You already follow it." } else if truthy(&r["truncated"]) { ". Only the newest part was read." } else { "." },
+        if filtered.is_empty() { String::new() } else { format!(r#"<p class="dim small">Left out by the filters:</p><ul class="dim small">{filtered}</ul>"#) },
+    ));
+    Ok(())
 }
 
 fn status_label(st: &str) -> String {
@@ -481,6 +576,9 @@ pub fn start() {
                 "skip_shorts": fchecked(&f, "skip_shorts"), "min_seconds": mins("min_minutes"), "max_seconds": mins("max_minutes"),
                 "include_words": fval(&f, "include_words"), "exclude_words": fval(&f, "exclude_words"), "title_remove": fval(&f, "title_remove"),
                 "add_to_collection": fchecked(&f, "add_to_collection"), "notify_owner": fchecked(&f, "notify_owner"),
+                "digest": fchecked(&f, "digest"), "skip_reuploads": fchecked(&f, "skip_reuploads"), "squeeze": fchecked(&f, "squeeze"),
+                "min_views": fval(&f, "min_views").trim().parse::<i64>().ok(), "published_after": fval(&f, "published_after"),
+                "quality": fval(&f, "quality"), "on_removed": fval(&f, "on_removed"),
             });
             let editing = p.editing.borrow().clone();
             set_disabled(&go_btn, true);
@@ -499,7 +597,7 @@ pub fn start() {
                     } else {
                         let url = fval(&f, "url").trim().to_string();
                         if url.is_empty() {
-                            return Err("Paste a YouTube playlist link.".into());
+                            return Err("Paste a playlist or channel link.".into());
                         }
                         let mut body = body;
                         body["url"] = json!(url);
