@@ -262,3 +262,38 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod fuzz {
+    /// Garbage, truncated and lying headers must never panic (the website
+    /// runs this on any picture someone picks; a panic there aborts the module).
+    #[test]
+    fn never_panics() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let heads: [&[u8]; 6] = [
+            b"\xFF\xD8",
+            b"\xFF\xD8\xFF\xE1\xFF\xFFExif\0\0MM\0*",
+            b"\xFF\xD8\xFF\xE1\x00\x02",
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0deXIf",
+            b"\x89PNG\r\n\x1a\n\xFF\xFF\xFF\xFFtEXt",
+            b"RIFF\xFF\xFF\xFF\xFFWEBPVP8X\x0a\x00\x00\x00",
+        ];
+        for round in 0..4000 {
+            let head = heads[round % heads.len()];
+            let len = (next() % 300) as usize;
+            let mut data = head.to_vec();
+            data.extend((0..len).map(|_| (next() & 0xFF) as u8));
+            for mime in ["image/jpeg", "image/png", "image/webp"] {
+                let _ = super::strip(&data, mime);
+                let cut = (next() as usize) % (data.len() + 1);
+                let _ = super::strip(&data[..cut], mime);
+            }
+        }
+    }
+}

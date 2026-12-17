@@ -31,6 +31,18 @@ async fn fetch_text(url: &str) -> Option<String> {
     JsFuture::from(resp.text().ok()?).await.ok()?.as_string()
 }
 
+async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let init = web_sys::RequestInit::new();
+    init.set_credentials(web_sys::RequestCredentials::SameOrigin);
+    let _ = js_sys::Reflect::set(&init, &"priority".into(), &"low".into());
+    let resp: web_sys::Response = JsFuture::from(win().fetch_with_str_and_init(url, &init)).await.ok()?.dyn_into().ok()?;
+    if !resp.ok() {
+        return None;
+    }
+    let buf = JsFuture::from(resp.array_buffer().ok()?).await.ok()?;
+    Some(js_sys::Uint8Array::new(&buf).to_vec())
+}
+
 fn fetch_quiet(url: &str) {
     let init = web_sys::RequestInit::new();
     init.set_credentials(web_sys::RequestCredentials::SameOrigin);
@@ -39,8 +51,16 @@ fn fetch_quiet(url: &str) {
 }
 
 /// Warm one video from its master playlist link (once per page).
+/// The browser says to save data, or the link is slow: warm nothing.
+fn frugal() -> bool {
+    let Some(c) = js_sys::Reflect::get(&win().navigator(), &"connection".into()).ok().filter(|c| !c.is_undefined() && !c.is_null()) else { return false };
+    let save = js_sys::Reflect::get(&c, &"saveData".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
+    let kind = js_sys::Reflect::get(&c, &"effectiveType".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
+    save || matches!(kind.as_str(), "slow-2g" | "2g" | "3g")
+}
+
 pub fn video(master: &str) {
-    if master.is_empty() || crate::watchx::data_saver() {
+    if master.is_empty() || !master.starts_with("/api/media/") || crate::watchx::data_saver() || frugal() {
         return;
     }
     let fresh = WARMED.with(|w| {
@@ -65,6 +85,13 @@ pub fn video(master: &str) {
         if let Plan::Playlist { variant, url } = e.plan(0.0, 0.0) {
             let Some(pl) = fetch_text(&url).await else { return };
             e.set_playlist(variant, &pl, Some(url));
+        }
+        // fMP4: the init segment, then the first segment.
+        if let Plan::Init { variant, url } = e.plan(0.0, 0.0) {
+            let Some(bytes) = fetch_bytes(&url).await else { return };
+            if e.set_init(variant, bytes).is_err() {
+                return;
+            }
         }
         if let Plan::Segment { url, .. } = e.plan(0.0, 0.0) {
             fetch_quiet(&url);

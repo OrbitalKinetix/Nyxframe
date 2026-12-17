@@ -236,6 +236,78 @@ fn folder(u: &Rc<U>) {
     });
 }
 
+/// Folders dragged onto the drop zone: their pictures and videos (up to
+/// 500 files, 8 levels deep), each knowing the folder it came from. False
+/// when nothing dropped is a folder (the plain file list is used).
+pub(crate) fn dropped(u: &Rc<U>, dt: &web_sys::DataTransfer) -> bool {
+    // Entries must be taken during the drop event itself.
+    let items = dt.items();
+    let entries: Vec<JsValue> = (0..items.length())
+        .filter_map(|i| items.get(i))
+        .filter_map(|it| call(&it, "webkitGetAsEntry", &[]).filter(|e| !e.is_null() && !e.is_undefined()))
+        .collect();
+    let is_dir = |e: &JsValue| js_sys::Reflect::get(e, &"isDirectory".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
+    if !entries.iter().any(is_dir) {
+        return false;
+    }
+    let u2 = u.clone();
+    spawn(async move {
+        let mut files = Vec::new();
+        let mut stack: Vec<(JsValue, u32)> = entries.into_iter().map(|e| (e, 0)).collect();
+        while let Some((e, depth)) = stack.pop() {
+            if files.len() >= 500 {
+                break;
+            }
+            if is_dir(&e) {
+                if depth >= 8 {
+                    continue;
+                }
+                for child in read_dir(&e).await {
+                    stack.push((child, depth + 1));
+                }
+            } else if let Some(f) = entry_file(&e).await {
+                // "/Trip/beach/a.jpg" -> "beach" (as webkitRelativePath gives it for the picker).
+                let path = js_sys::Reflect::get(&e, &"fullPath".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
+                let _ = js_sys::Reflect::set(&f, &"nyxFolder".into(), &path.trim_start_matches('/').to_string().into());
+                files.push(f);
+            }
+        }
+        if files.len() >= 500 {
+            toast_kind("Only the first 500 files were added.", "bad");
+        }
+        set_file_vec(&u2, files);
+    });
+    true
+}
+
+/// All entries of a folder (readEntries hands them out in batches).
+async fn read_dir(dir: &JsValue) -> Vec<JsValue> {
+    let Some(reader) = call(dir, "createReader", &[]) else { return Vec::new() };
+    let mut out = Vec::new();
+    for _ in 0..100 {
+        let p = js_sys::Promise::new(&mut |res, rej| {
+            let _ = call(&reader, "readEntries", &[res.into(), rej.into()]);
+        });
+        let Ok(batch) = JsFuture::from(p).await else { break };
+        let batch = js_sys::Array::from(&batch);
+        if batch.length() == 0 {
+            break;
+        }
+        out.extend(batch.iter());
+        if out.len() > 2000 {
+            break;
+        }
+    }
+    out
+}
+
+async fn entry_file(entry: &JsValue) -> Option<File> {
+    let p = js_sys::Promise::new(&mut |res, rej| {
+        let _ = call(entry, "file", &[res.into(), rej.into()]);
+    });
+    JsFuture::from(p).await.ok()?.dyn_into::<File>().ok()
+}
+
 // ---- phone handoff ------------------------------------------------------------------------------------
 
 fn handoff() {

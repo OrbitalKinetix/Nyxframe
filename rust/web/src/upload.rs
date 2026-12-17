@@ -313,7 +313,8 @@ fn fresh_for(u: &U, i: usize) -> Value {
 
 /// The folder a file came from when a folder was chosen ("" otherwise).
 fn relative_folder(f: &File) -> String {
-    let rel = js_sys::Reflect::get(f, &"webkitRelativePath".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
+    // From the folder picker (webkitRelativePath) or a dragged folder (nyxFolder).
+    let rel = ["webkitRelativePath", "nyxFolder"].iter().filter_map(|k| js_sys::Reflect::get(f, &(*k).into()).ok().and_then(|v| v.as_string())).find(|r| !r.is_empty()).unwrap_or_default();
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.len() < 2 { String::new() } else { clean_text(parts[parts.len() - 2]) }
 }
@@ -950,15 +951,7 @@ fn fields_of(u: &U, d: &Value) -> Value {
 
 /// "75", "1:15" or "0:01:15.5" as seconds.
 pub(crate) fn parse_time(t: &str) -> Option<f64> {
-    let t = t.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let mut sec = 0.0;
-    for part in t.split(':') {
-        sec = sec * 60.0 + part.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)?;
-    }
-    Some(sec)
+    nyxframe_forms::parse_clock(t)
 }
 
 fn clock(sec: f64) -> String {
@@ -1026,6 +1019,11 @@ fn resume_save(key: &str, v: Option<Value>) {
     let now = js_sys::Date::now();
     // Sessions last 12 hours on the server.
     m.retain(|_, x| now - x["at"].as_f64().unwrap_or(0.0) < 12.0 * 3600.0 * 1000.0);
+    // Never more than 50 remembered sessions (oldest go first).
+    while m.len() >= 50 {
+        let Some(oldest) = m.iter().min_by(|a, b| a.1["at"].as_f64().unwrap_or(0.0).total_cmp(&b.1["at"].as_f64().unwrap_or(0.0))).map(|(k, _)| k.clone()) else { break };
+        m.remove(&oldest);
+    }
     match v {
         Some(v) => {
             m.insert(key.to_string(), v);
@@ -1463,7 +1461,11 @@ pub fn start() {
         on(&u.drop, "drop", move |e| {
             e.prevent_default();
             class(&d2, "over", false);
-            set_files(&u2, e.dyn_ref::<web_sys::DragEvent>().and_then(|x| x.data_transfer()).and_then(|t| t.files()));
+            let dt = e.dyn_ref::<web_sys::DragEvent>().and_then(|x| x.data_transfer());
+            if dt.as_ref().is_some_and(|t| extras::dropped(&u2, t)) {
+                return;
+            }
+            set_files(&u2, dt.and_then(|t| t.files()));
         });
     }
     on(&u.drop, "click", |e| {

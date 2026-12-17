@@ -15,6 +15,34 @@
 pub mod look;
 pub mod metastrip;
 
+/// "75", "1:15" or "0:01:15.5" as seconds (trim points typed by hand).
+/// None for anything else, including more than three parts.
+pub fn parse_clock(t: &str) -> Option<f64> {
+    let t = t.trim();
+    if t.is_empty() || t.split(':').count() > 3 || t.len() > 20 {
+        return None;
+    }
+    let mut sec = 0.0;
+    for part in t.split(':') {
+        sec = sec * 60.0 + part.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)?;
+    }
+    Some(sec)
+}
+
+#[cfg(test)]
+mod clock_tests {
+    #[test]
+    fn clocks() {
+        assert_eq!(super::parse_clock("75"), Some(75.0));
+        assert_eq!(super::parse_clock("1:15"), Some(75.0));
+        assert_eq!(super::parse_clock("0:01:15.5"), Some(75.5));
+        assert_eq!(super::parse_clock("1:2:3:4"), None);
+        assert_eq!(super::parse_clock("-3"), None);
+        assert_eq!(super::parse_clock("NaN"), None);
+        assert_eq!(super::parse_clock(""), None);
+    }
+}
+
 /// Longest title the server stores.
 pub const TITLE_MAX: usize = 160;
 /// Categories one post can be listed in: the main one plus six more.

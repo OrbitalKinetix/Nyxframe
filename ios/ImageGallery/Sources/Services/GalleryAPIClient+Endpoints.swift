@@ -354,6 +354,13 @@ extension GalleryAPIClient {
         /// Where the media came from; a YouTube link also imports that
         /// video's comments, description and chapters.
         var sourceURL: String = ""
+        /// Videos: cut from / to (seconds, checked by `uploadEdits`).
+        var trimStart: Double? = nil
+        var trimEnd: Double? = nil
+        /// Turn clockwise: 0, 90, 180, 270.
+        var rotate: Int = 0
+        /// Keep a picture's camera info and location.
+        var keepMetadata: Bool = false
     }
 
     /// Internal, not private -- `BackgroundUploadManager` builds the same
@@ -376,7 +383,11 @@ extension GalleryAPIClient {
             thumbnailToken: fields.thumbnailToken,
             subcategoryNames: fields.subcategoryNames,
             extraCategoryNames: fields.extraCategoryNames,
-            sourceUrl: fields.sourceURL
+            sourceUrl: fields.sourceURL,
+            trimStart: fields.trimStart,
+            trimEnd: fields.trimEnd,
+            rotate: Int32(fields.rotate),
+            keepMetadata: fields.keepMetadata
         ))
     }
 

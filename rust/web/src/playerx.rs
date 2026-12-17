@@ -130,6 +130,9 @@ fn sleep_timer(root: &Element, v: &HtmlVideoElement) {
                 _ => 0,
             };
             mode.set(next);
+            if next == 0 {
+                v2.set_volume(base.get());
+            }
             deadline.set(if next > 0 { js_sys::Date::now() + next as f64 * 60_000.0 } else { 0.0 });
             base.set(v2.volume());
             class(&b2, "on", next != 0);
@@ -144,6 +147,15 @@ fn sleep_timer(root: &Element, v: &HtmlVideoElement) {
                 -1 => "Stops at the end of this video".to_string(),
                 m => format!("Stops in {m} minutes"),
             });
+        });
+    }
+    // Paused during the fade: the volume goes back to where it was.
+    {
+        let (v3, base, mode) = (v.clone(), base_volume.clone(), mode.clone());
+        on(v, "pause", move |_| {
+            if mode.get() != 0 && (v3.volume() - base.get()).abs() > 0.01 {
+                v3.set_volume(base.get());
+            }
         });
     }
     let v2 = v.clone();
@@ -192,14 +204,19 @@ fn cast(root: &Element, v: &HtmlVideoElement, direct: Option<String>) {
         e.stop_propagation();
         // A Media Source stream can't leave the browser: play the file instead.
         if v2.src().starts_with("blob:") {
+            let native_hls = !v2.can_play_type("application/vnd.apple.mpegurl").is_empty();
             match &direct {
-                Some(u) => {
-                    let t = v2.current_time();
-                    v2.set_src(u);
-                    v2.set_current_time(t);
+                _ if direct.as_deref().is_some_and(|u| u.starts_with('/') || u.starts_with("https://")) || native_hls => {
+                    // The player stops its stream and plays the file, or hands
+                    // the stream to the browser's own HLS (ui.rs `nyxp:direct`).
+                    if let Ok(ev) = web_sys::CustomEvent::new("nyxp:direct") {
+                        let _ = root2.dispatch_event(&ev);
+                    }
                     let _ = js_sys::Reflect::set(&v2, &"disableRemotePlayback".into(), &false.into());
+                    bubble(&root2, if direct.is_some() { "Switched to the original file for casting. Press Cast again." } else { "Ready to cast. Press Cast again." });
+                    return;
                 }
-                None => {
+                _ => {
                     bubble(&root2, "This video can't be cast from the browser.");
                     return;
                 }
@@ -279,6 +296,13 @@ fn zoom(root: &Element, v: &HtmlVideoElement) {
         let (z, v2, root2) = (z.clone(), v.clone(), root.clone());
         on(&reset, "click", move |e| {
             e.stop_propagation();
+            z.scale.set(1.0);
+            apply(&v2, &z, &root2);
+        });
+    }
+    {
+        let (z, v2, root2) = (z.clone(), v.clone(), root.clone());
+        on(v, "emptied", move |_| {
             z.scale.set(1.0);
             apply(&v2, &z, &root2);
         });

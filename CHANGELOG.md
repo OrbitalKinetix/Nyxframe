@@ -16,6 +16,10 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- [iOS] Upload: trim videos and turn videos or pictures before posting, keep camera info if you want it, see how much storage the upload takes, and get asked first if you already posted that exact file.
+- [iOS] Upload: Recent uploads (the clock button) lists your uploads of the last day, with Retry for ones that failed on the server.
+- Drag a whole folder onto the upload page: every picture and video in it is queued (up to 500), with each folder as the subcategory.
+- Videos without a downloadable original can now be cast and sent to AirPlay too, in browsers that play HLS themselves (Safari, Chrome on Android).
 - Videos start faster: resting the pointer on a video card (or pressing it on a phone) loads the start of that video ahead, and the next video loads in the last seconds of the one you're watching.
 - Sleep timer for videos: the moon button in the player stops playback at the end of the video or after 15, 30 or 60 minutes, fading the sound out.
 - Zoom into a video: pinch on phones or Ctrl + scroll on a computer, then drag to look around.
@@ -30,7 +34,7 @@ back to the commit titles, so write them here.
 - Drop files on any page, or paste a picture, and the upload page opens with them already chosen.
 - Choose a whole folder to upload: every picture and video in it is queued, and each file's folder becomes its subcategory.
 - Saved upload details: save a category, tags, visibility and options as a named set and use it again on any device. "Use these details for all files" copies them across a whole batch.
-- Trim and turn before posting: set a start and end for a video (or take them from the preview) and turn videos or pictures a quarter turn, all without re-encoding videos.
+- Trim and turn before posting: set a start and end for a video (or take them from the preview) and turn videos or pictures a quarter turn. Cuts land exactly where you set them.
 - A slider under the video preview to pick the exact frame for the thumbnail.
 - The upload page shows how much room your files will take before you send them, and a Recent uploads list with Retry for ones that failed on the server (no need to send the file again).
 - Before uploading, Nyxframe checks whether you already posted that exact file and asks first.
@@ -81,6 +85,8 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Videos load lighter and start sooner in the browser: new video qualities are stored as fragmented MP4 (CMAF), which plays without being repackaged on your device. Existing videos keep working as they are.
+- Apple TV scrub previews also work for videos stored the new way.
 - The player no longer downloads a higher quality than its size on screen can show (a small window or the mini player); it goes back up in full screen.
 - Cards show the picture's main colour while their thumbnail loads, and phones and small cards get smaller thumbnails.
 - Pages begin loading their styles, player code and main picture sooner (Early Hints).
@@ -119,6 +125,11 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- A video trimmed to start past its end, or a cut that fails, keeps the original instead of posting an empty video; a stuck cut gives up after 30 minutes.
+- A failed upload is only kept for Retry when the server has room for it.
+- Pausing during the sleep timer's fade puts the volume back; zoom resets when the video changes.
+- The phone "drop anywhere" and folder pickers stop at a sensible number of files instead of freezing the page.
+- Casting switches the player to the original file properly instead of leaving the stream running underneath.
 - Playlist videos that are premieres or live streams now wait until they air instead of failing; ones that already failed this way are queued again.
 - Videos saved from YouTube get YouTube's captions even when YouTube asks the site to sign in first, instead of waiting for captions to be made from scratch.
 - Verifying your age for 18+ posts no longer fails with "Invalid birthdate".
@@ -132,6 +143,11 @@ back to the commit titles, so write them here.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
 
 ### Security
+- A phone upload link can only send files (up to 100 per link): it can no longer list, retry or change your other uploads, and what it sends always arrives private.
+- "Watching now" only counts viewers of posts they are allowed to see, and its records are cleared every five minutes.
+- Playlist previews and pasted links are limited (two previews at a time for the whole site, a few kept per person), and a followed site link must stay on that site.
+- Turning a picture refuses images with absurd dimensions instead of using up the server's memory, and a picture whose metadata can't be read is kept as it was instead of failing.
+- Every new feature can be switched off on the server without a rebuild, and features wait until the database upgrade has run instead of failing.
 - Another website can no longer post to Nyxframe as you while you're signed in (likes, comments, messages, settings): changes now have to come from Nyxframe itself or the apps.
 - Setting up two-factor sign-in again no longer switches off the one you have; turn it off first (that asks for your password). Password and 2FA checks are now limited to a few tries at a time.
 - Notifications can only be delivered to real browser push services.

@@ -26,6 +26,9 @@ pub struct MediaPlaylist {
     pub segments: Vec<Segment>,
     /// True once the playlist is complete (ENDLIST or a VOD playlist).
     pub ended: bool,
+    /// `#EXT-X-MAP` URI: the init segment of fragmented MP4 (CMAF)
+    /// segments. None = MPEG-TS.
+    pub map: Option<String>,
 }
 
 impl MediaPlaylist {
@@ -99,6 +102,10 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
             seq = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = line.strip_prefix("#EXTINF:") {
             next_duration = v.split(',').next().and_then(|d| d.trim().parse().ok());
+        } else if let Some(v) = line.strip_prefix("#EXT-X-MAP:") {
+            if p.map.is_none() {
+                p.map = attributes(v).into_iter().find(|(k, _)| k == "URI").map(|(_, u)| u).filter(|u| !u.is_empty());
+            }
         } else if line == "#EXT-X-ENDLIST" || line == "#EXT-X-PLAYLIST-TYPE:VOD" {
             p.ended = true;
         } else if !line.is_empty() && !line.starts_with('#') {
@@ -125,9 +132,17 @@ pub struct IFrame {
 /// ranges). Apple TV scrubbing shows these frames as previews; without one
 /// the scrub bar is blank. `query` is appended to every URI (the access
 /// token), `ended` closes it (else it is an EVENT playlist that grows).
-pub fn iframe_playlist(frames: &[IFrame], query: &str, ended: bool) -> String {
+/// `map`: the init segment of fragmented-MP4 segments (with its query).
+pub fn iframe_playlist(frames: &[IFrame], query: &str, ended: bool, map: Option<&str>) -> String {
     let target = frames.iter().map(|f| f.duration).fold(1.0_f64, f64::max).ceil() as u64;
-    let mut out = format!("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:{}\n#EXT-X-I-FRAMES-ONLY\n", if ended { "VOD" } else { "EVENT" });
+    let mut out = format!(
+        "#EXTM3U\n#EXT-X-VERSION:{}\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:{}\n#EXT-X-I-FRAMES-ONLY\n",
+        if map.is_some() { 6 } else { 4 },
+        if ended { "VOD" } else { "EVENT" }
+    );
+    if let Some(m) = map {
+        out.push_str(&format!("#EXT-X-MAP:URI=\"{m}\"\n"));
+    }
     for f in frames {
         out.push_str(&format!("#EXTINF:{:.3},\n#EXT-X-BYTERANGE:{}@0\n{}{}\n", f.duration, f.length, f.uri, query));
     }
@@ -180,13 +195,13 @@ mod tests {
     #[test]
     fn iframe_playlist_lists_byte_ranges() {
         let frames = vec![IFrame { uri: "seg_00000.ts".into(), duration: 6.0, length: 30080 }, IFrame { uri: "seg_00001.ts".into(), duration: 4.5, length: 25004 }];
-        let text = iframe_playlist(&frames, "?access=abc", true);
+        let text = iframe_playlist(&frames, "?access=abc", true, None);
         assert!(text.contains("#EXT-X-I-FRAMES-ONLY"));
         assert!(text.contains("#EXT-X-TARGETDURATION:6"));
         assert!(text.contains("#EXT-X-BYTERANGE:30080@0\nseg_00000.ts?access=abc"));
         assert!(text.contains("#EXT-X-PLAYLIST-TYPE:VOD"));
         assert!(text.ends_with("#EXT-X-ENDLIST\n"));
-        let open = iframe_playlist(&frames[..1], "", false);
+        let open = iframe_playlist(&frames[..1], "", false, Some("init.mp4"));
         assert!(open.contains("EVENT") && !open.contains("ENDLIST"));
     }
 }

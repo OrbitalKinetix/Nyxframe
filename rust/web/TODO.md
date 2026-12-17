@@ -1,5 +1,12 @@
 # rust/web — to do
 
+## 2026-12-17 — guardrails, fMP4, folder drop, cast without a file
+- [x] `engine.rs`: `Plan::Init` / `set_init` / `push_cmaf` (fMP4 pass-through); test on the real fixture.
+- [x] `stream.rs` / `warm.rs`: fetch init segments.
+- [x] `upload/extras.rs` `dropped`: dragged folders (webkitGetAsEntry, 500 files, 8 levels), `nyxFolder` path.
+- [x] `playerx.rs` cast via `nyxp:direct`; `ui.rs` `play_native_hls` when there's no plain file.
+- [x] Caps: quickdrop, phone picker, resume map, context ids; warm skips slow links.
+
 ## 2026-12-08 — site radio, replace image, YouTube tab
 - [x] Admin > Speed: "GPU encoder" line from `gpu` in /api/admin/speed (healthy / paused / stuck / test failing /
       worker not answering, with job counters); see server/src/gpu.rs.

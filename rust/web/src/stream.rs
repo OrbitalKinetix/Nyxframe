@@ -259,7 +259,7 @@ impl Stream {
             let on_top = self.on_top.borrow().clone();
             if let Some(cb) = on_top {
                 let hit = match &plan {
-                    Plan::Playlist { variant, .. } | Plan::Segment { variant, .. } => is_top(*variant),
+                    Plan::Playlist { variant, .. } | Plan::Segment { variant, .. } | Plan::Init { variant, .. } => is_top(*variant),
                     _ => false,
                 };
                 if hit {
@@ -275,6 +275,18 @@ impl Stream {
                         e.set_playlist(variant, &pl.text, Some(pl.url));
                     }
                     self.update_duration();
+                }
+                Plan::Init { variant, url } => {
+                    let got = fetch_retry(&url, None, true).await?;
+                    let mut eng = self.engine.borrow_mut();
+                    let Some(e) = eng.as_mut() else { return Ok(()) };
+                    if e.set_init(variant, got.bytes).is_err() {
+                        e.mark_unsupported(variant);
+                        if !e.playable() {
+                            return Err("This video can't play in this browser.".into());
+                        }
+                        e.seek(self.video.current_time());
+                    }
                 }
                 Plan::Segment { variant, index, url } => {
                     let ctrl = AbortController::new().map_err(|_| "abort")?;

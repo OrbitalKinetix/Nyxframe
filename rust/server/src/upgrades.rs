@@ -61,10 +61,43 @@ CREATE INDEX IF NOT EXISTS media_presence_seen_idx ON media_presence (seen_at);
 CREATE INDEX IF NOT EXISTS playlist_imports_channel_idx ON playlist_imports (channel_id) WHERE channel_id IS NOT NULL;
 ";
 
+static READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether SCHEMA applied. Everything that reads its tables / columns checks
+/// this first and stands down (with one log line) instead of failing every
+/// pass when the database user couldn't ALTER.
+pub fn ready() -> bool {
+    READY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A feature switched off with GALLERY_DISABLE_<NAME>=1 (websub, handoff,
+/// presence, removed_actions, previews, feed_checks): a way out without a
+/// rebuild if one misbehaves.
+pub fn off(name: &str) -> bool {
+    std::env::var(format!("GALLERY_DISABLE_{}", name.to_uppercase())).is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
+}
+
+/// Logged once per feature when it stands down because the schema isn't there.
+pub fn not_ready(feature: &str) -> bool {
+    if ready() {
+        return false;
+    }
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.iter().any(|f| f == feature) {
+        println!("[nyxframe] {feature}: off until scripts/pg_add_upload_playlist_upgrades.sql is applied");
+        said.push(feature.to_string());
+    }
+    true
+}
+
 /// Runs SCHEMA once at start.
 pub async fn ensure(app: &crate::app::App) {
     match app.db.batch(SCHEMA).await {
-        Ok(()) => println!("[nyxframe] schema upgrades: ok"),
+        Ok(()) => {
+            READY.store(true, std::sync::atomic::Ordering::Relaxed);
+            println!("[nyxframe] schema upgrades: ok")
+        }
         Err(e) => println!("[nyxframe] WARNING: schema upgrades failed (apply scripts/pg_add_upload_playlist_upgrades.sql): {e}"),
     }
 }

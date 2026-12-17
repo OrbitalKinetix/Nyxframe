@@ -1637,7 +1637,7 @@ pub async fn upload_phone(req: Req) -> R<Reply> {
             ol.list #phone-list {}
         }
     };
-    Ok(layout(&req, None, "", Head::t("Send to Nyxframe"), body).header("Referrer-Policy", "no-referrer"))
+    Ok(layout(&req, None, "", Head::t("Send to Nyxframe"), body).header("Referrer-Policy", "no-referrer").header("X-Robots-Tag", "noindex, nofollow"))
 }
 
 /// The tabs over both upload pages.

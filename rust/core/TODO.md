@@ -1,5 +1,12 @@
 # rust/core — to do
 
+## 2026-12-17 — upload tools for the apps (`uploads.rs`)
+- [x] `upload_quota`, `upload_quota_line`, `upload_jobs`, `retry_upload_job`, `upload_precheck` (SHA-256 of the
+      file in Rust, files up to 2 GB), `upload_edits` (trim/turn checked; `nyxframe_forms::parse_clock`).
+- [x] `UploadFormValues`: `trim_start`, `trim_end`, `rotate`, `keep_metadata` (UniFFI defaults, old callers fine).
+- [ ] Drafts (`/api/upload/drafts`) in the apps.
+- [ ] Phone handoff from the app (open `/upload/phone#token` links in the app instead of Safari).
+
 ## 2026-12-08 — site radio + replace image
 - [x] `music.rs`: engine follows the server broadcast (apply_air, sync every 30 s, hand-over in tick, drift
       correction, owner controls via `/api/admin/background-music/air`); station/radio/hide/previous are no-ops;

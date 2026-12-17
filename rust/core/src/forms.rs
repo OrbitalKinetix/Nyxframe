@@ -159,6 +159,17 @@ pub struct UploadFormValues {
     /// Where the media came from; a YouTube link also imports its comments,
     /// description and chapters.
     pub source_url: String,
+    /// Videos: cut from / to (seconds; from `upload_edits`).
+    #[uniffi(default = None)]
+    pub trim_start: Option<f64>,
+    #[uniffi(default = None)]
+    pub trim_end: Option<f64>,
+    /// Turn clockwise: 0, 90, 180 or 270 (videos and pictures).
+    #[uniffi(default = 0)]
+    pub rotate: i32,
+    /// Keep a picture's camera info and location (removed by default).
+    #[uniffi(default = false)]
+    pub keep_metadata: bool,
 }
 
 /// The upload form fields for `values`.
@@ -201,6 +212,21 @@ pub fn upload_form_fields(values: UploadFormValues) -> HashMap<String, String> {
     if let Some(j) = list(values.extra_category_names) {
         form.insert("extra_category_names_json".into(), j);
     }
+    let edits = crate::uploads::upload_edits(values.trim_start.map(|s| s.to_string()).unwrap_or_default(), values.trim_end.map(|s| s.to_string()).unwrap_or_default(), values.rotate);
+    if edits.error.is_none() {
+        if let Some(s) = edits.trim_start {
+            form.insert("trim_start".into(), format!("{s:.3}"));
+        }
+        if let Some(e) = edits.trim_end {
+            form.insert("trim_end".into(), format!("{e:.3}"));
+        }
+    }
+    if edits.rotate != 0 {
+        form.insert("rotate".into(), edits.rotate.to_string());
+    }
+    if values.keep_metadata {
+        form.insert("keep_metadata".into(), "true".into());
+    }
     let source = values.source_url.trim();
     if !source.is_empty() {
         form.insert("source_url".into(), source.to_string());
@@ -211,6 +237,15 @@ pub fn upload_form_fields(values: UploadFormValues) -> HashMap<String, String> {
 #[cfg(test)]
 mod upload_form_tests {
     use super::*;
+
+    #[test]
+    fn upload_form_carries_edits() {
+        let f = upload_form_fields(UploadFormValues { trim_start: Some(75.0), trim_end: Some(120.5), rotate: -90, keep_metadata: true, ..Default::default() });
+        assert_eq!((f["trim_start"].as_str(), f["trim_end"].as_str(), f["rotate"].as_str(), f["keep_metadata"].as_str()), ("75.000", "120.500", "270", "true"));
+        // A backwards trim is left out (the form says why before sending).
+        let f = upload_form_fields(UploadFormValues { trim_start: Some(9.0), trim_end: Some(3.0), ..Default::default() });
+        assert!(!f.contains_key("trim_start") && !f.contains_key("trim_end") && !f.contains_key("rotate"));
+    }
 
     #[test]
     fn upload_form_matches_the_old_swift_mapping() {

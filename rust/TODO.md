@@ -1,5 +1,44 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-17 — guardrails on the upload / playlist / player work, fMP4 switch
+
+### Guardrails (server)
+- [x] `upgrades::ready()` / `not_ready()`: features on the new columns stand down (one log line) until the schema
+      upgrade ran: playlist sweep + digest, WebSub, presence, drafts; `squeeze` works with or without the column.
+- [x] Kill switches `GALLERY_DISABLE_<NAME>=1`: websub, handoff, presence, removed_actions, previews, feed_checks,
+      cmaf (new renditions stay MPEG-TS).
+- [x] Handoff: only init / chunk / finish / GET job; uploads forced private (no publish_at, pinned); 100 files per
+      link per 30 min; a handoff can't mint a handoff; token length capped.
+- [x] Presence: only posts the viewer may see; `presence_prune` job every 5 min.
+- [x] WebSub notice: bodies over 256 KB ignored (202).
+- [x] Preview: 2 listings at a time site-wide (429), cache 40 entries / 3 per user.
+- [x] `mark_removed`: a hidden video that comes back is made visible again (playlist's visibility).
+- [x] `site_link_ok`: a site import's page link must be https on that import's site (no port / login).
+- [x] Trim: start past the end keeps the original; 30 min timeout; result must probe ≥ 0.5 s; exact cut by
+      re-encoding (libx264 veryfast crf 18, 4 threads) when the start is > 0.3 s after a keyframe (MP4/MOV, ≤ 30 min).
+- [x] `rotate_image`: decode limits (20000 px, 512 MB). Metadata strip behind `catch_unwind`; fuzz test in forms.
+- [x] `.kept` files only with 3× their size free; `my_jobs` scans at most 5000 entries; retry 30/h.
+- [x] Phone page `X-Robots-Tag: noindex`.
+
+### Guardrails (website)
+- [x] quickdrop 50 files / 8 GB; phone picker 50; resume map 50 sessions; context ids 500 and a sanity check.
+- [x] warm: skipped on Save-Data / 2G / 3G; only `/api/media/` masters.
+- [x] Sleep timer volume restore on pause / off; zoom reset on `emptied`; cast goes through `nyxp:direct`
+      (`play_direct`, or `play_native_hls` when there's no plain file).
+
+### fMP4 (CMAF)
+- [x] New transcoded H.264 rungs are fMP4 (`video::rung_fmp4`): `.cmaf` marker, one format per rendition (a dir
+      with .ts segments stays TS), resumed runs write `init_r.mp4` (checked: ffmpeg 6.1 keeps timestamps on resume).
+- [x] Web engine: `Plan::Init`, init segments checked (`cmaf::codecs`), segments appended as they are (`retime`
+      per rendition run, re-anchored on a > 0.5 s jump). TS renditions still go through the transmuxer.
+- [x] I-frame playlists for fMP4 rungs (`EXT-X-MAP`, video-track byte ranges).
+- [ ] Watch after deploy: first plays of new renditions on Chrome, Firefox, Safari (native HLS) and Apple TV.
+- [ ] Stream copies ("original") stay MPEG-TS (see `rust/player/TODO.md`).
+
+### Not done (needs the owner)
+- [ ] Cloudflare Early Hints: the API token in `.env` can't edit zone settings (9109). Turn on in the dashboard
+      (Speed → Optimization → Early Hints) or give the token "Zone Settings: Edit".
+
 ## 2026-12-17 — debug pass + guardrail audit
 
 Whole-project pass (server, core, web wasm, iOS glue): clippy + tests over the workspace, then a guardrail review

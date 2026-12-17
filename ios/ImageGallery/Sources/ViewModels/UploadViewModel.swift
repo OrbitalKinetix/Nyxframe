@@ -58,6 +58,11 @@ struct UploadFileDetails: Codable, Equatable {
     var tags = ""
     var isAdult = false
     var sourceURL = ""
+    /// Videos: cut from / to, as typed ("1:15"); checked by the core's `uploadEdits`.
+    var trimStart: String?
+    var trimEnd: String?
+    /// Turn clockwise: 0, 90, 180, 270.
+    var rotate: Int?
 
     var subcategoryList: [String] {
         subcategories.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -129,6 +134,17 @@ final class UploadViewModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var possibleDuplicates: [DuplicateMatch] = []
     @Published var isAnalyzing = false
+    /// Keep pictures' camera info and location (removed by default).
+    @Published var keepMetadata = false
+    /// "This upload uses 1.4 GB (8.6 GB left after)" (empty = no limit).
+    @Published private(set) var quotaLine = ""
+    /// Posts that are an exact copy of a picked file (asked before sending).
+    @Published var exactCopies: [UploadDuplicate] = []
+    /// Your uploads of the last day (the Recent uploads sheet).
+    @Published private(set) var recentJobs: [UploadJob] = []
+    private var quota: UploadQuota?
+    /// Set once the person chose "Upload anyway".
+    private var copiesConfirmed = false
 
     /// Most files one bulk upload takes.
     static let maxFiles = 20
@@ -430,6 +446,26 @@ final class UploadViewModel: ObservableObject {
             errorMessage = "Choose a photo or video first."
             return false
         }
+        // Trim points that don't make sense stop here (the server would drop them).
+        let edits = uploadEdits(trimStart: details.trimStart ?? "", trimEnd: details.trimEnd ?? "", rotate: Int32(details.rotate ?? 0))
+        if let problem = edits.error {
+            errorMessage = problem
+            return false
+        }
+        // Exact copies of something already posted: ask once before sending.
+        if !copiesConfirmed {
+            isUploading = true
+            var found: [UploadDuplicate] = []
+            for file in files {
+                found += await NyxCoreBridge.shared.uploadPrecheck(path: file.fileURL.path)
+            }
+            isUploading = false
+            if !found.isEmpty {
+                exactCopies = found
+                return false
+            }
+        }
+        copiesConfirmed = false
         // The on-screen file counts as done when it's complete.
         guard currentIsComplete else {
             errorMessage = placementError ?? "Give this file a title."
@@ -472,6 +508,11 @@ final class UploadViewModel: ObservableObject {
             fields.subcategoryNames = d.subcategoryList
             fields.extraCategoryNames = d.extraCategories
             fields.sourceURL = d.sourceURL
+            let e = uploadEdits(trimStart: file.isVideo ? (d.trimStart ?? "") : "", trimEnd: file.isVideo ? (d.trimEnd ?? "") : "", rotate: Int32(d.rotate ?? 0))
+            fields.trimStart = e.trimStart
+            fields.trimEnd = e.trimEnd
+            fields.rotate = Int(e.rotate)
+            fields.keepMetadata = keepMetadata
             // A custom thumbnail goes up first (small, foreground); its
             // token rides along and the server attaches it to the post.
             if file.isVideo, let thumbnail = file.customThumbnail {
@@ -490,6 +531,34 @@ final class UploadViewModel: ObservableObject {
         Task { NyxCoreBridge.shared.clearCache(prefix: "/api/me/media") }
         Haptics.light()
         return true
+    }
+
+    /// "Upload anyway" after the exact-copy question.
+    func confirmCopies() async -> Bool {
+        exactCopies = []
+        copiesConfirmed = true
+        return await submit()
+    }
+
+    /// Storage line for the files picked now.
+    func refreshQuota() async {
+        if quota == nil { quota = try? await NyxCoreBridge.shared.uploadQuota() }
+        guard let quota else { return }
+        quotaLine = files.isEmpty ? "" : uploadQuotaLine(quota: quota, bytes: Int64(files.reduce(0) { $0 + $1.size }))
+    }
+
+    func loadRecentJobs() async {
+        recentJobs = (try? await NyxCoreBridge.shared.uploadJobs()) ?? []
+    }
+
+    func retry(_ job: UploadJob) async {
+        do {
+            try await NyxCoreBridge.shared.retryUploadJob(jobId: job.id)
+            Haptics.light()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        await loadRecentJobs()
     }
 
     /// Average progress of the queued uploads while this screen is open.
@@ -533,5 +602,8 @@ final class UploadViewModel: ObservableObject {
         pickerItems = []
         scheduleEnabled = false
         possibleDuplicates = []
+        exactCopies = []
+        copiesConfirmed = false
+        quotaLine = ""
     }
 }

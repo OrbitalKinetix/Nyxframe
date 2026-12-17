@@ -6,6 +6,7 @@ struct UploadView: View {
     @StateObject private var viewModel = UploadViewModel()
     @State private var showingQueued = false
     @State private var showingPostPicker = false
+    @State private var showingRecent = false
     @State private var queuedCount = 0
     /// "files" (this form) or "playlists" (PlaylistImportsView).
     @State private var mode = "files"
@@ -198,6 +199,27 @@ struct UploadView: View {
                         Toggle("18+", isOn: $viewModel.details.isAdult)
                     }
 
+                    if let file = viewModel.currentFile {
+                        UploadCardSection("Edit", "crop.rotate") {
+                            if file.isVideo {
+                                HStack {
+                                    TextField("Start (0:00)", text: optionalText(\.trimStart))
+                                        .keyboardType(.numbersAndPunctuation)
+                                    TextField("End", text: optionalText(\.trimEnd))
+                                        .keyboardType(.numbersAndPunctuation)
+                                }
+                                .textFieldStyle(.roundedBorder)
+                            }
+                            Picker("Turn", selection: Binding(get: { viewModel.details.rotate ?? 0 }, set: { viewModel.details.rotate = $0 })) {
+                                Text("None").tag(0)
+                                Text("90° right").tag(90)
+                                Text("180°").tag(180)
+                                Text("90° left").tag(270)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                    }
+
                     if viewModel.isBulk {
                         Button {
                             viewModel.finishCurrent()
@@ -217,6 +239,13 @@ struct UploadView: View {
                         Toggle("Comments enabled", isOn: $viewModel.commentsEnabled)
                         Toggle("Downloads enabled", isOn: $viewModel.downloadsEnabled)
                         Toggle("AI metadata", isOn: $viewModel.autoAI)
+                        Toggle("Keep camera info and location", isOn: $viewModel.keepMetadata)
+                    }
+
+                    if !viewModel.quotaLine.isEmpty {
+                        Label(viewModel.quotaLine, systemImage: "internaldrive")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
 
                     UploadCardSection("Schedule", "clock") {
@@ -255,6 +284,30 @@ struct UploadView: View {
             }
         }
         .task { await viewModel.loadCategories() }
+        .task(id: viewModel.files.count) { await viewModel.refreshQuota() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showingRecent = true } label: { Label("Recent uploads", systemImage: "clock.arrow.circlepath") }
+            }
+        }
+        .sheet(isPresented: $showingRecent) {
+            RecentUploadsSheet(viewModel: viewModel)
+        }
+        .alert("Already posted", isPresented: Binding(get: { !viewModel.exactCopies.isEmpty }, set: { if !$0 { viewModel.exactCopies = [] } })) {
+            Button("Upload anyway") {
+                Task {
+                    let count = viewModel.files.count
+                    if await viewModel.confirmCopies() {
+                        queuedCount = count
+                        showingQueued = true
+                        viewModel.reset()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(viewModel.exactCopies.prefix(3).map { ($0.own ? "You posted “" : "Already on the site: “") + $0.title + "”" }.joined(separator: "\n"))
+        }
         // "Queued", not "complete": the transfers run in
         // BackgroundUploadManager; the real outcome arrives later as a
         // separate notice (ImageGalleryApp.swift's completionNotice alert).
@@ -263,6 +316,11 @@ struct UploadView: View {
         } message: {
             Text("You can leave this screen — we'll let you know when it's ready.")
         }
+    }
+
+    /// A text field bound to an optional detail (empty = nil).
+    private func optionalText(_ key: WritableKeyPath<UploadFileDetails, String?>) -> Binding<String> {
+        Binding(get: { viewModel.details[keyPath: key] ?? "" }, set: { viewModel.details[keyPath: key] = $0.isEmpty ? nil : $0 })
     }
 
     // MARK: Category helpers

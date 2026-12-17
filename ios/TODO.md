@@ -1,5 +1,13 @@
 # Nyxframe iOS / tvOS — to do
 
+## 2026-12-17 — upload tools (core `uploads.rs`, thin Swift)
+- [x] Upload form: Edit card (trim start/end for videos, turn for videos and pictures), "Keep camera info and
+      location", storage line for the picked files, "Already posted" question (exact-copy check before sending).
+- [x] `RecentUploadsSheet.swift`: uploads of the last day with Retry (clock button in the toolbar).
+- [x] Linux check: bindings generated, every changed call type-checked with swift:6.0-jammy. The SwiftUI views
+      compile in CI only.
+- [ ] CI screenshots of the upload form with the Edit card and the Recent uploads sheet.
+
 ## 2026-12-16 — Verify age with Apple (Declared Age Range)
 Logic in Rust: core `rust/core/src/agecheck.rs` (`verifyAgeApple`, `verifyAgeBirthdate`); server `rust/server/src/agecheck.rs`.
 Swift: `Services/AppleAgeCheck.swift` (asks Apple, iOS 26+, `#if canImport(DeclaredAgeRange)`), `AgeVerificationView` draws it.

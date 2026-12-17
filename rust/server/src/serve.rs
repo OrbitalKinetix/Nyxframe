@@ -986,7 +986,7 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     // Still encoding: serve the whole planned VOD playlist, never ffmpeg's
     // growing EVENT one (players treat that as live: Apple TV's "live mode",
     // resume points and long jumps going back to the start).
-    let fmp4 = video::profile(&quality).is_some_and(|p| p.hevc);
+    let fmp4 = video::rung_fmp4(&dir, &quality);
     // The stream copy's plan comes from a keyframe scan: instant when it
     // was scanned ahead of time (upload / `keyframe_backfill`), else it may
     // take a while on a long video. Wait up to 15 s for it: a playlist that
@@ -1054,8 +1054,8 @@ pub(crate) async fn iframe_rung(app: &App, id: i64, item: &Value, quality: &str,
     let rung = if base != "original" && info.is_some_and(|i| video::upscale_or_same(base, &i)) { "original" } else { base };
     let dir = video::variant_dir(app, id, rung, &video::digest_seed(id, item));
     let playlist = format!("{dir}/playlist.m3u8");
-    let has_ts = crate::util::blocking(|| std::fs::read_to_string(&playlist)).ok().is_some_and(|t| t.lines().any(|l| l.starts_with("seg_") && l.ends_with(".ts")));
-    has_ts.then(|| (rung.to_string(), dir))
+    let has_segs = crate::util::blocking(|| std::fs::read_to_string(&playlist)).ok().is_some_and(|t| t.lines().any(|l| l.starts_with("seg_") && (l.ends_with(".ts") || l.ends_with(".m4s"))));
+    has_segs.then(|| (rung.to_string(), dir))
 }
 
 /// Per rendition dir: the frames measured so far (segment name, duration,
@@ -1066,8 +1066,9 @@ static IFRAMES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<S
 const IFRAME_INDEX: &str = "iframes.idx";
 
 /// Reads a segment from the front until its first frame is closed (at most
-/// 2 MB; a 1080p keyframe is far smaller).
-fn measure_first_frame(path: &str) -> Option<usize> {
+/// 2 MB; a 1080p keyframe is far smaller). `cmaf`: fragmented MP4, with
+/// the video track id from its init segment.
+fn measure_first_frame(path: &str, cmaf: Option<Option<u32>>) -> Option<usize> {
     use std::io::Read;
     let mut f = std::fs::File::open(path).ok()?;
     let total = f.metadata().ok()?.len() as usize;
@@ -1077,7 +1078,11 @@ fn measure_first_frame(path: &str) -> Option<usize> {
         let n = f.read(&mut chunk).ok()?;
         buf.extend_from_slice(&chunk[..n]);
         let complete = n == 0 || buf.len() >= total;
-        if let Some(len) = nyxframe_player::ts::first_frame_len(&buf, complete) {
+        let len = match cmaf {
+            Some(track) => nyxframe_player::cmaf::first_frame_len(&buf, complete, track),
+            None => nyxframe_player::ts::first_frame_len(&buf, complete),
+        };
+        if let Some(len) = len {
             return Some(len);
         }
         if complete {
@@ -1126,20 +1131,25 @@ pub async fn hls_iframes(req: Req) -> R<Reply> {
         }
         let text = std::fs::read_to_string(format!("{dir2}/playlist.m3u8")).unwrap_or_default();
         let playlist = nyxframe_player::m3u8::parse_media(&text);
+        let is_seg = |u: &str| u.ends_with(".ts") || u.ends_with(".m4s");
+        // fMP4: the frames are measured in the video track's fragment.
+        let cmaf = playlist.segments.first().is_some_and(|s| s.uri.ends_with(".m4s")).then(|| {
+            std::fs::read(format!("{dir2}/init.mp4")).ok().and_then(|i| nyxframe_player::cmaf::tracks(&i).into_iter().find(|t| t.2).map(|t| t.0))
+        });
         let mut known = IFRAMES.lock().unwrap_or_else(|e| e.into_inner()).get(&dir2).cloned().unwrap_or_default();
         let mut frames = Vec::with_capacity(playlist.segments.len());
-        for seg in playlist.segments.iter().filter(|s| s.uri.ends_with(".ts")) {
+        for seg in playlist.segments.iter().filter(|s| is_seg(&s.uri)) {
             if let Some(f) = known.iter().find(|f| f.uri == seg.uri) {
                 frames.push(f.clone());
                 continue;
             }
             // A segment that can't be measured ends the list: the next
             // request tries again (it may still be being written).
-            let Some(length) = measure_first_frame(&format!("{dir2}/{}", seg.uri)) else { break };
+            let Some(length) = measure_first_frame(&format!("{dir2}/{}", seg.uri), cmaf) else { break };
             frames.push(nyxframe_player::m3u8::IFrame { uri: seg.uri.clone(), duration: seg.duration, length });
         }
         known.clone_from(&frames);
-        let complete = ready && playlist.ended && frames.len() == playlist.segments.iter().filter(|s| s.uri.ends_with(".ts")).count();
+        let complete = ready && playlist.ended && frames.len() == playlist.segments.iter().filter(|s| is_seg(&s.uri)).count();
         let mut cache = IFRAMES.lock().unwrap_or_else(|e| e.into_inner());
         if complete {
             cache.remove(&dir2);
@@ -1162,7 +1172,8 @@ pub async fn hls_iframes(req: Req) -> R<Reply> {
     // Always a closed (VOD) playlist: an open EVENT I-frame playlist makes
     // AVPlayer treat the whole video as live. While the rendition is still
     // encoding it lists the frames so far (no-cache, so the next load has more).
-    let text = nyxframe_player::m3u8::iframe_playlist(&frames, &qs, true);
+    let map = frames.first().is_some_and(|f| f.uri.ends_with(".m4s")).then(|| format!("init.mp4{qs}"));
+    let text = nyxframe_player::m3u8::iframe_playlist(&frames, &qs, true, map.as_deref());
     let cc = match (public, ready) {
         (true, true) => "public, max-age=86400",
         (false, true) => "private, max-age=86400",
@@ -1213,7 +1224,7 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     let quality = video::normalize_quality(Some(&req.p("quality")));
     let seg = req.p("segment");
     let numbered = |ext: &str| seg.strip_prefix("seg_").and_then(|r| r.strip_suffix(ext)).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    // .ts for H.264 rungs; fMP4 (.m4s + init.mp4) for the HEVC ones.
+    // fMP4 (.m4s + init.mp4) for transcoded rungs; .ts for stream copies and renditions started before CMAF.
     let fmp4 = numbered(".m4s") || seg == "init.mp4";
     let valid = numbered(".ts") || fmp4;
     if !valid {

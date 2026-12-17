@@ -1263,6 +1263,7 @@ pub fn start(app: &AppRef) {
     spawn_loop(app, "end_cards", 300, 600, crate::endcards::sweep);
     spawn_loop(app, "playlist_imports", 120, 120, crate::playlists::sweep);
     spawn_loop(app, "playlist_digest", 900, 21600, crate::playlists::digest_sweep);
+    spawn_loop(app, "presence_prune", 300, 300, crate::upload_more::presence_prune);
     // YouTube push notices (WebSub) for followed channels, renewed before they lapse.
     spawn_loop(app, "websub_renew", 180, 21600, crate::websub::renew);
     // Imported videos re-encoded to ~2/3 of their size when they look the same (2026-12-08).

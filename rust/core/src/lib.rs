@@ -21,6 +21,8 @@ mod watching;
 mod tv_browse;
 mod player;
 mod playlists;
+mod uploads;
+pub use uploads::*;
 mod transport;
 pub use transport::{FormFile, ProbeReply};
 pub use nocturne::*;

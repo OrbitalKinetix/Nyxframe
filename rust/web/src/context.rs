@@ -20,7 +20,8 @@ const KEY: &str = "nyx.context";
 
 fn session_get() -> Option<Value> {
     let s = win().session_storage().ok().flatten()?;
-    s.get_item(KEY).ok().flatten().and_then(|t| serde_json::from_str(&t).ok())
+    // Anything unexpected in there (an old shape, edited by hand) is dropped.
+    s.get_item(KEY).ok().flatten().filter(|t| t.len() < 64 * 1024).and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|v| v["ids"].is_array())
 }
 
 fn session_set(v: &Value) {
@@ -32,7 +33,7 @@ fn session_set(v: &Value) {
 fn grid_ids(videos_only: bool) -> Vec<i64> {
     let sel = if videos_only { ".grid .card[data-video][data-id]" } else { ".grid .card[data-id], .track .card[data-id]" };
     let mut seen = std::collections::HashSet::new();
-    qall(sel).iter().filter_map(|c| data(c, "id")?.parse().ok()).filter(|i| seen.insert(*i)).collect()
+    qall(sel).iter().filter_map(|c| data(c, "id")?.parse().ok()).filter(|i| *i > 0 && seen.insert(*i)).take(500).collect()
 }
 
 /// The page's title for "Playing all from …".

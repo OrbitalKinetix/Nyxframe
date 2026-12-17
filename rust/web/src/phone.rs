@@ -102,7 +102,7 @@ pub fn start() {
     let fi2 = fi.clone();
     on(&fi, "change", move |_| {
         let Some(l) = fi2.files() else { return };
-        let files: Vec<File> = (0..l.length()).filter_map(|i| l.get(i)).collect();
+        let files: Vec<File> = (0..l.length().min(50)).filter_map(|i| l.get(i)).collect();
         fi2.set_value("");
         let list = list.clone();
         spawn(async move {

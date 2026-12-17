@@ -14,6 +14,8 @@ const AHEAD: f64 = 30.0;
 pub enum Plan {
     /// Fetch the media playlist `url` for `variant`.
     Playlist { variant: usize, url: String },
+    /// Fetch the init segment (`#EXT-X-MAP`) of a fragmented-MP4 `variant`.
+    Init { variant: usize, url: String },
     /// Fetch segment `index` of `variant` from `url`.
     Segment { variant: usize, index: usize, url: String },
     /// Nothing to do yet: wait `seconds` (and reload `url` for a growing rendition).
@@ -46,6 +48,19 @@ pub struct Engine {
     thumbs: Vec<vtt::Thumb>,
     thumbs_base: String,
     restart_from: Option<f64>,
+    /// fMP4 renditions: init segment, codec string and tracks (per variant).
+    inits: Vec<Option<Init>>,
+    /// The variant whose init the source buffer has now.
+    init_sent: Option<usize>,
+    /// Seconds added to fMP4 decode times (fixed per rendition run).
+    cmaf_shift: Option<f64>,
+}
+
+#[derive(Clone)]
+struct Init {
+    bytes: Vec<u8>,
+    codecs: String,
+    tracks: Vec<(u32, u32, bool)>,
 }
 
 pub struct Thumb {
@@ -80,6 +95,9 @@ impl Engine {
             thumbs: Vec::new(),
             thumbs_base: String::new(),
             restart_from: None,
+            inits: vec![None; n],
+            init_sent: None,
+            cmaf_shift: None,
         }
     }
 
@@ -184,6 +202,8 @@ impl Engine {
             self.variant = Some(want);
             self.next = self.playlists[want].as_ref().and_then(|p| p.segment_at(from + 0.05));
             self.transmux.reset_timeline();
+            self.init_sent = None;
+            self.cmaf_shift = None;
         }
         if ahead >= AHEAD {
             return Plan::Wait { seconds: 1.0, reload: None };
@@ -195,6 +215,9 @@ impl Engine {
                 return Plan::Wait { seconds: 1.0, reload: None };
             }
             let base = self.bases[want].clone().unwrap_or_else(|| self.playlist_url(want));
+            if let (Some(map), None) = (&p.map, &self.inits[want]) {
+                return Plan::Init { variant: want, url: m3u8::resolve(&base, map) };
+            }
             return Plan::Segment { variant: want, index: idx, url: m3u8::resolve(&base, &seg.uri) };
         }
         if p.ended {
@@ -205,14 +228,55 @@ impl Engine {
     }
 
     /// Repackages a segment; Err("unsupported: …") for a codec the browser path can't take.
+    /// The init segment of an fMP4 variant. Err("unsupported: …") when this
+    /// engine can't play it (not H.264 + AAC, or it doesn't parse).
+    pub fn set_init(&mut self, variant: usize, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.len() > 1024 * 1024 {
+            return Err("unsupported: init segment too large".into());
+        }
+        let codecs = nyxframe_player::cmaf::codecs(&bytes).ok_or("unsupported: codec")?;
+        let tracks = nyxframe_player::cmaf::tracks(&bytes);
+        if tracks.is_empty() {
+            return Err("unsupported: no tracks".into());
+        }
+        if let Some(slot) = self.inits.get_mut(variant) {
+            *slot = Some(Init { bytes, codecs, tracks });
+        }
+        Ok(())
+    }
+
     pub fn push(&mut self, bytes: &[u8], variant: usize, index: usize) -> Result<Out, String> {
         let start = self.playlists.get(variant).and_then(|p| p.as_ref()).and_then(|p| p.segments.get(index)).map(|s| s.start).unwrap_or(0.0);
+        if let Some(init) = self.inits.get(variant).cloned().flatten() {
+            return Ok(self.push_cmaf(bytes, variant, index, start, init));
+        }
         let name = self.variants.get(variant).map(|v| v.name.clone()).unwrap_or_default();
         let out = self.transmux.push(bytes, &name, start).map_err(|e| e.to_string())?;
         if self.variant == Some(variant) {
             self.next = Some(index + 1);
         }
         Ok(Out { init: out.init, data: out.data, codecs: out.codecs })
+    }
+
+    /// An fMP4 segment goes in as it is, moved onto the playlist timeline.
+    fn push_cmaf(&mut self, bytes: &[u8], variant: usize, index: usize, start: f64, init: Init) -> Out {
+        let mut data = bytes.to_vec();
+        // One shift per rendition run keeps segments seamless; a jump of
+        // more than half a second (a restarted encode) re-anchors it.
+        let fresh = nyxframe_player::cmaf::retime(&mut data.clone(), &init.tracks, start, None);
+        let shift = match (self.cmaf_shift, fresh) {
+            (Some(s), Some(f)) if (s - f).abs() <= 0.5 => s,
+            (_, f) => f.or(self.cmaf_shift).unwrap_or(0.0),
+        };
+        if nyxframe_player::cmaf::retime(&mut data, &init.tracks, start, Some(shift)).is_some() {
+            self.cmaf_shift = Some(shift);
+        }
+        let first = self.init_sent != Some(variant);
+        self.init_sent = Some(variant);
+        if self.variant == Some(variant) {
+            self.next = Some(index + 1);
+        }
+        Out { init: first.then_some(init.bytes), data, codecs: init.codecs }
     }
 
     pub fn load_thumbnails(&mut self, text: &str, base: &str) {
@@ -274,6 +338,28 @@ mod tests {
         assert_eq!(variant, 0, "capped to 480p");
         assert_eq!(variant_height("Original"), None);
     }
+    #[test]
+    fn cmaf_plans_init_then_passes_segments_through() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../player/testdata/cmaf");
+        let mut e = Engine::new("https://x/api/media/1/hls/master.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,NAME=\"480p\"\n480p/playlist.m3u8\n");
+        e.set_quality(Some(0));
+        let _ = e.plan(0.0, 0.0);
+        e.set_playlist(0, &std::fs::read_to_string(format!("{dir}/playlist.m3u8")).unwrap(), None);
+        let Plan::Init { variant, url } = e.plan(0.0, 0.0) else { panic!("init first") };
+        assert!(url.ends_with("/480p/init.mp4"), "{url}");
+        assert!(e.set_init(variant, b"not an mp4".to_vec()).is_err());
+        e.set_init(variant, std::fs::read(format!("{dir}/init.mp4")).unwrap()).unwrap();
+        let Plan::Segment { index, .. } = e.plan(0.0, 0.0) else { panic!() };
+        assert_eq!(index, 0);
+        // Segment 1 of the fixture, pushed as index 1 (starts at 2 s): no repackaging.
+        let seg = std::fs::read(format!("{dir}/seg_00001.m4s")).unwrap();
+        let out = e.push(&seg, 0, 1).unwrap();
+        assert!(out.init.is_some(), "init goes in before the first segment");
+        assert!(out.codecs.starts_with("avc1."));
+        assert_eq!(out.data.len(), seg.len());
+        assert!(e.push(&seg, 0, 1).unwrap().init.is_none(), "only once");
+    }
+
     #[test]
     fn plans_playlist_then_segment() {
         let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,NAME=\"480p\"\n480p/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,NAME=\"1080p\"\n1080p/playlist.m3u8\n";

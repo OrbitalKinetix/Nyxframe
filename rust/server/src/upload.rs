@@ -949,7 +949,8 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
         if status < 500 || file_size(&temp) == 0 || attempt >= 3 {
             // A server-side failure keeps the file a day so "Retry" in the
             // upload history can try again without sending it again.
-            let keep = status >= 500 && file_size(&temp) > 0;
+            // Only with plenty of room left (the drives come first).
+            let keep = status >= 500 && file_size(&temp) > 0 && crate::storage::upload_room(file_size(&temp).saturating_mul(3));
             let mut kept = None;
             if keep {
                 let k = format!("{temp}.kept");
@@ -1239,6 +1240,9 @@ pub async fn chunk_init(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let app = req.app.clone();
     app.rate_check(&format!("upload:{}", uid(&user)), app.settings.upload_rate_limit_per_hour, 3600).await?;
+    if let Some(link) = crate::upload_more::via_handoff(&req) {
+        app.rate_check(&format!("handoff-files:{link}"), 100, 1800).await?;
+    }
     let a2 = app.clone();
     tokio::spawn(async move { prune(&a2).await });
     let total = vnum(req.json.get("total_size")).map(|f| f as i64).filter(|t| *t > 0).ok_or_else(|| Reply::err(400, "total_size is required."))?;
@@ -1377,6 +1381,13 @@ pub async fn chunk_finish(req: Req) -> R<Reply> {
                 .collect()
         })
         .unwrap_or_default();
+    let mut form = form;
+    // From a phone handoff link: always private (finished on the computer).
+    if crate::upload_more::via_handoff(&req).is_some() {
+        form.insert("visibility".into(), "private".into());
+        form.remove("publish_at");
+        form.remove("pinned");
+    }
     let filename = session.s("filename").unwrap_or_else(|| "upload".into());
     start_job(&req, &user, temp, total as u64, &filename, form).await
 }
@@ -1447,8 +1458,13 @@ pub async fn my_jobs(req: Req) -> R<Reply> {
     let me = uid(&user).to_string();
     let dir = staging_dir(&req.app);
     let mut out = Vec::new();
+    let mut scanned = 0;
     if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
         while let Ok(Some(e)) = rd.next_entry().await {
+            scanned += 1;
+            if scanned > 5000 {
+                break;
+            }
             let name = e.file_name().to_string_lossy().to_string();
             let Some(id) = name.strip_prefix("_upload_jobs_").and_then(|n| n.strip_suffix(".json")).map(str::to_string) else { continue };
             let Some(j) = read_json(&e.path().to_string_lossy()).await else { continue };
@@ -1472,6 +1488,7 @@ pub async fn my_jobs(req: Req) -> R<Reply> {
 /// (its file is kept for a day after a failure).
 pub async fn retry_job(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
+    req.app.rate_check(&format!("upload-retry:{}", uid(&user)), 30, 3600).await?;
     let nf = || Reply::err(404, "That upload can't be retried any more. Upload the file again.");
     let id = req.params.get("job_id").filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(nf)?.clone();
     let path = job_path(&req.app, &id);

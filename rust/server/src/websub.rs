@@ -44,6 +44,9 @@ fn callback_base(app: &crate::app::App) -> Option<String> {
 
 /// Subscribe (or renew) channels whose lease is missing or ends within two days.
 pub async fn renew(app: AppRef) -> Option<Value> {
+    if crate::upgrades::off("websub") || crate::upgrades::not_ready("websub") {
+        return None;
+    }
     let base = callback_base(&app)?;
     let rows = app
         .db
@@ -85,6 +88,9 @@ pub fn subscribe_soon(app: &AppRef) {
 /// GET /api/websub/youtube/{channel_id}: the hub checking a (un)subscribe.
 pub async fn verify(req: Req) -> R<Reply> {
     let c = req.p("channel_id");
+    if crate::upgrades::off("websub") {
+        return Err(Reply::text(404, "unknown subscription", "text/plain"));
+    }
     let nf = || Reply::text(404, "unknown subscription", "text/plain");
     if !valid_channel(&c) || req.q("hub.topic").as_deref() != Some(topic(&c).as_str()) {
         return Err(nf());
@@ -108,6 +114,10 @@ static LAST: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Instant>>> = s
 /// POST /api/websub/youtube/{channel_id}: a notice from the hub.
 pub async fn notice(req: Req) -> R<Reply> {
     let c = req.p("channel_id");
+    // A notice is a few KB of Atom; anything big isn't one.
+    if crate::upgrades::off("websub") || !crate::upgrades::ready() || req.raw_body.len() > 256 * 1024 {
+        return Ok(Reply::text(202, "", "text/plain"));
+    }
     if !valid_channel(&c) {
         return Err(Reply::text(404, "unknown subscription", "text/plain"));
     }

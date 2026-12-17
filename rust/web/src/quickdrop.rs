@@ -100,8 +100,17 @@ fn media_files(list: Option<web_sys::FileList>) -> Array {
     out
 }
 
+/// At most this many files / bytes are handed over (the upload page takes a batch, not a library).
+const MAX_FILES: u32 = 50;
+const MAX_BYTES: f64 = 8.0 * 1024.0 * 1024.0 * 1024.0;
+
 fn hand_over(files: Array) {
     if files.length() == 0 {
+        return;
+    }
+    let total: f64 = files.iter().filter_map(|f| f.dyn_into::<web_sys::File>().ok()).map(|f| f.size()).sum();
+    if files.length() > MAX_FILES || total > MAX_BYTES {
+        toast_kind(&format!("That's a lot at once. Open Upload and add up to {MAX_FILES} files there."), "bad");
         return;
     }
     let n = files.length();

@@ -71,6 +71,8 @@ features = [
   "SubmitEvent",
   "DragEvent",
   "DataTransfer",
+  "DataTransferItem",
+  "DataTransferItemList",
   "ClipboardEvent",
   "FocusEvent",
   "ProgressEvent",

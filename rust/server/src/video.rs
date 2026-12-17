@@ -784,10 +784,37 @@ pub fn gap_fill_end(a: &Audit, start: usize) -> Option<usize> {
     (last + 1 < a.planned).then_some(last + 1)
 }
 
-/// HEVC rungs are fragmented MP4 (`.m4s` + `init.mp4`), the rest MPEG-TS.
+/// Marker: this rendition is being written as fragmented MP4 (before its init.mp4 lands).
+const CMAF: &str = ".cmaf";
+
+/// Fragmented MP4 (`.m4s` + `init.mp4`) or MPEG-TS, as on disk.
 fn seg_ext(dir: &str) -> &'static str {
     let hevc = dir_name(dir).split('_').nth(1).is_some_and(|q| q.ends_with("-hevc"));
-    if hevc || exists(&format!("{dir}/init.mp4")) { "m4s" } else { "ts" }
+    if hevc || exists(&format!("{dir}/init.mp4")) || exists(&format!("{dir}/{CMAF}")) { "m4s" } else { "ts" }
+}
+
+/// Whether a rendition is (or will be) fragmented MP4 (CMAF): HEVC always
+/// (Apple's rule); transcoded H.264 rungs too, unless the rendition was
+/// started as MPEG-TS (it stays that way: one format per rendition) or
+/// GALLERY_DISABLE_CMAF is set. Stream copies ("original") stay MPEG-TS:
+/// the segment muxer cuts them at the planned keyframes.
+pub fn rung_fmp4(dir: &str, quality: &str) -> bool {
+    if profile(quality).is_some_and(|p| p.hevc) || exists(&format!("{dir}/init.mp4")) || exists(&format!("{dir}/{CMAF}")) {
+        return true;
+    }
+    if quality == "original" || profile(quality).is_none() || crate::upgrades::off("cmaf") {
+        return false;
+    }
+    !has_ts_segments(dir)
+}
+
+fn has_ts_segments(dir: &str) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().any(|e| {
+        let n = e.file_name();
+        let n = n.to_string_lossy();
+        n.starts_with("seg_") && (n.ends_with(".ts") || n.ends_with(".ts.tmp"))
+    })
 }
 
 fn seg_path(dir: &str, k: usize, ext: &str) -> String {
@@ -2057,7 +2084,13 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
         }
         c.args(audio_args(audio.as_ref(), p.audio_bitrate));
     }
-    let fmp4 = profile(quality).is_some_and(|p| p.hevc);
+    let fmp4 = !segmux && rung_fmp4(&dir, quality);
+    if fmp4 {
+        let _ = tokio::fs::write(format!("{dir}/{CMAF}"), "1").await;
+    }
+    // A resumed run writes its own init (the first run's stays in place
+    // for players already reading it); same encoder settings, same codec.
+    let init_name = if start > 0 && exists(&format!("{dir}/init.mp4")) { "init_r.mp4" } else { "init.mp4" };
     if segmux {
         // (the segment muxer's output is already set above)
     } else {
@@ -2073,8 +2106,9 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     }
     c.args(["-f", "hls", "-hls_time", &HLS_SEGMENT_SECONDS.to_string(), "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]);
     if fmp4 {
-        // HEVC in HLS must be fragmented MP4 (Apple's rule), with an init segment.
-        c.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"]);
+        // Fragmented MP4 (CMAF) with an init segment: required for HEVC
+        // (Apple's rule); for H.264 it plays in browsers without repackaging.
+        c.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", init_name]);
         c.arg("-hls_segment_filename").arg(format!("{dir}/seg_%05d.m4s")).arg(format!("{dir}/playlist.m3u8"));
     } else {
         c.arg("-hls_segment_filename").arg(format!("{dir}/seg_%05d.ts")).arg(format!("{dir}/playlist.m3u8"));

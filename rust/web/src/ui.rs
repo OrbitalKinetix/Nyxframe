@@ -276,6 +276,21 @@ pub fn start() {
     *p.addons.borrow_mut() = Some(addons::attach(root.dyn_ref::<web_sys::HtmlElement>().unwrap(), &v, &o));
     crate::watchx::attach(&root, &v, &o);
     crate::playerx::attach(&root, &v, &o);
+    // Cast asks for the stored file (a Media Source stream can't be cast).
+    {
+        let p2 = p.clone();
+        on(&root, "nyxp:direct", move |_| {
+            if p2.direct.get() {
+                return;
+            }
+            if p2.direct_url().is_some() {
+                let _ = p2.play_direct();
+            } else if !p2.v.can_play_type("application/vnd.apple.mpegurl").is_empty() {
+                // No plain file: the browser's own HLS (Safari, Chrome on Android), which casts.
+                p2.play_native_hls();
+            }
+        });
+    }
     spawn(load(p.clone()));
     setup_ambient(&p);
     setup_mini(&p);
@@ -331,6 +346,22 @@ impl P {
         self.direct.set(true);
         self.render_menu();
         Ok(())
+    }
+
+    /// The stream handed to the browser's own HLS player (it can go to
+    /// AirPlay / a cast device, a Media Source stream can't).
+    fn play_native_hls(self: &Rc<Self>) {
+        if let Some(st) = self.stream.borrow_mut().take() {
+            st.stop();
+        }
+        let t = self.v.current_time();
+        self.v.set_src(&self.master_url());
+        if t > 0.0 {
+            let v = self.v.clone();
+            once(&self.v, "loadedmetadata", move |_| v.set_current_time(t));
+        }
+        self.direct.set(true);
+        self.render_menu();
     }
 
     fn report(&self, outcome: &str, error: Option<&str>) {

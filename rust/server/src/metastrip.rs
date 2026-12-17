@@ -2,7 +2,11 @@
 //! backfill of pictures uploaded before it existed. The stripping itself is
 //! `nyxframe_forms::metastrip` (the website runs it too, before sending).
 
-pub use nyxframe_forms::metastrip::strip;
+/// The shared stripper, behind a safety net: a picture that trips it up is
+/// kept as it was instead of taking the request down.
+pub fn strip(data: &[u8], mime: &str) -> Option<Vec<u8>> {
+    std::panic::catch_unwind(|| nyxframe_forms::metastrip::strip(data, mime)).ok().flatten()
+}
 
 /// Strips the file at `path` in place; its new size when anything changed.
 /// Blocking (file I/O): call through `util::blocking`.

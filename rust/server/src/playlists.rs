@@ -134,6 +134,17 @@ pub fn is_youtube_url(url: &str) -> bool {
     matches!(host.trim_start_matches("www.").trim_start_matches("m."), "youtube.com" | "music.youtube.com" | "youtu.be")
 }
 
+/// `url` is an https page on `site` (one of `SITES`), with no port or login.
+pub fn site_link_ok(url: &str, site: Option<&str>) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    if u.scheme() != "https" || u.port().is_some() || !u.username().is_empty() || u.password().is_some() {
+        return false;
+    }
+    let host = u.host_str().unwrap_or("").to_lowercase();
+    let host = host.trim_start_matches("www.").trim_start_matches("m.").trim_start_matches("player.");
+    SITES.iter().any(|(h, s)| (host == *h || host.ends_with(&format!(".{h}"))) && site.is_none_or(|want| want == *s || want == "youtube"))
+}
+
 /// A channel / playlist / showcase link on one of `SITES`.
 pub fn parse_site(input: &str) -> Option<Source> {
     let t = input.trim();
@@ -551,7 +562,23 @@ async fn mark_removed(app: &AppRef, row: &Value, entries: &[Entry]) {
     let done = app.db.all("SELECT video_id, media_id, gone_at FROM playlist_import_items WHERE import_id=$1 AND status='done' AND media_id IS NOT NULL AND error IS NULL", &[id.into()]).await;
     let back: Vec<String> = done.iter().filter(|r| r.get("gone_at").is_some_and(|g| !g.is_null()) && r.s("video_id").is_some_and(|v| listed.contains(v.as_str()))).filter_map(|r| r.s("video_id")).collect();
     if !back.is_empty() {
-        let _ = app.db.exec("UPDATE playlist_import_items SET gone_at=NULL WHERE import_id=$1 AND video_id = ANY($2)", &[id.into(), P::TextArray(back)]).await;
+        let _ = app.db.exec("UPDATE playlist_import_items SET gone_at=NULL WHERE import_id=$1 AND video_id = ANY($2)", &[id.into(), P::TextArray(back.clone())]).await;
+        // Hidden because it left; it's back: visible again as the playlist posts them.
+        if row.s("on_removed").as_deref() == Some("hide") {
+            let vis = row.s("visibility").filter(|v| matches!(v.as_str(), "public" | "unlisted" | "private")).unwrap_or_else(|| "public".into());
+            let _ = app
+                .db
+                .exec(
+                    "UPDATE media_items SET visibility=$3, updated_at=now() WHERE user_id=$2 AND deleted_at IS NULL AND visibility='private' \
+                     AND id IN (SELECT media_id FROM playlist_import_items WHERE import_id=$1 AND video_id = ANY($4) AND media_id IS NOT NULL)",
+                    &[id.into(), row.i("user_id").unwrap_or(0).into(), vis.as_str().into(), P::TextArray(back)],
+                )
+                .await;
+            app.db.clear_cached();
+        }
+    }
+    if crate::upgrades::off("removed_actions") {
+        return;
     }
     let gone: Vec<(String, i64)> = done
         .iter()
@@ -1049,6 +1076,11 @@ async fn import_item(app: &AppRef, item: &Value) -> Outcome {
     let t0 = std::time::Instant::now();
     // YouTube videos download by id; other sites by their page link.
     let target = item.s("url").filter(|u| u.starts_with("https://")).unwrap_or_else(|| vid.clone());
+    // A page link must be on the import's own site (one of SITES), never anywhere else.
+    if target.starts_with("https://") && !site_link_ok(&target, p.s("site").as_deref()) {
+        set_item(app, import_id, &vid, "failed", None, Some("Not a link on this playlist's site.".into()), None).await;
+        return Outcome::Other;
+    }
     let quality = p.s("quality").unwrap_or_else(|| "1080".into());
     let file_id: String = vid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     let Downloaded { path, title: yt_title, adult, tags: yt_tags, channel, chapters } = match download(&dir, import_id, &vid, &target, app.settings.max_upload_bytes, &quality).await {
@@ -1245,6 +1277,9 @@ const ACTIVE: &str = "enabled AND archived_at IS NULL";
 /// Background pass: list playlists that are due, then download a few
 /// pending videos, one at a time. Only one pass runs at once.
 pub async fn sweep(app: AppRef) -> Option<Value> {
+    if crate::upgrades::not_ready("playlist imports") {
+        return None;
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return None;
     }
@@ -1282,7 +1317,9 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             Err(e) => println!("[nyxframe] playlist {} listing failed: {e}", row.i("id").unwrap_or(0)),
         }
     }
-    listed += feed_checks(&app).await;
+    if !crate::upgrades::off("feed_checks") {
+        listed += feed_checks(&app).await;
+    }
     let per = per_pass(&app).await;
     let items = app
         .db
@@ -1898,6 +1935,10 @@ pub async fn item_action(req: Req) -> R<Reply> {
 /// (per user and link, 15 minutes).
 static PREVIEWS: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Listing)>>> = std::sync::LazyLock::new(Default::default);
 const PREVIEW_KEEP: Duration = Duration::from_secs(900);
+static PREVIEW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// Kept listings: 40 in all, 3 per person (a listing can be thousands of entries).
+const PREVIEW_MAX: usize = 40;
+const PREVIEW_PER_USER: usize = 3;
 
 fn take_preview(user: i64, url: &str) -> Option<Listing> {
     let mut m = PREVIEWS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1911,7 +1952,12 @@ fn take_preview(user: i64, url: &str) -> Option<Listing> {
 pub async fn preview(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let u = uid(&user);
+    if crate::upgrades::off("previews") {
+        return Err(Reply::err(503, "Previews are switched off right now. You can still follow the link."));
+    }
     req.app.rate_check(&format!("playlist-preview:{u}"), 30, 3600).await?;
+    // Listing runs yt-dlp: two at a time for the whole site.
+    let _slot = PREVIEW_SLOTS.try_acquire().map_err(|_| Reply::err(429, "Lots of previews are running. Try again in a moment."))?;
     let url = req.js("url").unwrap_or_default();
     let Some(src) = parse_source(&url) else {
         return Err(Reply::err(400, "Paste a YouTube playlist or channel link, or a Vimeo, Twitch or Dailymotion channel or playlist."));
@@ -1970,7 +2016,8 @@ pub async fn preview(req: Req) -> R<Reply> {
     {
         let mut m = PREVIEWS.lock().unwrap_or_else(|e| e.into_inner());
         m.retain(|_, (at, _)| at.elapsed() < PREVIEW_KEEP);
-        if m.len() < 200 {
+        let mine = m.keys().filter(|(owner, _)| *owner == u).count();
+        if m.len() < PREVIEW_MAX && mine < PREVIEW_PER_USER {
             m.insert((u, src.url.clone()), (std::time::Instant::now(), listing));
         }
     }
@@ -1982,6 +2029,9 @@ pub async fn preview(req: Req) -> R<Reply> {
 /// Importers who chose the weekly summary get one notice a week for all
 /// their digest playlists: posted / failed / skipped, busiest first.
 pub async fn digest_sweep(app: AppRef) -> Option<Value> {
+    if crate::upgrades::not_ready("playlist digest") {
+        return None;
+    }
     let users = app
         .db
         .all(&format!("SELECT DISTINCT user_id FROM playlist_imports WHERE {ACTIVE} AND digest AND (digest_sent_at IS NULL OR digest_sent_at < now() - interval '7 days')"), &[])
