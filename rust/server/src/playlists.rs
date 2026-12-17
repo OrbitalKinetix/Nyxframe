@@ -1333,31 +1333,36 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             &[per.into()],
         )
         .await;
-    // Per playlist: (posted, failed, last post, the playlist row).
-    let mut notes: HashMap<i64, (usize, usize, Option<i64>, Value)> = HashMap::new();
+    // Per playlist: (posted, failed, last post, the playlist row, its notice).
+    // The notice goes out with the first video and is updated with each
+    // next one, so a pass cut short (restart) never loses it.
+    let mut notes: HashMap<i64, (usize, usize, Option<i64>, Value, Option<i64>)> = HashMap::new();
     for item in items {
         if crate::jobs::io_stalled() {
             break;
         }
         let outcome = import_item(&app, &item).await;
         imported += 1;
-        let e = notes.entry(item.i("import_id").unwrap_or(0)).or_insert_with(|| (0, 0, None, item["p"].clone()));
+        let e = notes.entry(item.i("import_id").unwrap_or(0)).or_insert_with(|| (0, 0, None, item["p"].clone(), None));
         match outcome {
             Outcome::Posted(m) => {
                 e.0 += 1;
                 e.2 = Some(m);
             }
             Outcome::Failed => e.1 += 1,
-            Outcome::Other => {}
+            Outcome::Other => continue,
         }
-    }
-    for (posted, failed, last, p) in notes.into_values() {
         // Off, or saved up for the weekly summary (digest).
+        let p = &e.3;
         if p["notify_owner"].as_bool() == Some(false) || p["digest"].as_bool() == Some(true) {
             continue;
         }
-        if let Some(text) = notice_text(&p.s("title").unwrap_or_else(|| "YouTube playlist".into()), posted, failed) {
-            crate::routes::notify::create(&app, p.i("user_id").unwrap_or(0), None, "playlist_import", last, Some(&text)).await;
+        let owner = p.i("user_id").unwrap_or(0);
+        if let Some(text) = notice_text(&p.s("title").unwrap_or_else(|| "YouTube playlist".into()), e.0, e.1) {
+            match e.4 {
+                Some(nid) => crate::routes::notify::refresh(&app, nid, owner, e.2, &text).await,
+                None => e.4 = crate::routes::notify::create(&app, owner, None, "playlist_import", e.2, Some(&text)).await,
+            }
         }
     }
     (listed + added + imported > 0).then(|| json!({ "listed": listed, "new_videos": added, "processed": imported }))

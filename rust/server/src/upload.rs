@@ -931,7 +931,7 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
             app.telemetry.record("upload", Some("chunked"), Some("success"), Some(ms), Some(json!({ "bytes": size, "media_id": body["media"]["id"], "attempts": attempt })));
             job.lock().unwrap_or_else(|e| e.into_inner()).as_object_mut().unwrap().remove("input");
             persist(json!({ "status": "done", "stage": "done", "response": body, "attempts": attempt })).await;
-            after_upload(&app, &user, &body["media"], ms).await;
+            after_upload(&app, &user, &body["media"]).await;
             break;
         }
         let detail = body.s("detail").unwrap_or_else(|| "Upload failed.".into());
@@ -973,16 +973,20 @@ async fn run_job(app: AppRef, id: String, job: Value, user: Value, headers: Valu
 /// A finished upload: captions start right away for videos (ahead of the
 /// backlog, so chapters follow soon after), and an upload that took over a
 /// minute to process tells its uploader it's ready (they've likely moved on).
-async fn after_upload(app: &AppRef, user: &Value, media: &Value, ms: i64) {
+async fn after_upload(app: &AppRef, user: &Value, media: &Value) {
     let Some(id) = media.i("id") else { return };
     if media.s("media_kind").as_deref() == Some("video") {
         crate::localai::want_captions(id);
     }
-    if ms >= 60_000 {
-        let title = media.s("title").unwrap_or_else(|| "Your upload".into());
-        let text = format!("\u{201c}{}\u{201d} is ready.", cut(&title, 80));
-        crate::routes::notify::create(app, uid(user), None, "upload_ready", Some(id), Some(&text)).await;
-    }
+    upload_ready(app, uid(user), media).await;
+}
+
+/// "“Title” is ready." for every finished upload (chunked or direct).
+async fn upload_ready(app: &AppRef, user: i64, media: &Value) {
+    let Some(id) = media.i("id") else { return };
+    let title = media.s("title").unwrap_or_else(|| "Your upload".into());
+    let text = format!("\u{201c}{}\u{201d} is ready.", cut(&title, 80));
+    crate::routes::notify::create(app, user, None, "upload_ready", Some(id), Some(&text)).await;
 }
 
 /// Resume (or fail cleanly) jobs whose process restarted mid-finalize.
@@ -1137,6 +1141,9 @@ pub async fn upload_media(request: Request) -> R<Reply> {
     let t0 = std::time::Instant::now();
     let (status, body) = finalize(&req, &user, temp.clone(), size, &filename, &form, |_| {}).await;
     let _ = tokio::fs::remove_file(&temp).await;
+    if status == 200 {
+        upload_ready(&app, uid(&user), &body["media"]).await;
+    }
     app.telemetry.record("upload", Some("direct"), Some(if status == 200 { "success" } else { "error" }), Some(t0.elapsed().as_millis() as i64), Some(json!({ "bytes": size, "media_id": body["media"]["id"], "status": status })));
     Ok(Reply::json(status, body))
 }

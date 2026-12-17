@@ -78,11 +78,14 @@ Runs `xcodegen generate`, archives in Release configuration, and exports to `bui
 
 ## Installing a build
 
-**AltStore (auto-updates):** add this source URL in AltStore → Sources:
+**AltStore / SideStore (auto-updates):** add this source URL (it has Nyxframe for iPhone and Apple TV, and the
+other Xenus apps, and keeps working while this repository is private):
 
 ```
-https://raw.githubusercontent.com/OrbitalKinetix/Nyxframe/main/ios/altstore-source.json
+https://gallery.xenusanimations.studio/altstore.json
 ```
+
+The old `raw.githubusercontent.com/.../ios/altstore-source.json` source only works while the repository is public.
 
 **Sideloadly / manual:** download the latest `ImageGallery-*.ipa` from [Releases](https://github.com/OrbitalKinetix/Nyxframe/releases) and install with [Sideloadly](https://sideloadly.io/) or AltServer.
 

@@ -74,21 +74,41 @@ async fn suppressed(app: &App, recipient: i64, actor: i64) -> bool {
 }
 
 /// In-app notification + push; silently skips self, unknown kinds and muted/blocked actors.
-pub async fn create(app: &App, recipient: i64, actor: Option<i64>, kind: &str, media_id: Option<i64>, preview: Option<&str>) {
-    if !KINDS.contains(&kind) || actor == Some(recipient) {
-        return;
+/// Adds a notification (and sends the web push). Returns its id.
+pub async fn create(app: &App, recipient: i64, actor: Option<i64>, kind: &str, media_id: Option<i64>, preview: Option<&str>) -> Option<i64> {
+    if !KINDS.contains(&kind) || actor == Some(recipient) || recipient <= 0 {
+        return None;
     }
     if let Some(a) = actor {
         if suppressed(app, recipient, a).await {
-            return;
+            return None;
         }
     }
     let preview = preview.map(|p| cut(p.trim(), 160)).filter(|p| !p.is_empty());
+    let row = app
+        .db
+        .one("INSERT INTO notifications (recipient_id, actor_id, kind, media_id, preview) VALUES ($1, $2, $3, $4, $5) RETURNING id", &[recipient.into(), actor.into(), kind.into(), media_id.into(), preview.clone().into()])
+        .await;
+    let id = match row {
+        Ok(r) => r.and_then(|r| r.i("id")),
+        Err(e) => {
+            // Never silent: a notification that can't be saved is logged.
+            println!("[nyxframe] notification ({kind}) for user {recipient} not saved: {e}");
+            return None;
+        }
+    };
+    push_notify(app, recipient, actor, kind, media_id, preview.as_deref()).await;
+    id
+}
+
+/// Updates a notification made earlier in the same run (a playlist pass
+/// that posted more): new text and post, unread again, no second push.
+pub async fn refresh(app: &App, id: i64, recipient: i64, media_id: Option<i64>, preview: &str) {
+    let preview = cut(preview.trim(), 160);
     let _ = app
         .db
-        .exec("INSERT INTO notifications (recipient_id, actor_id, kind, media_id, preview) VALUES ($1, $2, $3, $4, $5)", &[recipient.into(), actor.into(), kind.into(), media_id.into(), preview.clone().into()])
+        .exec("UPDATE notifications SET preview=$3, media_id=COALESCE($4, media_id), read_at=NULL, created_at=now() WHERE id=$1 AND recipient_id=$2", &[id.into(), recipient.into(), preview.into(), media_id.into()])
         .await;
-    push_notify(app, recipient, actor, kind, media_id, preview.as_deref()).await;
 }
 
 pub async fn is_blocked_either_way(app: &App, a: i64, b: i64) -> bool {
