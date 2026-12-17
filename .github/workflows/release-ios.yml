@@ -327,7 +327,8 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           IPA_NAME="${{ steps.ipa.outputs.ipa_name }}"
           VERSION_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          DOWNLOAD_URL="https://github.com/OrbitalKinetix/Nyxframe/releases/download/ios%2Fv${VERSION}/${IPA_NAME}"
+          # The gallery mirror (hosthub) serves it whether this repo is public or private.
+          DOWNLOAD_URL="https://gallery.xenusanimations.studio/api/projects/nyxframe/download?platform=ios&v=${VERSION}"
           IPA_SIZE=$(stat -f%z "ios/build/$IPA_NAME")
 
           python3 - <<EOF
@@ -348,6 +349,11 @@ jobs:
           }
 
           existing = [v for v in app.get("versions", []) if v.get("version") != "$VERSION"]
+          # Only the newest points at the gallery mirror (it serves the latest);
+          # older ones go back to their own release file.
+          for v in existing:
+              if "gallery.xenusanimations.studio" in v.get("downloadURL", ""):
+                  v["downloadURL"] = "https://github.com/OrbitalKinetix/Nyxframe/releases/download/ios%2Fv{0}/ImageGallery-{0}.ipa".format(v["version"])
           app["versions"] = [new_version] + existing
 
           with open("ios/altstore-source.json", "w") as f:
