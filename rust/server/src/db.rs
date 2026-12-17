@@ -471,7 +471,10 @@ impl Db {
             .dbname(&s.db_name)
             .application_name("nyxframe-rs")
             .connect_timeout(Duration::from_secs(8))
-            .keepalives(true);
+            .keepalives(true)
+            // Guardrails: no query runs unbounded, and a connection left in an
+            // open transaction is closed by the server instead of holding locks.
+            .options(format!("-c statement_timeout={} -c idle_in_transaction_session_timeout=60000", s.db_statement_timeout_ms));
         let mgr = Manager::from_config(pg, tokio_postgres::NoTls, ManagerConfig { recycling_method: RecyclingMethod::Fast });
         let pool = Pool::builder(mgr).max_size(s.db_pool_size).wait_timeout(Some(Duration::from_secs(10))).runtime(deadpool_postgres::Runtime::Tokio1).build().expect("db pool");
         Self { pool, exists_cache: Mutex::default(), result_cache: Mutex::default() }

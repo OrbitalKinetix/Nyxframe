@@ -94,3 +94,10 @@ back to the commit titles, so write them here.
 - Opening a video right after another one could answer "the server is busy" for half a minute; it now starts within a few seconds.
 - 360p and HEVC videos declared the wrong compatibility level, which strict players could refuse.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
+
+### Security
+- Another website can no longer post to Nyxframe as you while you're signed in (likes, comments, messages, settings): changes now have to come from Nyxframe itself or the apps.
+- Setting up two-factor sign-in again no longer switches off the one you have; turn it off first (that asks for your password). Password and 2FA checks are now limited to a few tries at a time.
+- Notifications can only be delivered to real browser push services.
+- [iOS] [tvOS] The app only sends your sign-in to the Nyxframe server over an encrypted connection (or to a server on the device itself), never to a plain-http address.
+- The server stays responsive when lots of large uploads arrive at once, and no single database query can run for more than two minutes.

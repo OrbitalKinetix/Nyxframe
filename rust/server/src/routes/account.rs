@@ -381,7 +381,11 @@ pub async fn change_password(req: Req) -> R<Reply> {
     if new.len() < 8 {
         return Err(Reply::err(400, "New password must be at least 8 characters."));
     }
+    if new.len() > 1024 {
+        return Err(Reply::err(400, "New password is too long."));
+    }
     let id = uid(&user);
+    req.app.rate_check(&format!("password-check:{id}"), 10, 900).await?;
     let stored = req.app.db.opt("SELECT password_hash FROM users WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("password_hash"));
     let ok = match stored {
         Some(h) => auth::verify_password_async(old, h).await,
@@ -527,6 +531,12 @@ pub async fn totp_status(req: Req) -> R<Reply> {
 
 pub async fn totp_enroll(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
+    // Starting over would switch working 2FA off without the password:
+    // turning it off (password checked) comes first.
+    if tobool(user.get("totp_enabled")) {
+        return Err(Reply::err(409, "Two-factor sign-in is already on. Turn it off first to set it up again."));
+    }
+    req.app.rate_check(&format!("2fa-enroll:{}", uid(&user)), 10, 3600).await?;
     let secret = crate::totp::generate_secret();
     let _ = req.app.db.exec("UPDATE users SET totp_secret=$1, totp_enabled_at=NULL WHERE id=$2", &[secret.as_str().into(), uid(&user).into()]).await;
     let uri = crate::totp::provisioning_uri(&secret, &user.s("username").unwrap_or_default(), "Nyxframe");
@@ -536,8 +546,9 @@ pub async fn totp_enroll(req: Req) -> R<Reply> {
 pub async fn totp_confirm(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let id = uid(&user);
+    req.app.rate_check(&format!("2fa-confirm:{id}"), 10, 600).await?;
     let code = req.js("code").unwrap_or_default();
-    let Some(secret) = req.app.db.opt("SELECT totp_secret FROM users WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("totp_secret")) else {
+    let Some(secret) = req.app.db.opt("SELECT totp_secret FROM users WHERE id=$1 AND totp_enabled_at IS NULL", &[id.into()]).await.and_then(|r| r.s("totp_secret")) else {
         return Err(Reply::err(400, "Start 2FA setup first."));
     };
     if !crate::totp::verify_code(&secret, &code, crate::util::now()) {
@@ -556,6 +567,7 @@ pub async fn totp_confirm(req: Req) -> R<Reply> {
 pub async fn totp_disable(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let id = uid(&user);
+    req.app.rate_check(&format!("password-check:{id}"), 10, 900).await?;
     let password = req.js("password").unwrap_or_default();
     let stored = req.app.db.opt("SELECT password_hash FROM users WHERE id=$1", &[id.into()]).await.and_then(|r| r.s("password_hash"));
     let ok = match stored {

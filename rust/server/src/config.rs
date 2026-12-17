@@ -24,6 +24,8 @@ pub struct Settings {
     pub db_password: String,
     pub db_name: String,
     pub db_pool_size: usize,
+    /// Postgres statement_timeout in ms (0 = none): a runaway query can't hold a pool connection forever.
+    pub db_statement_timeout_ms: i64,
     pub session_secret: String,
     pub api_token_ttl_seconds: i64,
     pub cors_allowed_origins: Vec<String>,
@@ -103,6 +105,7 @@ impl Settings {
             db_name: env_or("GALLERY_DB_SCHEMA", "image_gallery"),
             // One async process replaces 4 Lua workers x 6 connections.
             db_pool_size: env_i("GALLERY_DB_POOL_SIZE", 24).max(1) as usize,
+            db_statement_timeout_ms: env_i("GALLERY_DB_STATEMENT_TIMEOUT_MS", 120_000).max(0),
             session_secret: env_or("GALLERY_SESSION_SECRET", ""),
             api_token_ttl_seconds: env_i("GALLERY_API_TOKEN_TTL_SECONDS", 1_209_600),
             cors_allowed_origins: env_csv("GALLERY_CORS_ALLOWED_ORIGINS"),

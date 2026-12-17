@@ -128,7 +128,7 @@ impl HeatSession {
 
     /// Call a few times a second with the player's state.
     pub fn tick(&self, position: f64, duration: f64, playing: bool) {
-        self.tracker.lock().unwrap().tick(position, duration, playing);
+        self.tracker.lock().unwrap_or_else(|e| e.into_inner()).tick(position, duration, playing);
     }
 }
 
@@ -329,7 +329,7 @@ impl PartySession {
             "hello" => {
                 let media = d["media_id"].as_i64().unwrap_or(0);
                 {
-                    let mut st = self.state.lock().unwrap();
+                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     st.member_id = d["member_id"].as_i64();
                     st.token = d["member_token"].as_str().unwrap_or("").to_string();
                     st.host = d["host"].as_bool() == Some(true);
@@ -337,7 +337,7 @@ impl PartySession {
                     st.room = room_of(&d["state"]);
                 }
                 let (mid, host, anyone) = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     (st.member_id.unwrap_or(0), st.host, st.anyone)
                 };
                 l.joined(mid, host, media, anyone);
@@ -352,7 +352,7 @@ impl PartySession {
                         let sent = now_ms();
                         if let Ok(v) = get_json(&me.inner, &format!("/api/parties/{}", me.code), &HashMap::new()).await {
                             if let Some(server) = v["server_now"].as_f64() {
-                                me.state.lock().unwrap().clock.sample(sent, now_ms(), server);
+                                me.state.lock().unwrap_or_else(|e| e.into_inner()).clock.sample(sent, now_ms(), server);
                             }
                         }
                     }
@@ -362,7 +362,7 @@ impl PartySession {
             "state" => {
                 let by = d["by"].as_i64();
                 let mine = {
-                    let mut st = self.state.lock().unwrap();
+                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     st.room = room_of(&d);
                     by.is_some() && by == st.member_id
                 };
@@ -375,7 +375,7 @@ impl PartySession {
             "react" => l.reaction(d["emoji"].as_str().unwrap_or("").to_string(), d["name"].as_str().unwrap_or("").to_string()),
             "settings" => {
                 let on = d["anyone_controls"].as_bool() == Some(true);
-                self.state.lock().unwrap().anyone = on;
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).anyone = on;
                 l.settings(on);
             }
             "ended" => {
@@ -393,11 +393,11 @@ impl PartySession {
         let mut backoff = 1u64;
         while !self.left.load(Ordering::SeqCst) {
             let url = {
-                let base = self.inner.base.read().unwrap().trim_end_matches('/').to_string();
+                let base = self.inner.base.read().unwrap_or_else(|e| e.into_inner()).trim_end_matches('/').to_string();
                 format!("{base}/api/parties/{}/events?name={}&host_key={}", self.code, urlencoding::encode(&self.name), urlencoding::encode(&self.host_key))
             };
             let mut r = self.inner.http.get(&url).header("Accept", "text/event-stream");
-            if let Some(t) = self.inner.token.read().unwrap().clone() {
+            if let Some(t) = self.inner.bearer_for(&url) {
                 r = r.bearer_auth(t);
             }
             match r.send().await {
@@ -442,7 +442,7 @@ impl PartySession {
     }
 
     fn actor(&self) -> Value {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut body = json!({ "member_id": st.member_id, "member_token": st.token });
         if st.host {
             body["host_key"] = json!(self.host_key);
@@ -461,12 +461,12 @@ mod futures_util_lite {
 #[uniffi::export]
 impl PartySession {
     pub fn is_host(&self) -> bool {
-        self.state.lock().unwrap().host
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).host
     }
 
     /// Whether this device may move the room's playback.
     pub fn can_control(&self) -> bool {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.host || st.anyone
     }
 
@@ -477,7 +477,7 @@ impl PartySession {
     /// One correction step for the local player (call every ~0.6 s and on
     /// `state_changed`).
     pub fn correct(&self, local_position: f64, local_playing: bool, duration: f64) -> PartyCorrection {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(room) = st.room else { return PartyCorrection::Hold { rate: 1.0 } };
         let now = st.clock.server_now(now_ms());
         match party::correct(local_position, local_playing, &room, now, Some(duration).filter(|d| d.is_finite() && *d > 0.0)) {
@@ -497,7 +497,7 @@ impl PartySession {
         body["rate"] = json!(if (rate - 1.0).abs() < 0.08 { 1.0 } else { rate });
         let (i, code) = (self.inner.clone(), self.code.clone());
         let d = on_rt(async move { post_json(&i, &format!("/api/parties/{code}/state"), body).await }).await?;
-        self.state.lock().unwrap().room = room_of(&d["state"]);
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).room = room_of(&d["state"]);
         Ok(())
     }
 
@@ -564,7 +564,7 @@ impl NyxCore {
         let i = self.inner.clone();
         on_rt(async move {
             let x = get_json(&i, &format!("/api/media/{media_id}/playback-extras"), &q(&access_query)).await?;
-            let base = i.base.read().unwrap().clone();
+            let base = i.base.read().unwrap_or_else(|e| e.into_inner()).clone();
             Ok(parse_extras(&x, &base))
         })
         .await
@@ -574,7 +574,7 @@ impl NyxCore {
     /// played). Call every ~90 s and when playback ends / the view closes.
     pub async fn flush_heat(&self, media_id: i64, session: Arc<HeatSession>) -> bool {
         let (bins, first) = {
-            let mut t = session.tracker.lock().unwrap();
+            let mut t = session.tracker.lock().unwrap_or_else(|e| e.into_inner());
             if !t.worth_sending() {
                 return false;
             }
@@ -590,7 +590,7 @@ impl NyxCore {
 
     /// A clip link anyone can open (plays and loops that part).
     pub fn clip_link(&self, media_id: i64, start: f64, end: f64) -> String {
-        let base = self.inner.base.read().unwrap().trim_end_matches('/').to_string();
+        let base = self.inner.base.read().unwrap_or_else(|e| e.into_inner()).trim_end_matches('/').to_string();
         format!("{base}/media/{media_id}?{}", clip::query(&clip::Range { start, end }))
     }
 

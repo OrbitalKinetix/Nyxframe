@@ -153,9 +153,13 @@ pub async fn subscribe(req: Req) -> R<Reply> {
     if endpoint.is_empty() || p256dh.is_empty() || auth.is_empty() {
         return Err(Reply::err(400, "A complete push subscription (endpoint, keys.p256dh, keys.auth) is required."));
     }
-    if !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
+    if !crate::webpush::endpoint_ok(&endpoint) {
         return Err(Reply::err(400, "Invalid push endpoint."));
     }
+    if p256dh.len() > 200 || auth.len() > 100 {
+        return Err(Reply::err(400, "A complete push subscription (endpoint, keys.p256dh, keys.auth) is required."));
+    }
+    req.app.rate_check(&format!("push-sub:{}", uid(&user)), 30, 3600).await?;
     let ua = cut(req.header("user-agent").unwrap_or("").trim(), 300);
     let _ = req
         .app

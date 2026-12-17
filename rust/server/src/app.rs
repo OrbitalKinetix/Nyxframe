@@ -225,10 +225,17 @@ pub fn with_derived_accent(mut user: Value) -> Value {
 
 impl Req {
     /// Absolute scheme://host for URLs in responses (X-Forwarded-Proto/Host aware).
+    /// The host must be one of GALLERY_TRUSTED_HOSTS (when set): the
+    /// headers come from the client (Cloudflare passes X-Forwarded-Host
+    /// through), and signed-out pages are cached by path alone, so a forged
+    /// host would otherwise end up in links every visitor gets.
     pub fn origin(&self) -> String {
         let first = |v: Option<&str>| v.and_then(|v| v.split([',', ' ', '\t']).find(|s| !s.is_empty())).map(str::to_string);
-        let proto = first(self.header("x-forwarded-proto")).unwrap_or_else(|| "http".into());
+        let proto = first(self.header("x-forwarded-proto")).filter(|p| p == "https" || p == "http").unwrap_or_else(|| "http".into());
         let host = first(self.header("x-forwarded-host").or(self.header("host"))).unwrap_or_else(|| "localhost".into());
+        if !host_trusted(&self.app.settings.trusted_hosts, &host) {
+            return self.app.settings.public_origin.trim_end_matches('/').to_string();
+        }
         format!("{proto}://{host}")
     }
 
@@ -295,8 +302,32 @@ impl Req {
     }
 }
 
+/// `host` (port allowed) is in `trusted` (case-insensitive); an empty list trusts every host.
+pub fn host_trusted(trusted: &[String], host: &str) -> bool {
+    if trusted.is_empty() {
+        return true;
+    }
+    let bare = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.rsplit_once(':').map_or(host, |(h, p)| if p.bytes().all(|b| b.is_ascii_digit()) { h } else { host }).to_string() };
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b)) && trusted.iter().any(|t| t.trim().eq_ignore_ascii_case(&bare) || t.trim().eq_ignore_ascii_case(host))
+}
+
 /// Lua `tostring(x)` for a user-id param slot.
 pub fn uid(user: &Value) -> i64 {
     user.i("id").unwrap_or(0)
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn trusted_hosts() {
+        let t: Vec<String> = ["localhost", "127.0.0.1", "gallery.example"].iter().map(|s| s.to_string()).collect();
+        assert!(super::host_trusted(&t, "gallery.example"));
+        assert!(super::host_trusted(&t, "GALLERY.example"));
+        assert!(super::host_trusted(&t, "127.0.0.1:8788"));
+        assert!(!super::host_trusted(&t, "evil.test"));
+        assert!(!super::host_trusted(&t, "gallery.example.evil.test"));
+        assert!(!super::host_trusted(&t, "gallery.example/\"><script>"));
+        assert!(super::host_trusted(&[], "anything"));
+    }
+}

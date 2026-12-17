@@ -332,7 +332,7 @@ impl NyxCore {
                     .flatten()
                     .filter_map(|c| Some(VideoChapter { start: c.get("start")?.as_f64()?, title: c.get("title")?.as_str()?.to_string() }))
                     .collect(),
-                end_cards: parse_end_cards(&extras["end_cards"], &i.base.read().unwrap().clone()),
+                end_cards: parse_end_cards(&extras["end_cards"], &i.base.read().unwrap_or_else(|e| e.into_inner()).clone()),
             }
         })
         .await
@@ -356,7 +356,7 @@ impl NyxCore {
                 }
             }
             let text = String::from_utf8_lossy(&i.exchange_json("GET", path, &vq, None).await?).into_owned();
-            let base = format!("{}{}", i.base.read().unwrap().trim_end_matches('/'), vtt_path);
+            let base = format!("{}{}", i.base.read().unwrap_or_else(|e| e.into_inner()).trim_end_matches('/'), vtt_path);
             Ok(Some(Arc::new(ScrubThumbnails { thumbs: vtt::parse_sprites(&text), base })))
         })
         .await

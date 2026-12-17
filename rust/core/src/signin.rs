@@ -76,7 +76,7 @@ pub fn app_signin_start(base_url: String, create_passkey: bool) -> AppSignIn {
     if create_passkey {
         url.push_str("&mode=create");
     }
-    *PENDING.lock().unwrap() = Some((state, verifier));
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((state, verifier));
     AppSignIn { url, callback_scheme: CALLBACK_SCHEME.into() }
 }
 
@@ -85,7 +85,7 @@ pub fn app_signin_start(base_url: String, create_passkey: bool) -> AppSignIn {
 pub async fn app_signin_finish(base_url: String, callback_url: String) -> Result<AppSignInResult, CoreError> {
     on_rt(async move {
         let (code, state) = parse_callback(&callback_url).ok_or_else(|| CoreError::Decoding { message: "The sign-in page returned an unexpected link.".into() })?;
-        let pending = PENDING.lock().unwrap().take();
+        let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some((_, verifier)) = pending.filter(|(s, _)| *s == state) else {
             return Err(CoreError::Server { status_code: 400, message: "This sign-in was started elsewhere. Try again.".into() });
         };

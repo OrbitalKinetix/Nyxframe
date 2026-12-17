@@ -203,14 +203,14 @@ fn track_of(t: &Value) -> Track {
 
 impl MusicEngine {
     fn send(&self, c: MusicCommand) {
-        if let Some(h) = self.host.read().unwrap().clone() {
+        if let Some(h) = self.host.read().unwrap_or_else(|e| e.into_inner()).clone() {
             h.command(c);
         }
     }
 
     fn notify(&self) {
         let snap = self.snapshot();
-        if let Some(h) = self.host.read().unwrap().clone() {
+        if let Some(h) = self.host.read().unwrap_or_else(|e| e.into_inner()).clone() {
             h.changed(snap);
         }
     }
@@ -246,7 +246,7 @@ impl MusicEngine {
     }
 
     fn snapshot(&self) -> MusicNowPlaying {
-        let st = self.st.lock().unwrap();
+        let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
         let station = Self::station(&st);
         let name = st.stations.iter().find(|s| s.slug == station).map(|s| s.name.clone()).unwrap_or_else(|| "Everything".into());
         let cur = st.current;
@@ -281,18 +281,18 @@ impl MusicEngine {
     /// Saves settings on the device and (signed in, debounced) the account.
     fn save_prefs(self: &Arc<Self>) {
         let (generation, prefs) = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             self.save_local(&st);
             st.save_gen += 1;
             (st.save_gen, st.prefs.clone())
         };
-        if self.core.token.read().unwrap().is_none() {
+        if self.core.token.read().unwrap_or_else(|e| e.into_inner()).is_none() {
             return;
         }
         let me = self.clone();
         RT.spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-            if me.st.lock().unwrap().save_gen != generation {
+            if me.st.lock().unwrap_or_else(|e| e.into_inner()).save_gen != generation {
                 return;
             }
             let body = serde_json::to_vec(&json!(prefs)).ok();
@@ -390,7 +390,7 @@ impl MusicEngine {
     /// Checks in with the broadcast (counted as listening while playing).
     fn sync(self: &Arc<Self>) {
         {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             if st.syncing {
                 return;
             }
@@ -401,7 +401,7 @@ impl MusicEngine {
         RT.spawn(async move {
             let t0 = now();
             let playing = {
-                let st = me.st.lock().unwrap();
+                let st = me.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.playing && !st.prefs.muted
             };
             let r = if playing {
@@ -411,7 +411,7 @@ impl MusicEngine {
                 me.core.exchange_json("GET", "/api/background-music/now", &HashMap::new(), None).await
             };
             let cmd = {
-                let mut st = me.st.lock().unwrap();
+                let mut st = me.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.syncing = false;
                 match r.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
                     Some(v) => me.apply_air(&mut st, &v, now() - t0),
@@ -430,7 +430,7 @@ impl MusicEngine {
 
     /// Site owner: an action on the broadcast for everyone.
     fn control(self: &Arc<Self>, body: Value) {
-        if !self.st.lock().unwrap().can_control {
+        if !self.st.lock().unwrap_or_else(|e| e.into_inner()).can_control {
             return;
         }
         let me = self.clone();
@@ -438,7 +438,7 @@ impl MusicEngine {
             let t0 = now();
             let r = me.core.exchange_json("POST", "/api/admin/background-music/air", &HashMap::new(), serde_json::to_vec(&body).ok()).await;
             let cmd = {
-                let mut st = me.st.lock().unwrap();
+                let mut st = me.st.lock().unwrap_or_else(|e| e.into_inner());
                 match r.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
                     Some(v) => me.apply_air(&mut st, &v, now() - t0),
                     None => None,
@@ -506,7 +506,7 @@ impl MusicEngine {
     async fn fetch(self: &Arc<Self>) -> Result<(), CoreError> {
         let b = self.core.exchange_json("GET", "/api/background-music", &HashMap::new(), None).await?;
         let v: Value = serde_json::from_slice(&b).map_err(|e| CoreError::Decoding { message: e.to_string() })?;
-        let mut st = self.st.lock().unwrap();
+        let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
         self.apply_catalog(&mut st, &v);
         Ok(())
     }
@@ -533,7 +533,7 @@ impl MusicEngine {
     }
 
     pub fn set_host(&self, host: Option<Arc<dyn MusicHost>>) {
-        *self.host.write().unwrap() = host;
+        *self.host.write().unwrap_or_else(|e| e.into_inner()) = host;
     }
 
     /// Loads the catalog and starts playing (unless muted). Retries with
@@ -545,7 +545,7 @@ impl MusicEngine {
             let t0 = now();
             let air = if r.is_ok() { me.core.exchange_json("GET", "/api/background-music/now", &HashMap::new(), None).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) } else { None };
             let cmd = {
-                let mut st = me.st.lock().unwrap();
+                let mut st = me.st.lock().unwrap_or_else(|e| e.into_inner());
                 match &r {
                     Ok(()) => {
                         st.failures = 0;
@@ -567,7 +567,7 @@ impl MusicEngine {
                 me.send(c);
             }
             me.notify();
-            r.map(|_| me.st.lock().unwrap().meta.len() as u32)
+            r.map(|_| me.st.lock().unwrap_or_else(|e| e.into_inner()).meta.len() as u32)
         })
         .await
     }
@@ -581,7 +581,7 @@ impl MusicEngine {
         let mut refresh = false;
         let mut beat = false;
         {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             st.local_hour = local_hour.min(23);
             st.position = position;
             // Background: pause after 5 minutes away (resumes on return).
@@ -695,7 +695,7 @@ impl MusicEngine {
     /// the next track comes at the server's time; check in now.
     pub fn track_ended(self: Arc<Self>) {
         let soon = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             st.sync_at = st.sync_at.min(now() + 1.0);
             now() >= st.crossfading_until
         };
@@ -709,7 +709,7 @@ impl MusicEngine {
     /// same track, so try it again from the live position (after a pause),
     /// and give up for a while after many failures.
     pub fn track_failed(self: Arc<Self>) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
         st.failures += 1;
         if st.failures > 8 {
             st.problem = Some("The music can't be reached right now.".into());
@@ -732,7 +732,7 @@ impl MusicEngine {
     /// fade out, and back in when the video is closed or reaches its end.
     pub fn video_changed(&self, playing: bool, closed: bool) {
         let cmd = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             if self.tv {
                 if playing && !st.video {
                     st.video = true;
@@ -766,7 +766,7 @@ impl MusicEngine {
 
     pub fn set_muted(self: Arc<Self>, muted: bool) {
         let cmd = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             st.prefs.muted = muted;
             if muted {
                 st.playing = false;
@@ -787,13 +787,13 @@ impl MusicEngine {
     }
 
     pub fn toggle(self: Arc<Self>) {
-        let muted = self.st.lock().unwrap().prefs.muted;
+        let muted = self.st.lock().unwrap_or_else(|e| e.into_inner()).prefs.muted;
         self.set_muted(!muted);
     }
 
     /// Site owner: the next track for everyone (others: nothing).
     pub fn skip(self: Arc<Self>) {
-        if let Some(id) = { self.st.lock().unwrap().air.map(|a| a.0) } {
+        if let Some(id) = { self.st.lock().unwrap_or_else(|e| e.into_inner()).air.map(|a| a.0) } {
             self.post_event(id, "skip");
         }
         self.control(json!({ "action": "skip" }));
@@ -809,7 +809,7 @@ impl MusicEngine {
 
     pub fn set_volume(self: Arc<Self>, volume: f64) {
         let cmd = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             st.prefs.volume = volume.clamp(0.0, 1.0);
             let v = self.volume(&st, st.current);
             MusicCommand::Volume { volume: v, seconds: 0.2 }
@@ -826,7 +826,7 @@ impl MusicEngine {
     }
 
     pub fn set_crossfade(self: Arc<Self>, on: bool) {
-        self.st.lock().unwrap().prefs.crossfade = on;
+        self.st.lock().unwrap_or_else(|e| e.into_inner()).prefs.crossfade = on;
         self.save_prefs();
         self.notify();
     }
@@ -843,7 +843,7 @@ impl MusicEngine {
     /// Stops the music after `minutes` (fading over the last minute); 0 = off.
     pub fn set_sleep_minutes(&self, minutes: u32) {
         let cmd = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             st.sleep_at = if minutes > 0 { now() + minutes as f64 * 60.0 } else { 0.0 };
             let v = self.volume(&st, st.current);
             MusicCommand::Volume { volume: v, seconds: 0.5 }
@@ -855,7 +855,7 @@ impl MusicEngine {
     /// An audio interruption (call, Siri) ended: carry on if we should play.
     pub fn interruption_ended(&self) {
         let cmd = {
-            let st = self.st.lock().unwrap();
+            let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             (st.playing && !st.prefs.muted && !(self.tv && st.video) && st.current.is_some()).then(|| MusicCommand::Resume { volume: self.volume(&st, st.current), fade_seconds: 1.5 })
         };
         if let Some(c) = cmd {
@@ -868,11 +868,11 @@ impl MusicEngine {
     }
 
     pub fn prefs(&self) -> MusicPrefs {
-        self.st.lock().unwrap().prefs.clone()
+        self.st.lock().unwrap_or_else(|e| e.into_inner()).prefs.clone()
     }
 
     pub fn stations(&self) -> Vec<MusicStationInfo> {
-        self.st.lock().unwrap().stations.clone()
+        self.st.lock().unwrap_or_else(|e| e.into_inner()).stations.clone()
     }
 }
 
@@ -891,7 +891,7 @@ mod tests {
     struct Rec(Mutex<Vec<MusicCommand>>);
     impl MusicHost for Rec {
         fn command(&self, c: MusicCommand) {
-            self.0.lock().unwrap().push(c);
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).push(c);
         }
         fn changed(&self, _now: MusicNowPlaying) {}
     }
@@ -918,7 +918,7 @@ mod tests {
             { "id": 3, "title": "C", "url": "u3", "duration": 90.0, "stations": [] }
         ], "stations": [{ "slug": "night", "name": "Night", "count": 1 }] });
         {
-            let mut st = e.st.lock().unwrap();
+            let mut st = e.st.lock().unwrap_or_else(|e| e.into_inner());
             e.apply_catalog(&mut st, &cat);
             st.prefs = MusicPrefs::default();
             st.sync_at = now() + 1000.0;
@@ -934,7 +934,7 @@ mod tests {
     #[test]
     fn joins_the_broadcast_live_and_ducks() {
         let (e, rec) = engine(false);
-        match rec.0.lock().unwrap().first() {
+        match rec.0.lock().unwrap_or_else(|e| e.into_inner()).first() {
             Some(MusicCommand::Play { track, start_at, .. }) => {
                 assert_eq!(track.id, 2);
                 assert!((*start_at - 30.0).abs() < 1.0, "joined at the live position, got {start_at}");
@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(snap.listening, 4);
         assert_eq!(snap.up_next.first().map(|t| t.id), Some(3));
         e.video_changed(true, false);
-        assert!(matches!(rec.0.lock().unwrap().last(), Some(MusicCommand::Volume { volume, .. }) if *volume < 0.07));
+        assert!(matches!(rec.0.lock().unwrap_or_else(|e| e.into_inner()).last(), Some(MusicCommand::Volume { volume, .. }) if *volume < 0.07));
     }
 
     #[test]
@@ -954,14 +954,14 @@ mod tests {
         let (e, rec) = engine(false);
         // Put the current track at the end of its air slot.
         {
-            let mut st = e.st.lock().unwrap();
+            let mut st = e.st.lock().unwrap_or_else(|e| e.into_inner());
             st.air = Some((2, now() - 95.0));
             st.crossfading_until = 0.0;
         }
         e.clone().tick(99.0, 100.0, true, 12, true);
-        let plays: Vec<i64> = rec.0.lock().unwrap().iter().filter_map(|c| if let MusicCommand::Play { track, .. } = c { Some(track.id) } else { None }).collect();
+        let plays: Vec<i64> = rec.0.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|c| if let MusicCommand::Play { track, .. } = c { Some(track.id) } else { None }).collect();
         assert_eq!(plays, vec![2, 3], "crossfaded into the broadcast's next track");
-        let st = e.st.lock().unwrap();
+        let st = e.st.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(st.air.map(|a| a.0), Some(3));
         assert_eq!(st.air_recent.first().map(|t| t.id), Some(2));
     }
@@ -970,26 +970,26 @@ mod tests {
     fn drift_is_pulled_back_and_listeners_cant_skip() {
         let (e, rec) = engine(false);
         {
-            let mut st = e.st.lock().unwrap();
+            let mut st = e.st.lock().unwrap_or_else(|e| e.into_inner());
             st.crossfading_until = 0.0;
             // The player says 5 s; the broadcast is at 30 s.
             st.position = 5.0;
             let c = e.apply_air(&mut st, &air(now() - 30.0), 0.0);
             assert!(matches!(c, Some(MusicCommand::Play { start_at, .. }) if (start_at - 30.0).abs() < 1.0));
         }
-        let before = rec.0.lock().unwrap().len();
+        let before = rec.0.lock().unwrap_or_else(|e| e.into_inner()).len();
         e.clone().skip();
         e.previous();
         e.clone().hide_current();
-        assert_eq!(rec.0.lock().unwrap().len(), before, "a listener's skip changes nothing");
+        assert_eq!(rec.0.lock().unwrap_or_else(|e| e.into_inner()).len(), before, "a listener's skip changes nothing");
     }
 
     #[test]
     fn tv_silences_for_video_and_comes_back() {
         let (e, rec) = engine(true);
         e.video_changed(true, false);
-        assert!(matches!(rec.0.lock().unwrap().last(), Some(MusicCommand::Pause { .. })));
+        assert!(matches!(rec.0.lock().unwrap_or_else(|e| e.into_inner()).last(), Some(MusicCommand::Pause { .. })));
         e.video_changed(false, true);
-        assert!(matches!(rec.0.lock().unwrap().last(), Some(MusicCommand::Resume { .. })));
+        assert!(matches!(rec.0.lock().unwrap_or_else(|e| e.into_inner()).last(), Some(MusicCommand::Resume { .. })));
     }
 }

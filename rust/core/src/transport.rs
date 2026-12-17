@@ -44,18 +44,18 @@ impl Cache {
         Cache { entries: Mutex::new(HashMap::new()), inflight: Mutex::new(HashMap::new()) }
     }
     fn gate(&self, key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut m = self.inflight.lock().unwrap();
+        let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() > 200 {
             m.retain(|_, g| std::sync::Arc::strong_count(g) > 1);
         }
         m.entry(key.to_string()).or_default().clone()
     }
     fn get(&self, key: &str, ttl: Duration) -> Option<Vec<u8>> {
-        let m = self.entries.lock().unwrap();
+        let m = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         m.get(key).filter(|(at, _)| at.elapsed() < ttl).map(|(_, b)| b.clone())
     }
     fn put(&self, key: String, body: Vec<u8>) {
-        let mut m = self.entries.lock().unwrap();
+        let mut m = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() > 400 {
             m.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
         }
@@ -65,7 +65,7 @@ impl Cache {
         m.insert(key, (Instant::now(), body));
     }
     pub(crate) fn clear(&self, prefix: &str) {
-        self.entries.lock().unwrap().retain(|k, _| !k.starts_with(prefix));
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| !k.starts_with(prefix));
     }
 }
 
@@ -132,9 +132,39 @@ pub(crate) enum Payload {
     Form(HashMap<String, String>, FormFile),
 }
 
+/// Is `url` on the backend `base` origin (not just a prefix of a longer host)?
+pub(crate) fn same_origin(base: &str, url: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    !base.is_empty() && url.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
+/// A token may only travel encrypted: https, or plain http to this device
+/// (local development). The core's HTTP client isn't covered by App
+/// Transport Security, so this is the only check before a token leaves.
+pub(crate) fn secure_origin(base: &str) -> bool {
+    let b = base.trim().to_ascii_lowercase();
+    if b.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = b.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.split(':').next().unwrap_or("").to_string() };
+    matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
 impl Inner {
+    /// The session token for a request to `url`: only to the backend's own
+    /// origin, and only when that origin is encrypted (see `secure_origin`).
+    pub(crate) fn bearer_for(&self, url: &str) -> Option<String> {
+        let base = self.base.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if !same_origin(&base, url) || !secure_origin(&base) {
+            return None;
+        }
+        self.token.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub(crate) fn url(&self, path: &str, query: &HashMap<String, String>) -> Result<String, CoreError> {
-        let base = self.base.read().unwrap().trim_end_matches('/').to_string();
+        let base = self.base.read().unwrap_or_else(|e| e.into_inner()).trim_end_matches('/').to_string();
         if base.is_empty() {
             return Err(CoreError::Network { message: "No server is set up yet.".into() });
         }
@@ -181,10 +211,10 @@ impl Inner {
             if let Some(t) = timeout {
                 r = r.timeout(t);
             }
-            if let Some(t) = self.token.read().unwrap().clone() {
+            if let Some(t) = self.bearer_for(&url) {
                 r = r.bearer_auth(t);
             }
-            if let Some(p) = self.profile.read().unwrap().clone() {
+            if let Some(p) = self.profile.read().unwrap_or_else(|e| e.into_inner()).clone() {
                 r = r.header("X-Nyx-Profile", p);
             }
             r = match &payload {
@@ -248,16 +278,16 @@ impl NyxCore {
     pub fn set_token(&self, token: Option<String>) {
         let token = token.filter(|t| !t.is_empty());
         self.inner.store.save_token(token.clone());
-        *self.inner.token.write().unwrap() = token;
+        *self.inner.token.write().unwrap_or_else(|e| e.into_inner()) = token;
         self.inner.cache.clear("");
     }
 
     pub fn token(&self) -> Option<String> {
-        self.inner.token.read().unwrap().clone()
+        self.inner.token.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn base_url(&self) -> String {
-        self.inner.base.read().unwrap().clone()
+        self.inner.base.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Any API call. `json_body` is already-encoded JSON. Returns the body.
@@ -279,7 +309,7 @@ impl NyxCore {
     pub async fn request_cached(&self, path: String, query: HashMap<String, String>, ttl_seconds: f64) -> Result<Vec<u8>, CoreError> {
         let i = self.inner.clone();
         on_rt(async move {
-            let key = format!("{}|{}", i.url(&path, &query)?, i.token.read().unwrap().is_some());
+            let key = format!("{}|{}", i.url(&path, &query)?, i.token.read().unwrap_or_else(|e| e.into_inner()).is_some());
             let ttl = Duration::from_secs_f64(ttl_seconds.max(0.0));
             if let Some(hit) = i.cache.get(&key, ttl) {
                 return Ok(hit);
@@ -332,14 +362,11 @@ impl NyxCore {
     pub async fn fetch_url(&self, url: String, timeout_seconds: f64) -> Result<Vec<u8>, CoreError> {
         let i = self.inner.clone();
         on_rt(async move {
-            let base = i.base.read().unwrap().trim_end_matches('/').to_string();
             let mut attempt = 0u32;
             loop {
                 let mut r = i.http.get(&url).timeout(Duration::from_secs_f64(timeout_seconds.clamp(1.0, 120.0)));
-                if !base.is_empty() && url.starts_with(&base) {
-                    if let Some(t) = i.token.read().unwrap().clone() {
-                        r = r.bearer_auth(t);
-                    }
+                if let Some(t) = i.bearer_for(&url) {
+                    r = r.bearer_auth(t);
                 }
                 match r.send().await {
                     Ok(resp) => {
@@ -366,12 +393,9 @@ impl NyxCore {
     pub async fn probe_url(&self, url: String) -> Result<ProbeReply, CoreError> {
         let i = self.inner.clone();
         on_rt(async move {
-            let base = i.base.read().unwrap().trim_end_matches('/').to_string();
             let mut r = i.http.get(&url).timeout(Duration::from_secs(30));
-            if !base.is_empty() && url.starts_with(&base) {
-                if let Some(t) = i.token.read().unwrap().clone() {
-                    r = r.bearer_auth(t);
-                }
+            if let Some(t) = i.bearer_for(&url) {
+                r = r.bearer_auth(t);
             }
             let resp = r.send().await.map_err(|e| CoreError::Network { message: e.to_string() })?;
             let status = resp.status().as_u16();
@@ -385,13 +409,28 @@ impl NyxCore {
 
     /// Forget cached responses whose URL starts with `prefix` ("" = all).
     pub fn clear_cache(&self, prefix: String) {
-        let full = if prefix.is_empty() { String::new() } else { format!("{}{prefix}", self.inner.base.read().unwrap().trim_end_matches('/')) };
+        let full = if prefix.is_empty() { String::new() } else { format!("{}{prefix}", self.inner.base.read().unwrap_or_else(|e| e.into_inner()).trim_end_matches('/')) };
         self.inner.cache.clear(&full);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn token_only_to_own_encrypted_origin() {
+        use super::{same_origin, secure_origin};
+        assert!(same_origin("https://g.example", "https://g.example/api/x"));
+        assert!(same_origin("https://g.example/", "https://g.example?x=1"));
+        assert!(!same_origin("https://g.example", "https://g.example.evil.test/api"));
+        assert!(!same_origin("", "https://g.example/api"));
+        assert!(secure_origin("https://g.example"));
+        assert!(secure_origin("http://127.0.0.1:8789"));
+        assert!(secure_origin("http://localhost:8789/"));
+        assert!(secure_origin("http://[::1]:8789"));
+        assert!(!secure_origin("http://192.168.1.67:8789"));
+        assert!(!secure_origin("http://g.example"));
+        assert!(!secure_origin("http://localhost.evil.test"));
+    }
     #[test]
     fn reads_error_details() {
         assert_eq!(super::detail_message(br#"{"detail":"Nope."}"#, 400), "Nope.");

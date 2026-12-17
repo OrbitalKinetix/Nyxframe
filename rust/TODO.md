@@ -1,5 +1,46 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-17 — debug pass + guardrail audit
+
+Whole-project pass (server, core, web wasm, iOS glue): clippy + tests over the workspace, then a guardrail review
+of every write route (auth, rate limits), outbound fetches (SSRF), sessions/2FA, request memory, DB and the app core.
+
+### Fixed in this pass
+- [x] **CSRF** (`http.rs` `cross_site_write`): the session cookie is SameSite=None and the body parser took any
+      content type *containing* `application/json`, so another site could post JSON as a signed-in viewer with a
+      no-preflight `text/plain; x=application/json` fetch. Now: cookie-signed writes (no `Authorization`) need an
+      `Origin` of this host or an allowed CORS origin (else `Sec-Fetch-Site` same-origin/none); JSON/multipart are
+      matched by media type only. Telemetry counter `csrf_blocked`.
+- [x] **Request memory budget** (`http.rs` `BIG_BODIES`): buffered bodies over 1 MB (or unsized) reserve their
+      size from a 384 MB budget (wait up to 60 s, then 503 + Retry-After); a declared Content-Length over the limit
+      is a 413 before any read. Before, N parallel 32 MB posts (no sign-in needed) could OOM the 6 GB host.
+- [x] **Web push SSRF** (`webpush.rs` `endpoint_ok`): subscription endpoints must be https on a real push service
+      (FCM, Mozilla, Apple, WNS); old rows that aren't are dropped on the next send (answered as 410); push posts
+      never follow redirects. Subscribe is rate limited (30/h).
+- [x] **2FA**: `POST /api/me/2fa/enroll` reset the secret and switched working 2FA off with no password; now 409
+      while 2FA is on. Confirm is limited 10/10 min; password checks (change password, 2FA off) 10/15 min;
+      passwords capped at 1024 bytes.
+- [x] **DB timeouts** (`db.rs`): `statement_timeout` (`GALLERY_DB_STATEMENT_TIMEOUT_MS`, default 120 s, 0 = off)
+      and `idle_in_transaction_session_timeout` 60 s on every pooled connection.
+- [x] **App core** (`core/src/transport.rs` `bearer_for`): the token is sent only to the backend's exact origin
+      (the old `starts_with(base)` also matched `https://host.evil.test`) and only over https or to loopback http
+      (reqwest is outside App Transport Security). Every lock read/write in the core is poison-tolerant now,
+      so one panic can't make every later FFI call panic.
+- [x] `.env.example`: DB port 3306 -> 5432 (Postgres), new timeout variable documented.
+
+### Open (found, not changed: need a decision or a schema change)
+- [ ] **Session revocation**: tokens are stateless HMAC, valid 14 days. Logout, password change and 2FA changes
+      don't end other sessions. Proposal: `users.sessions_valid_after timestamptz` (+ `scripts/pg_add_session_epoch.sql`),
+      token `iat`, compare in `current_user`/`viewer` (user row is already cached 5 s); "Sign out everywhere" button.
+- [ ] Downloader `public_host` checks DNS, then reqwest/yt-dlp resolve again (DNS-rebinding window). Pin the checked
+      address per request (`ClientBuilder::resolve`) for the reqwest path; yt-dlp path is owner/allowlist only.
+- [ ] Login lockout counts failures per username too: anyone can lock an account out for 15 min with 8 bad tries.
+      Consider per-IP-only lockout plus a CAPTCHA/slowdown per username.
+- [ ] TOTP codes can be reused inside their 30 s window (no last-used step stored).
+- [ ] `viewer()` (optional auth) doesn't check bans; banned users can still read signed-in-only GETs that use it.
+- [ ] [iOS] A manual http:// LAN server override (e.g. `http://192.168.1.67:8789`) now signs the app out on purpose;
+      use https or 127.0.0.1 for local testing.
+
 ## 2026-12-16 — stronger 18+ checks
 - [x] `agecheck.rs`: `POST /api/me/age-verification/apple` (the iPhone app's Apple age range answer). 18+ -> verified;
       under 18 -> 18+ off and the account is remembered as under 18 (`nyx_age_checks.minor_at`), after which the

@@ -45,7 +45,7 @@ fn name(v: &Value, display: &str, user: &str) -> String {
 }
 /// Forget cached GETs under `prefix` after a change.
 fn clear(i: &crate::Inner, prefix: &str) {
-    let full = format!("{}{prefix}", i.base.read().unwrap().trim_end_matches('/'));
+    let full = format!("{}{prefix}", i.base.read().unwrap_or_else(|e| e.into_inner()).trim_end_matches('/'));
     i.cache.clear(&full);
 }
 fn page(offset: u32, limit: u32) -> String {

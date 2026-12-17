@@ -254,16 +254,16 @@ impl NyxCore {
 
     /// The backend origin (it can rotate; the app passes the current one).
     pub fn set_base_url(&self, url: String) {
-        *self.inner.base.write().unwrap() = url;
+        *self.inner.base.write().unwrap_or_else(|e| e.into_inner()) = url;
     }
 
     /// Re-read the token after the app signs in or out elsewhere.
     pub fn reload_token(&self) {
-        *self.inner.token.write().unwrap() = self.inner.store.load_token();
+        *self.inner.token.write().unwrap_or_else(|e| e.into_inner()) = self.inner.store.load_token();
     }
 
     pub fn is_signed_in(&self) -> bool {
-        self.inner.token.read().unwrap().is_some()
+        self.inner.token.read().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     pub async fn feed(&self, kind: FeedKind, offset: u32, limit: u32) -> Result<Vec<FeedItem>, CoreError> {

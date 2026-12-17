@@ -438,7 +438,7 @@ impl NyxCore {
     /// The category tree for Browse (cached by the server for 10 minutes).
     pub async fn tv_atlas(&self) -> Result<Vec<AtlasCategory>, CoreError> {
         let bytes = self.request_cached("/api/tv/atlas".into(), HashMap::new(), 300.0).await?;
-        let base = self.inner.base.read().unwrap().clone();
+        let base = self.inner.base.read().unwrap_or_else(|e| e.into_inner()).clone();
         let v: Value = serde_json::from_slice(&bytes).map_err(|e| CoreError::Decoding { message: e.to_string() })?;
         Ok(v["categories"]
             .as_array()
@@ -539,7 +539,7 @@ impl NyxCore {
     pub async fn shelf_notes(&self) -> Result<Vec<ShelfNote>, CoreError> {
         let i = self.inner.clone();
         on_rt(async move {
-            let base = i.base.read().unwrap().clone();
+            let base = i.base.read().unwrap_or_else(|e| e.into_inner()).clone();
             let bytes = i.exchange_json("GET", "/api/me/notes", &HashMap::new(), None).await?;
             let v: Value = serde_json::from_slice(&bytes).unwrap_or_default();
             Ok(v["notes"]

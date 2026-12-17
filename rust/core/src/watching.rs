@@ -202,7 +202,7 @@ impl WatchSession {
     /// Call about four times a second while playing (`next_is_episode`: the
     /// player's Up Next is this series' next episode).
     pub fn tick(&self, t: f64, next_is_episode: bool) -> WatchAction {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let jumped = (t - st.last_t).abs() > 2.0;
         st.last_t = t;
         let mut a = WatchAction { rate_factor: 1.0, ..Default::default() };
@@ -237,7 +237,7 @@ impl WatchSession {
     /// The skip button was pressed at `t`: where to seek (none for credits
     /// with an Up Next, which plays it instead: `true` in the second field).
     pub fn skip_now(&self, t: f64, has_next: bool) -> WatchSkip {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some((k, g)) = self.active(t) else { return WatchSkip { seek_to: None, play_next: false } };
         st.done.push(k);
         if g.kind == "credits" && has_next {
@@ -248,7 +248,7 @@ impl WatchSession {
 
     /// Seconds smart speed has saved so far.
     pub fn saved_seconds(&self) -> f64 {
-        self.state.lock().unwrap().saved
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).saved
     }
 
     /// Player volume (0...1) for even volume: loud videos are turned down
@@ -266,7 +266,7 @@ impl WatchSession {
     }
 
     pub fn notes(&self) -> Vec<WatchNote> {
-        self.notes.lock().unwrap().clone()
+        self.notes.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn series(&self) -> Option<SeriesInfo> {
@@ -513,7 +513,7 @@ impl crate::Inner {
     }
 
     fn base_url(&self) -> String {
-        self.base.read().unwrap().clone()
+        self.base.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -521,12 +521,12 @@ impl crate::Inner {
 impl NyxCore {
     /// The viewer profile the app sends (as `X-Nyx-Profile`); none = the account's main profile.
     pub fn set_profile(&self, profile_id: Option<i64>) {
-        *self.inner.profile.write().unwrap() = profile_id.filter(|p| *p > 0).map(|p| p.to_string());
+        *self.inner.profile.write().unwrap_or_else(|e| e.into_inner()) = profile_id.filter(|p| *p > 0).map(|p| p.to_string());
         self.inner.cache.clear("");
     }
 
     pub fn profile(&self) -> Option<i64> {
-        self.inner.profile.read().unwrap().as_ref().and_then(|p| p.parse().ok())
+        self.inner.profile.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.parse().ok())
     }
 
     /// Everything the player needs for one video: skips, loudness, silences,

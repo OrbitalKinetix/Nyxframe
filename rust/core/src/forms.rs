@@ -65,55 +65,55 @@ impl UploadBatch {
     }
 
     pub fn len(&self) -> u32 {
-        self.inner.lock().unwrap().len() as u32
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).len() as u32
     }
 
     /// The file whose details are on screen.
     pub fn current(&self) -> u32 {
-        self.inner.lock().unwrap().current() as u32
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).current() as u32
     }
 
     pub fn select(&self, index: u32) -> bool {
-        self.inner.lock().unwrap().select(index as usize)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).select(index as usize)
     }
 
     pub fn save(&self, index: u32, details: String) {
-        self.inner.lock().unwrap().save(index as usize, details)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).save(index as usize, details)
     }
 
     pub fn clear(&self, index: u32) {
-        self.inner.lock().unwrap().clear(index as usize)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).clear(index as usize)
     }
 
     pub fn details(&self, index: u32) -> Option<String> {
-        self.inner.lock().unwrap().details(index as usize).map(str::to_string)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).details(index as usize).map(str::to_string)
     }
 
     pub fn is_filled(&self, index: u32) -> bool {
-        self.inner.lock().unwrap().is_filled(index as usize)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).is_filled(index as usize)
     }
 
     pub fn filled_count(&self) -> u32 {
-        self.inner.lock().unwrap().filled_count() as u32
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).filled_count() as u32
     }
 
     pub fn all_filled(&self) -> bool {
-        self.inner.lock().unwrap().all_filled()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).all_filled()
     }
 
     /// Save the current file and move to the next one still to fill in;
     /// nil when every file is filled in.
     pub fn advance(&self, details: String) -> Option<u32> {
-        self.inner.lock().unwrap().advance(details).map(|i| i as u32)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).advance(details).map(|i| i as u32)
     }
 
     pub fn remove(&self, index: u32) {
-        self.inner.lock().unwrap().remove(index as usize)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).remove(index as usize)
     }
 
     /// The upload order (the order the files were picked in).
     pub fn order(&self) -> Vec<u32> {
-        self.inner.lock().unwrap().order().into_iter().map(|i| i as u32).collect()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).order().into_iter().map(|i| i as u32).collect()
     }
 }
 

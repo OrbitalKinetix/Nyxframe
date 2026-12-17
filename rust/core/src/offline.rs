@@ -107,21 +107,21 @@ impl OfflineLibrary {
     /// Changes one item, saves the index and tells Swift.
     fn update(&self, id: i64, f: impl FnOnce(&mut OfflineItem)) -> Option<OfflineItem> {
         let item = {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             let it = ix.items.iter_mut().find(|i| i.media_id == id)?;
             f(it);
             let copy = it.clone();
             self.save_index(&ix);
             copy
         };
-        if let Some(l) = self.listener.read().unwrap().clone() {
+        if let Some(l) = self.listener.read().unwrap_or_else(|e| e.into_inner()).clone() {
             l.changed(item.clone());
         }
         Some(item)
     }
 
     fn notify_removed(&self, id: i64) {
-        if let Some(l) = self.listener.read().unwrap().clone() {
+        if let Some(l) = self.listener.read().unwrap_or_else(|e| e.into_inner()).clone() {
             l.removed(id);
         }
     }
@@ -139,7 +139,7 @@ impl OfflineLibrary {
             return;
         }
         let gone: Vec<i64> = {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             let mut total: u64 = ix.items.iter().map(|i| i.bytes).sum();
             let mut ready: Vec<(i64, i64, u64)> = ix.items.iter().filter(|i| i.state == OfflineState::Ready).map(|i| (i.last_played_at.max(i.saved_at), i.media_id, i.bytes)).collect();
             ready.sort();
@@ -170,7 +170,7 @@ impl OfflineLibrary {
         RT.spawn(async move {
             loop {
                 let next = {
-                    let ix = me.index.lock().unwrap();
+                    let ix = me.index.lock().unwrap_or_else(|e| e.into_inner());
                     ix.items.iter().find(|i| matches!(i.state, OfflineState::Queued | OfflineState::Downloading)).map(|i| (i.media_id, i.quality.clone()))
                 };
                 let Some((id, quality)) = next else { break };
@@ -192,11 +192,11 @@ impl OfflineLibrary {
             }
             me.worker.store(false, Ordering::SeqCst);
             // Preparing items: retry in 45 s.
-            let waiting = me.index.lock().unwrap().items.iter().any(|i| i.state == OfflineState::Preparing);
+            let waiting = me.index.lock().unwrap_or_else(|e| e.into_inner()).items.iter().any(|i| i.state == OfflineState::Preparing);
             if waiting {
                 tokio::time::sleep(std::time::Duration::from_secs(45)).await;
                 {
-                    let mut ix = me.index.lock().unwrap();
+                    let mut ix = me.index.lock().unwrap_or_else(|e| e.into_inner());
                     for i in ix.items.iter_mut().filter(|i| i.state == OfflineState::Preparing) {
                         i.state = OfflineState::Queued;
                     }
@@ -230,7 +230,7 @@ impl OfflineLibrary {
         let part = self.part_path(id);
         let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         let mut req = core.http.get(&url);
-        if let Some(t) = core.token.read().unwrap().clone() {
+        if let Some(t) = core.bearer_for(&url) {
             req = req.bearer_auth(t);
         }
         if have > 0 {
@@ -278,7 +278,7 @@ impl OfflineLibrary {
                 });
             }
             // Removed while downloading.
-            if !self.index.lock().unwrap().items.iter().any(|i| i.media_id == id) {
+            if !self.index.lock().unwrap_or_else(|e| e.into_inner()).items.iter().any(|i| i.media_id == id) {
                 drop(f);
                 let _ = std::fs::remove_file(&part);
                 return Ok(true);
@@ -327,18 +327,18 @@ impl OfflineLibrary {
     }
 
     pub fn set_listener(&self, listener: Option<Arc<dyn OfflineListener>>) {
-        *self.listener.write().unwrap() = listener;
+        *self.listener.write().unwrap_or_else(|e| e.into_inner()) = listener;
     }
 
     /// Everything saved or on its way, newest first.
     pub fn items(&self) -> Vec<OfflineItem> {
-        let mut v = self.index.lock().unwrap().items.clone();
+        let mut v = self.index.lock().unwrap_or_else(|e| e.into_inner()).items.clone();
         v.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
         v
     }
 
     pub fn item(&self, media_id: i64) -> Option<OfflineItem> {
-        self.index.lock().unwrap().items.iter().find(|i| i.media_id == media_id).cloned()
+        self.index.lock().unwrap_or_else(|e| e.into_inner()).items.iter().find(|i| i.media_id == media_id).cloned()
     }
 
     /// The saved file to play (and marks it watched now), if ready.
@@ -356,7 +356,7 @@ impl OfflineLibrary {
     pub fn save(self: Arc<Self>, media_id: i64, quality: String, title: String, creator: String, duration_seconds: f64) {
         let quality = if OFFLINE_QUALITIES.contains(&quality.as_str()) { quality } else { "720p".into() };
         {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             match ix.items.iter_mut().find(|i| i.media_id == media_id) {
                 Some(i) if i.state == OfflineState::Ready => return,
                 Some(i) => {
@@ -385,7 +385,7 @@ impl OfflineLibrary {
             self.save_index(&ix);
         }
         if let Some(it) = self.item(media_id) {
-            if let Some(l) = self.listener.read().unwrap().clone() {
+            if let Some(l) = self.listener.read().unwrap_or_else(|e| e.into_inner()).clone() {
                 l.changed(it);
             }
         }
@@ -394,7 +394,7 @@ impl OfflineLibrary {
 
     pub fn remove(&self, media_id: i64) {
         {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             ix.items.retain(|i| i.media_id != media_id);
             self.save_index(&ix);
         }
@@ -404,18 +404,18 @@ impl OfflineLibrary {
 
     /// Bytes on disk (finished videos + partial downloads).
     pub fn usage_bytes(&self) -> u64 {
-        self.index.lock().unwrap().items.iter().map(|i| i.bytes).sum()
+        self.index.lock().unwrap_or_else(|e| e.into_inner()).items.iter().map(|i| i.bytes).sum()
     }
 
     /// The quality new saves use (720p until changed).
     pub fn default_quality(&self) -> String {
-        let q = self.index.lock().unwrap().default_quality.clone();
+        let q = self.index.lock().unwrap_or_else(|e| e.into_inner()).default_quality.clone();
         if OFFLINE_QUALITIES.contains(&q.as_str()) { q } else { "720p".into() }
     }
 
     pub fn set_default_quality(&self, quality: String) {
         if OFFLINE_QUALITIES.contains(&quality.as_str()) {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             ix.default_quality = quality;
             self.save_index(&ix);
         }
@@ -429,7 +429,7 @@ impl OfflineLibrary {
     pub fn set_limit_bytes(&self, bytes: u64) {
         self.limit.store(bytes, Ordering::Relaxed);
         {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             ix.limit_bytes = bytes;
             self.save_index(&ix);
         }
@@ -439,7 +439,7 @@ impl OfflineLibrary {
     /// After launch: carries on with unfinished downloads.
     pub fn resume(self: Arc<Self>) {
         {
-            let mut ix = self.index.lock().unwrap();
+            let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
             for i in ix.items.iter_mut().filter(|i| matches!(i.state, OfflineState::Downloading | OfflineState::Preparing)) {
                 i.state = OfflineState::Queued;
             }
@@ -453,7 +453,7 @@ impl OfflineLibrary {
     pub async fn revalidate(self: Arc<Self>) -> u32 {
         let me = self.clone();
         crate::on_rt(async move {
-            let ids: Vec<i64> = me.index.lock().unwrap().items.iter().filter(|i| i.state == OfflineState::Ready).map(|i| i.media_id).collect();
+            let ids: Vec<i64> = me.index.lock().unwrap_or_else(|e| e.into_inner()).items.iter().filter(|i| i.state == OfflineState::Ready).map(|i| i.media_id).collect();
             let mut gone = 0;
             for id in ids {
                 // A 1-byte ranged request to /download: the server answers
@@ -465,7 +465,7 @@ impl OfflineLibrary {
                 }
                 let Ok(url) = me.core.url(&format!("/api/media/{id}/download"), &q) else { continue };
                 let mut req = me.core.http.get(&url).header("Range", "bytes=0-0");
-                if let Some(t) = me.core.token.read().unwrap().clone() {
+                if let Some(t) = me.core.bearer_for(&url) {
                     req = req.bearer_auth(t);
                 }
                 if let Ok(resp) = req.send().await {
@@ -509,7 +509,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let l = lib(&dir);
         {
-            let mut ix = l.index.lock().unwrap();
+            let mut ix = l.index.lock().unwrap_or_else(|e| e.into_inner());
             for (id, played) in [(1, 100), (2, 300), (3, 200)] {
                 std::fs::write(dir.join(format!("{id}.mp4")), vec![0u8; 10]).unwrap();
                 ix.items.push(OfflineItem { media_id: id, title: format!("v{id}"), creator: String::new(), quality: "720p".into(), state: OfflineState::Ready, progress: 1.0, bytes: 100, duration_seconds: 1.0, saved_at: 1, last_played_at: played, error: None, poster_path: None });

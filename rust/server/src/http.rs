@@ -183,6 +183,19 @@ impl<S: Send + Sync> FromRequest<S> for Req {
         let declared = parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
         // Background-music uploads are whole audio files (one request).
         let limit = if parts.method == axum::http::Method::POST && parts.uri.path() == "/api/admin/background-music" { crate::music::UPLOAD_BODY } else { MAX_BODY };
+        if declared.is_some_and(|n| n > limit) {
+            return Err(Reply::err(413, "Request body too large").into_response());
+        }
+        let bodyless = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS | Method::DELETE) && declared.is_none_or(|n| n == 0);
+        let _big = if !bodyless && declared.is_none_or(|n| n > BIG_BODY) {
+            let mb = declared.map_or(MAX_BODY, |n| n.min(limit)).div_ceil(BIG_BODY).clamp(1, BIG_BUDGET_MB as usize) as u32;
+            match tokio::time::timeout(std::time::Duration::from_secs(60), BIG_BODIES.acquire_many(mb)).await {
+                Ok(Ok(p)) => Some(p),
+                _ => return Err(Reply::err(503, "The server is busy. Please try again.").header("Retry-After", "5").into_response()),
+            }
+        } else {
+            None
+        };
         let raw_body = axum::body::to_bytes(body, limit).await.map_err(|_| {
             if declared.is_none_or(|n| n > limit) {
                 Reply::err(413, "Request body too large").into_response()
@@ -194,9 +207,12 @@ impl<S: Send + Sync> FromRequest<S> for Req {
         let mut json = json!({});
         let (mut form, mut files) = (HashMap::new(), Vec::new());
         if !raw_body.is_empty() {
-            if ctype.contains("application/json") {
+            // By media type only: `text/plain; x=application/json` is a "simple"
+            // type another site can send without a preflight.
+            let essence = ctype.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+            if essence == "application/json" {
                 json = serde_json::from_slice(&raw_body).unwrap_or_else(|_| json!({}));
-            } else if ctype.contains("multipart/form-data") {
+            } else if essence == "multipart/form-data" {
                 if let Some(b) = boundary_of(&ctype) {
                     (form, files) = parse_multipart(&raw_body, &b);
                 }
@@ -508,8 +524,65 @@ async fn compress_response(resp: Response, coding: Coding) -> Response {
 
 // ---- middleware --------------------------------------------------------------------------------
 fn origin_allowed(app: &App, origin: &str) -> bool {
-    !origin.is_empty() && (app.cors_origins.iter().any(|o| o == origin) || app.tunnel_origin.as_ref().is_some_and(|r| r.is_match(origin)))
+    credentialed_origin(app, origin) || tunnel_origin(app, origin)
 }
+
+/// Origins listed in GALLERY_CORS_ALLOWED_ORIGINS: they may make signed-in
+/// (credentialed) requests.
+fn credentialed_origin(app: &App, origin: &str) -> bool {
+    !origin.is_empty() && app.cors_origins.iter().any(|o| o == origin)
+}
+
+/// Free tunnel hosts (trycloudflare, ngrok, ...): anyone can get one, so they
+/// may read public data cross-origin but never with the viewer's cookie and
+/// never count as this site for the CSRF guard.
+fn tunnel_origin(app: &App, origin: &str) -> bool {
+    !origin.is_empty() && app.tunnel_origin.as_ref().is_some_and(|r| r.is_match(origin))
+}
+
+/// The host part of an `Origin` (`https://a.b:8443` -> `a.b:8443`).
+fn origin_host(origin: &str) -> Option<&str> {
+    let rest = origin.split_once("://")?.1;
+    Some(rest.split('/').next().unwrap_or(rest)).filter(|h| !h.is_empty())
+}
+
+/// Cross-site request forgery guard. The session cookie is SameSite=None
+/// (embeds and the allowed CORS origins need it), so a page on any other
+/// site could make the browser post here with it. A write that signs in
+/// by that cookie (no `Authorization` header: the apps send a bearer
+/// token, which another site can't set without a preflight) must come from
+/// this site or an allowed origin. Clients that send neither `Origin` nor
+/// `Sec-Fetch-Site` aren't browsers and pass.
+fn cross_site_write(app: &App, headers: &HeaderMap, method: &Method) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) || headers.contains_key(header::AUTHORIZATION) {
+        return false;
+    }
+    let has_session = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).any(|c| {
+        c.split(';').filter_map(|p| p.trim().split_once('=')).any(|(k, v)| k.trim() == crate::app::SESSION_COOKIE && !v.trim().is_empty())
+    });
+    if !has_session {
+        return false;
+    }
+    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty());
+    match get("origin") {
+        Some(origin) => {
+            if credentialed_origin(app, origin) {
+                return false;
+            }
+            let own = get("x-forwarded-host").or(get("host")).map(|h| h.split(',').next().unwrap_or(h).trim());
+            !(origin_host(origin).is_some_and(|h| own.is_some_and(|o| o.eq_ignore_ascii_case(h))))
+        }
+        None => get("sec-fetch-site").is_some_and(|s| !matches!(s, "same-origin" | "none")),
+    }
+}
+
+/// Requests whose whole body is held in RAM and may be large (over 1 MB, or
+/// of unknown size) first reserve their size in MB from this budget, so a
+/// burst of big bodies can't run the server out of memory: 384 MB in flight
+/// at most (24 upload chunks of 16 MB; an unsized body counts as 32 MB).
+static BIG_BODIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(BIG_BUDGET_MB as usize);
+const BIG_BUDGET_MB: u32 = 384;
+const BIG_BODY: usize = 1024 * 1024;
 
 
 /// axum's "{param}" route syntax back to the server's ":param" (stats keys).
@@ -541,6 +614,9 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
 
     let mut resp = if method == Method::OPTIONS {
         Response::builder().status(204).body(Body::empty()).unwrap()
+    } else if cross_site_write(&app, req.headers(), &method) {
+        app.telemetry.count("csrf_blocked", 1);
+        Reply::err(403, "This request came from another site and was blocked.").into_response()
     } else {
         // The viewer's profile (watch/profiles.rs) for everything this request does.
         let profile = crate::watch::hint_from(req.headers());
@@ -565,7 +641,9 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     h.insert("Referrer-Policy", HeaderValue::from_static("strict-origin-when-cross-origin"));
     if origin_allowed(&app, &origin) {
         h.insert("Access-Control-Allow-Origin", HeaderValue::from_str(&origin).unwrap_or(HeaderValue::from_static("null")));
-        h.insert("Access-Control-Allow-Credentials", HeaderValue::from_static("true"));
+        if credentialed_origin(&app, &origin) {
+            h.insert("Access-Control-Allow-Credentials", HeaderValue::from_static("true"));
+        }
         h.append(header::VARY, HeaderValue::from_static("Origin"));
     }
     h.insert("Access-Control-Allow-Methods", HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"));

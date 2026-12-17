@@ -87,8 +87,42 @@ fn encrypt(payload: &[u8], sub_pub: &[u8], auth: &[u8]) -> Result<Vec<u8>, Strin
     Ok(body)
 }
 
+/// Push services browsers hand out endpoints for (Chrome/Edge/Opera via FCM,
+/// Firefox, Safari, legacy Edge). Anything else would make the server post
+/// wherever a signed-in user pointed it (the LAN, the database, the bots), so
+/// it is refused when subscribing and dropped when sending.
+const PUSH_HOSTS: &[&str] = &["fcm.googleapis.com", "android.googleapis.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com"];
+
+pub fn endpoint_ok(endpoint: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(endpoint) else { return false };
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    endpoint.len() <= 2048
+        && u.scheme() == "https"
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && PUSH_HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
+/// Push services answer directly: redirects are never followed.
+fn push_client() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 /// Send one notification; Ok(HTTP status) once the push service answered.
-pub async fn send(http: &reqwest::Client, uploads_dir: &str, subject: &str, sub: &Value, payload: &Value) -> Result<u16, String> {
+/// An endpoint that isn't a push service answers Ok(410), so it gets removed.
+pub async fn send(_http: &reqwest::Client, uploads_dir: &str, subject: &str, sub: &Value, payload: &Value) -> Result<u16, String> {
+    if !endpoint_ok(sub.get("endpoint").and_then(Value::as_str).unwrap_or("")) {
+        return Ok(410);
+    }
     let dec = |k: &str| sub.get(k).and_then(Value::as_str).and_then(|s| URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).ok());
     let (Some(p256dh), Some(auth)) = (dec("p256dh"), dec("auth")) else { return Err("malformed subscription keys".into()) };
     if p256dh.len() != 65 || auth.len() != 16 {
@@ -99,7 +133,7 @@ pub async fn send(http: &reqwest::Client, uploads_dir: &str, subject: &str, sub:
     let body = encrypt(payload.to_string().as_bytes(), &p256dh, &auth)?;
     let v = vapid(uploads_dir)?;
     let token = jwt(v, origin, subject);
-    let resp = http
+    let resp = push_client()
         .post(endpoint)
         .header("Content-Type", "application/octet-stream")
         .header("Content-Encoding", "aes128gcm")
@@ -115,6 +149,20 @@ pub async fn send(http: &reqwest::Client, uploads_dir: &str, subject: &str, sub:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn push_endpoints() {
+        use super::endpoint_ok;
+        assert!(endpoint_ok("https://fcm.googleapis.com/fcm/send/abc"));
+        assert!(endpoint_ok("https://updates.push.services.mozilla.com/wpush/v2/x"));
+        assert!(endpoint_ok("https://web.push.apple.com/QG9"));
+        assert!(endpoint_ok("https://wns2-by3p.notify.windows.com/w/?token=x"));
+        assert!(!endpoint_ok("http://fcm.googleapis.com/fcm/send/abc"));
+        assert!(!endpoint_ok("https://127.0.0.1/x"));
+        assert!(!endpoint_ok("https://192.168.1.87:2380/x"));
+        assert!(!endpoint_ok("https://fcm.googleapis.com.evil.test/x"));
+        assert!(!endpoint_ok("https://evilpush.apple.com.x/x"));
+        assert!(!endpoint_ok("https://fcm.googleapis.com:8443/x"));
+    }
     #[test]
     fn encrypts_to_rfc_layout() {
         let sk = p256::SecretKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
