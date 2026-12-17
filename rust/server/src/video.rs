@@ -244,9 +244,11 @@ pub fn profile(q: &str) -> Option<Profile> {
     }
     let p = |max_long, lines, audio_bitrate, profile, level, target_bps, peak_bps| Profile { max_long, lines, audio_bitrate, profile, level, target_bps, peak_bps, hevc: false };
     Some(match q {
-        "1440p" => p(2560, 1440, "192k", "high", "5.1", 9_000_000, 13_500_000),
-        "1080p" => p(1920, 1080, "192k", "high", "4.2", 5_000_000, 7_500_000),
-        "720p" => p(1280, 720, "160k", "high", "4.1", 2_700_000, 4_000_000),
+        // 720p and up raised 2026-12-17 (RATES_VERSION 2): the GPU's H.264
+        // (no B-frames) needs more bits than a software encoder for the same picture.
+        "1440p" => p(2560, 1440, "192k", "high", "5.1", 14_000_000, 21_000_000),
+        "1080p" => p(1920, 1080, "192k", "high", "4.2", 8_000_000, 12_000_000),
+        "720p" => p(1280, 720, "160k", "high", "4.1", 4_500_000, 6_750_000),
         "480p" => p(854, 480, "128k", "main", "3.1", 1_100_000, 1_650_000),
         "360p" => p(640, 360, "96k", "main", "3.0", 650_000, 1_000_000),
         "144p" => p(256, 144, "48k", "baseline", "1.3", 140_000, 220_000),
@@ -286,13 +288,30 @@ pub fn scaled_source_bps(src_bps: i64, px_ratio: f64) -> i64 {
 /// with `src_bps` (whole file) at `fps`, `px_ratio` = output pixels /
 /// source pixels. Never more than the source had for that many pixels, so
 /// a thin source (a still-image video) gets thin rungs too.
+/// Target bitrate over the source's (scaled to the rung's pixels).
+const SOURCE_HEADROOM: f64 = 1.4;
+
+/// Bumped when the 720p+ bitrates change: those renditions get new folders
+/// (encoded again on their next view) and `rates_upgrade` removes the old
+/// ones once nobody is watching them.
+pub const RATES_VERSION: &str = "2";
+const RATES_FILE: &str = ".rates";
+
+/// Rungs whose bitrates follow RATES_VERSION (HEVC ones are derived from them).
+pub fn rates_versioned(quality: &str) -> bool {
+    matches!(quality.strip_suffix("-hevc").unwrap_or(quality), "720p" | "1080p" | "1440p")
+}
+
 pub fn encode_rates(p: &Profile, src_bps: Option<i64>, fps: Option<f64>, px_ratio: f64) -> (i64, i64) {
     let f = fps_factor(fps, p.lines);
     let (mut target, mut peak) = ((p.target_bps as f64 * f) as i64, (p.peak_bps as f64 * f) as i64);
     if let Some(src) = src_bps.filter(|b| *b > 0) {
+        // Never far past what the source had for that many pixels (a thin
+        // source gets thin rungs), but with room over it: re-encoding on the
+        // GPU needs more bits than the source's encoder to keep its detail.
         let src = scaled_source_bps(src, px_ratio);
-        peak = peak.min(src);
-        target = target.min((src as f64 * 0.85) as i64);
+        peak = peak.min(src * 2);
+        target = target.min((src as f64 * SOURCE_HEADROOM) as i64);
     }
     (target.max(64_000), peak.max(96_000))
 }
@@ -365,7 +384,8 @@ pub fn digest_seed(id: i64, item: &Value) -> String {
 
 pub fn variant_dir(app: &App, id: i64, quality: &str, seed: &str) -> String {
     let _ = app;
-    crate::storage::place(&format!("_hls_cache/{id}_{quality}_{}", sha16(seed)))
+    let seed = if rates_versioned(quality) { format!("{seed}|rates={RATES_VERSION}") } else { seed.to_string() };
+    crate::storage::place(&format!("_hls_cache/{id}_{quality}_{}", sha16(&seed)))
 }
 
 pub fn quality_cache_path(app: &App, id: i64, quality: &str, seed: &str) -> String {
@@ -2002,6 +2022,9 @@ pub async fn ensure_hls_variant(app: &App, id: i64, item: &Value, quality: &str,
     let _ = tokio::fs::write(format!("{dir}/{RUN_START}"), start.to_string()).await;
     let run = format!("{}-{}", crate::util::now(), rand::random_range(1000..9999));
     let _ = tokio::fs::write(format!("{dir}/{RUN}"), &run).await;
+    if rates_versioned(quality) {
+        let _ = tokio::fs::write(format!("{dir}/{RATES_FILE}"), RATES_VERSION).await;
+    }
     // Stream copies are always cut at their planned keyframes when the plan
     // is known (the segment muxer), never at ffmpeg's own choice: on sources
     // with non-IDR sync samples the hls muxer cut at other frames than the
@@ -2290,6 +2313,57 @@ pub fn mark_watched(dir: &str) {
 /// (last request time, really watched) for a rendition.
 pub fn heartbeat(dir: &str) -> Option<(i64, bool)> {
     beats().get(dir).map(|v| (v.last, v.watched))
+}
+
+/// Job `rates_upgrade`: 720p+ renditions made with older bitrates (no
+/// current `.rates`) are deleted once finished, idle and unwatched for an
+/// hour; their replacements are encoded on the next view. At most 200 a
+/// pass, never while viewers are streaming or the disks are stalled.
+pub async fn rates_upgrade(app: crate::app::AppRef) -> Option<serde_json::Value> {
+    if crate::upgrades::off("rates_upgrade") {
+        return None;
+    }
+    let _ = &app;
+    let roots = crate::storage::roots();
+    crate::util::blocking(move || {
+        let now = crate::util::now();
+        let (mut removed, mut bytes) = (0u64, 0u64);
+        for root in roots {
+            let Ok(rd) = std::fs::read_dir(format!("{root}/_hls_cache")) else { continue };
+            for e in rd.flatten() {
+                if removed >= 200 || crate::jobs::io_stalled() || watched_within(120) {
+                    break;
+                }
+                let name = e.file_name().to_string_lossy().to_string();
+                let Some(quality) = name.split('_').nth(1) else { continue };
+                if !rates_versioned(quality) || name.ends_with(".moving") || !e.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                let p = e.path();
+                let ps = p.to_string_lossy().to_string();
+                if std::fs::read_to_string(p.join(RATES_FILE)).is_ok_and(|v| v.trim() == RATES_VERSION) {
+                    continue;
+                }
+                if p.join(".pid").exists() || exists(&format!("{ps}.pending")) || encoder_running(&ps) {
+                    continue;
+                }
+                let watched = std::fs::read_to_string(p.join(".last_watched"))
+                    .ok()
+                    .and_then(|t| t.trim().chars().take_while(|c| c.is_ascii_digit()).take(10).collect::<String>().parse::<i64>().ok())
+                    .or_else(|| std::fs::metadata(&p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64))
+                    .unwrap_or(0);
+                if now - watched < 3600 {
+                    continue;
+                }
+                let size = crate::jobs::dir_size(&p);
+                if std::fs::remove_dir_all(&p).is_ok() {
+                    removed += 1;
+                    bytes += size;
+                }
+            }
+        }
+        (removed > 0).then(|| serde_json::json!({ "removed": removed, "bytes": bytes }))
+    })
 }
 
 /// Writes when each rendition was last asked for as `<dir>/.last_watched`
@@ -2669,17 +2743,22 @@ mod tests {
     #[test]
     fn rates_follow_fps_and_source() {
         let p = profile("1080p").unwrap();
-        assert_eq!(encode_rates(&p, None, Some(30.0), 1.0), (5_000_000, 7_500_000));
-        assert_eq!(encode_rates(&p, None, Some(59.94), 1.0), (7_500_000, 11_250_000));
-        // A thin source isn't padded up to the ladder's rate.
-        assert_eq!(encode_rates(&p, Some(2_000_000), Some(30.0), 1.0), (1_700_000, 2_000_000));
+        assert_eq!(encode_rates(&p, None, Some(30.0), 1.0), (8_000_000, 12_000_000));
+        assert_eq!(encode_rates(&p, None, Some(59.94), 1.0), (12_000_000, 18_000_000));
+        // A thin source isn't padded up to the ladder's rate (1.4x / 2x of it at most).
+        assert_eq!(encode_rates(&p, Some(2_000_000), Some(30.0), 1.0), (2_800_000, 4_000_000));
+        // 720p from a 3 Mb/s 1080p import: about 2.3 Mb/s (was 1.4).
+        let p7 = profile("720p").unwrap();
+        let (t, _) = encode_rates(&p7, Some(3_000_000), Some(30.0), px_ratio(1920, 1080, &p7));
+        assert!((2_200_000..2_400_000).contains(&t), "{t}");
+        assert!(rates_versioned("720p") && rates_versioned("1080p-hevc") && !rates_versioned("480p") && !rates_versioned("original"));
         // Small rungs are capped at 30 fps, so no 60 fps boost.
         let p = profile("360p").unwrap();
         assert_eq!(encode_rates(&p, None, Some(60.0), 1.0), (650_000, 1_000_000));
-        // A 550 kb/s 1080p source: 360p (1/9 of the pixels) gets ~1/5 of it.
+        // A 550 kb/s 1080p source: 360p (1/9 of the pixels) stays well under it.
         let r = px_ratio(1920, 1080, &p);
         let (t, pk) = encode_rates(&p, Some(550_000), Some(30.0), r);
-        assert!(pk < 140_000 && t < pk, "{t} {pk}");
+        assert!(pk < 250_000 && t < pk, "{t} {pk}");
         assert_eq!(parse_fps_line("30000/1001,60/1").map(|f| (f * 100.0).round()), Some(2997.0));
         assert_eq!(parse_fps_line("0/0,25/1"), Some(25.0));
         assert!(bandwidth("1080p") > bandwidth("720p") && bandwidth("144p") < 300_000);

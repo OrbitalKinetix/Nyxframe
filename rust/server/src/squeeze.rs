@@ -67,7 +67,16 @@ pub fn target_bps(video_bps: i64, lines: i64, fps: Option<f64>) -> Option<i64> {
         _ => "360p",
     };
     let p = video::profile(label)?;
-    let floor = p.target_bps as f64 * video::fps_factor(fps, p.lines) * FLOOR_SHARE;
+    // Its own floor table (the streaming ladder's rates were raised for the
+    // GPU encoder; originals are shrunk on the CPU, SSIM-checked, as before).
+    let base = match label {
+        "1440p" => 9_000_000.0,
+        "1080p" => 5_000_000.0,
+        "720p" => 2_700_000.0,
+        "480p" => 1_100_000.0,
+        _ => 650_000.0,
+    };
+    let floor = base * video::fps_factor(fps, p.lines) * FLOOR_SHARE;
     let want = (video_bps as f64 * env_f("GALLERY_SQUEEZE_RATIO", RATIO)).max(floor);
     // Not worth a re-encode: less than 15% to gain.
     (want <= video_bps as f64 * KEEP_AT_MOST).then_some(want as i64)

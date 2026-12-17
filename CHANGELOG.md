@@ -85,6 +85,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Sharper 720p and 1080p: higher bitrates for the GPU-encoded qualities (720p 4.5 Mbit/s, 1080p 8, 1440p 14; 1.5x for 60 fps), and imported videos are no longer squeezed below their source. Existing videos get the new quality the next time they are watched.
 - Every finished upload now sends a "is ready" notification, not only slow ones.
 - AltStore / SideStore: use https://gallery.xenusanimations.studio/altstore.json. It lists every Xenus app and keeps updating while the GitHub repositories are private (the old GitHub source links stop updating then).
 - Videos load lighter and start sooner in the browser: new video qualities are stored as fragmented MP4 (CMAF), which plays without being repackaged on your device. Existing videos keep working as they are.
