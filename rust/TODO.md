@@ -1,5 +1,14 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-17 — YouTube imports failing ("Requested format is not available")
+- [x] Cause: yt-dlp nightly (2026.12.14) needs Node >= 22 for the n-challenge; the Alpine 3.20 image has Node 20.15
+      ("JS runtimes: node-20.15.1 (unsupported)"), so YouTube handed back storyboard images only.
+- [x] Runtime image moved to Alpine 3.21 (nodejs 22); the Docker build now fails if yt-dlp reports node unsupported.
+- [x] Failed playlist videos reset for another try after the redeploy.
+- [ ] Watch for the next floor bump: the image build check catches it, but the running container's nightly
+      self-update (`ytdlp_update`) can still move past the image's Node. Consider a startup/after-update check that
+      logs loudly (or pins) when `yt-dlp -v` shows the JS runtime unsupported.
+
 ## 2026-12-17 — guardrails on the upload / playlist / player work, fMP4 switch
 
 ### Guardrails (server)

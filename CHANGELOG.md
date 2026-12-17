@@ -128,6 +128,7 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- YouTube playlist and channel imports download again: every video was failing with "Requested format is not available" after YouTube's latest change.
 - Playlist notifications go out as soon as each video is posted (and the same notice updates as more arrive), so a server restart in the middle of a download pass no longer loses them.
 - A video quality that was just starting could be wrongly skipped as unplayable if its first piece was fetched mid-write; the server now waits until it is complete.
 - A video trimmed to start past its end, or a cut that fails, keeps the original instead of posting an empty video; a stuck cut gives up after 30 minutes.
