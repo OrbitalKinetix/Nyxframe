@@ -852,3 +852,17 @@ Open:
 - Trim cuts at keyframes (stream copy); a frame-accurate option would need a re-encode.
 - Folder drag-and-drop (webkitGetAsEntry) is not wired; the folder button is.
 - iOS app: no handoff/drafts/trim UI yet (server APIs are ready).
+
+## 2026-12-17 — general: playback, browsing, player (15 items)
+
+Done:
+- Player (`web/src/playerx.rs`, `engine.rs`, `stream.rs`, `ui.rs`): quality capped to the player's on-screen size (`Engine::set_height_cap`, lifted in fullscreen), sleep timer (end of video / 15 / 30 / 60, fade; disables Up next via `data-sleep-end`), pinch / Ctrl+wheel zoom + pan, Cast / AirPlay (Remote Playback; switches MSE streams to the direct file), hold-for-2× on touch, 8 s rewind when resuming after > 1 h (`playerx::after_break`), "watching now" (`POST /api/media/{id}/presence`, unlogged `media_presence`).
+- Instant starts (`web/src/warm.rs`): card hover/touch warms master + start rendition + first segment (same Engine decision); Up next warmed in the last 25 s.
+- Browsing (`web/src/context.rs`): Play all / Shuffle runs (Up next follows the run), prev / next within the grid you came from (buttons, Shift+P/N, swipes on pictures, next page prefetched), Home New badges + "You're caught up" (cards carry `data-t`).
+- Cards: dominant-colour placeholders + thumbnail `srcset` 320/520/720 (`nyxframe_forms::{safe_hex_color, thumb_srcset}`), in both the server and wasm renderers.
+- Early Hints: every page sends a `Link` header (CSS, font, browser module, og:image) for Cloudflare's 103.
+
+Open:
+- Cloudflare: Early Hints must be switched on in the zone (Speed > Optimization) for the 103s to go out.
+- Cast of HLS-only videos (no direct file) isn't possible from the browser; the button says so.
+- Filters (length / type / hide watched) already existed; Play all / Shuffle took that slot.

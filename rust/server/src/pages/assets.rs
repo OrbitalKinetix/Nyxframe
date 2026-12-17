@@ -74,6 +74,17 @@ pub fn needs_members(path: &str) -> bool {
     FULL.iter().any(|p| path == *p || path.starts_with(&format!("{p}/")))
 }
 
+/// The `Link` header value for Early Hints: stylesheet, font, browser module.
+pub fn early_links(full: bool) -> String {
+    LazyLock::force(&ASSETS);
+    let (js, wasm) = if full { WEB.get() } else { WEB_PUBLIC.get() }.cloned().unwrap_or_default();
+    format!(
+        "<{}>; rel=preload; as=style, <{}>; rel=preload; as=font; type=\"font/woff2\"; crossorigin, <{js}>; rel=modulepreload, <{wasm}>; rel=preload; as=fetch; crossorigin",
+        url("site.css"),
+        url("inter.woff2")
+    )
+}
+
 /// The page's one script: loads the Rust module (`rust/web`) and starts it.
 /// The module and its wasm are preloaded so they download alongside the CSS.
 /// `full`: the signed-in app pages' module (see `needs_members`).

@@ -405,7 +405,15 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
     // A prefetched page may be reused for 10 s: Chromium keeps speculation
     // prefetches in its own cache, but Firefox/Safari (the module's hover
     // prefetch) only get the click from the HTTP cache.
-    Reply::html(page.into_string()).header("Cache-Control", page_cache_control(req))
+    // The same preloads as a Link header: Cloudflare turns it into a 103
+    // Early Hint, so the browser starts on the CSS, the browser module and
+    // the page's picture while the page itself is still being made.
+    let mut links = assets::early_links(assets::needs_members(&req.path));
+    let origin = req.origin();
+    if let Some(i) = head.image.as_deref().map(|i| i.strip_prefix(origin.trim_end_matches('/')).unwrap_or(i)).filter(|i| i.starts_with('/') && !i.contains(['<', '>', ',', ';', ' '])) {
+        links.push_str(&format!(", <{i}>; rel=preload; as=image"));
+    }
+    Reply::html(page.into_string()).header("Cache-Control", page_cache_control(req)).header("Link", links)
 }
 
 fn page_cache_control(req: &Req) -> &'static str {
@@ -436,9 +444,9 @@ pub(crate) fn card(m: &Value, tall: bool, progress: Option<f64>) -> Markup {
     html! {
         // data-id / data-video: the page module paints watch progress (one
         // batch request per page), the scrub preview and the card menu.
-        a.card href=(format!("/media/{id}")) data-preview=[preview] data-id=(id) data-creator=[m.i("user_id")] data-video=[(video && !locked).then_some("1")] {
-            div.poster.locked[locked] {
-                @if let Some(src) = &img { img src=(src) alt="" loading="lazy" decoding="async"; }
+        a.card href=(format!("/media/{id}")) data-preview=[preview] data-id=(id) data-creator=[m.i("user_id")] data-video=[(video && !locked).then_some("1")] data-t=[m.s("created_at")] {
+            div.poster.locked[locked] style=[m.s("dominant_color").as_deref().and_then(nyxframe_forms::safe_hex_color).map(|c| format!("background:{c}"))] {
+                @if let Some(src) = &img { img src=(src) srcset=[(!tall).then(|| nyxframe_forms::thumb_srcset(src)).flatten()] sizes=[(!tall).then_some(nyxframe_forms::THUMB_SIZES)] alt="" loading="lazy" decoding="async"; }
                 @if locked { div.lock { "18+" } }
                 @if video { span.badge.play { "▶" } }
                 @if let Some(p) = progress { div.bar style=(format!("width:{:.0}%", (p * 100.0).clamp(2.0, 100.0))) {} }

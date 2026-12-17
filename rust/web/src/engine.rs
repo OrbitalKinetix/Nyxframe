@@ -40,6 +40,7 @@ pub struct Engine {
     start_guess: f64,
     transmux: Transmuxer,
     manual: Option<usize>,
+    height_cap: Option<u32>,
     variant: Option<usize>,
     next: Option<usize>,
     thumbs: Vec<vtt::Thumb>,
@@ -73,6 +74,7 @@ impl Engine {
             start_guess: 2_500_000.0,
             transmux: Transmuxer::new(),
             manual: None,
+            height_cap: None,
             variant: None,
             next: None,
             thumbs: Vec::new(),
@@ -113,6 +115,13 @@ impl Engine {
 
     pub fn ended(&self) -> bool {
         self.current_playlist().is_some_and(|p| p.ended)
+    }
+
+    /// The tallest picture worth fetching on automatic (the player's size
+    /// on screen in device pixels, with some room): a small window or the
+    /// mini player doesn't pull 1080p. None = no limit (fullscreen).
+    pub fn set_height_cap(&mut self, cap: Option<u32>) {
+        self.height_cap = cap;
     }
 
     /// None for automatic.
@@ -227,7 +236,17 @@ impl Engine {
         if usable.is_empty() {
             return None;
         }
-        let choice = self.abr.choose(ahead, self.start_guess);
+        let mut choice = self.abr.choose(ahead, self.start_guess);
+        if let Some(cap) = self.height_cap {
+            let fits = |i: usize| variant_height(&self.variants[i].name).is_some_and(|h| h <= cap);
+            if !fits(choice) {
+                let bw = self.variants[choice].bandwidth;
+                // The best rendition at or under the cap (never above what bandwidth allows).
+                if let Some(c) = usable.iter().copied().filter(|&i| fits(i) && self.variants[i].bandwidth <= bw).max_by_key(|&i| self.variants[i].bandwidth) {
+                    choice = c;
+                }
+            }
+        }
         if !self.unsupported[choice] {
             return Some(choice);
         }
@@ -236,9 +255,25 @@ impl Engine {
     }
 }
 
+/// "720p" -> 720; "Original" or anything else -> None (no known height).
+pub fn variant_height(name: &str) -> Option<u32> {
+    name.trim().strip_suffix('p').and_then(|n| n.parse().ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn height_cap_limits_auto() {
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,NAME=\"480p\"\n480p/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,NAME=\"1080p\"\n1080p/playlist.m3u8\n";
+        let mut e = Engine::new("https://x/api/media/1/hls/master.m3u8", master);
+        e.set_start_estimate(50_000_000.0);
+        e.set_height_cap(Some(600));
+        let Plan::Playlist { variant, .. } = e.plan(0.0, 0.0) else { panic!() };
+        assert_eq!(variant, 0, "capped to 480p");
+        assert_eq!(variant_height("Original"), None);
+    }
     #[test]
     fn plans_playlist_then_segment() {
         let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,NAME=\"480p\"\n480p/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,NAME=\"1080p\"\n1080p/playlist.m3u8\n";

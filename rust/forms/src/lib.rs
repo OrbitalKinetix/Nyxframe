@@ -462,3 +462,36 @@ mod tests {
         assert_eq!(b.details(0), Some("b2"));
     }
 }
+
+
+/// A `#rrggbb` colour, or None (only that shape goes into a style attribute).
+pub fn safe_hex_color(c: &str) -> Option<&str> {
+    let c = c.trim();
+    (c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())).then_some(c)
+}
+
+/// `srcset` for a thumbnail link (`/api/media/{id}/thumb...`): the same
+/// picture at three widths, so small grid cells and phones fetch less.
+/// None for any other link.
+pub fn thumb_srcset(url: &str) -> Option<String> {
+    if !url.contains("/api/media/") || !url.contains("/thumb") || url.contains("w=") {
+        return None;
+    }
+    let sep = if url.contains('?') { '&' } else { '?' };
+    Some([320, 520, 720].iter().map(|w| format!("{url}{sep}w={w} {w}w")).collect::<Vec<_>>().join(", "))
+}
+
+/// The `sizes` that goes with [`thumb_srcset`] in grids and rows.
+pub const THUMB_SIZES: &str = "(max-width: 640px) 50vw, (max-width: 1100px) 33vw, 300px";
+
+#[cfg(test)]
+mod card_tests {
+    #[test]
+    fn colours_and_srcsets() {
+        assert_eq!(super::safe_hex_color("#a1B2c3"), Some("#a1B2c3"));
+        assert_eq!(super::safe_hex_color("red;x:1"), None);
+        let s = super::thumb_srcset("/api/media/5/thumb?access=ab").unwrap();
+        assert!(s.starts_with("/api/media/5/thumb?access=ab&w=320 320w"));
+        assert!(super::thumb_srcset("/api/media/5/preview").is_none());
+    }
+}

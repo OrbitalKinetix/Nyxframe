@@ -215,3 +215,47 @@ mod tests {
         assert!(s.starts_with("<svg") && s.contains("<path"));
     }
 }
+
+// ---- watching now ---------------------------------------------------------------------------------------
+
+/// POST /api/media/{media_id}/presence {playing}: "I'm watching" (every 30 s
+/// while playing); answers how many are watching right now (seen in the
+/// last 75 s). Viewers are counted by account, or by a hash of address and
+/// browser for visitors; nothing else is kept, and rows go after 5 minutes.
+pub async fn presence(req: Req) -> R<Reply> {
+    let id: i64 = req.p("media_id").parse().map_err(|_| Reply::err(404, "Media not found."))?;
+    let viewer = req.viewer().await;
+    let key = match viewer {
+        Some(u) => format!("u{u}"),
+        None => {
+            let ua = req.header("user-agent").unwrap_or("");
+            crate::auth::hmac_hex(req.app.secret(), &format!("presence:{}:{ua}", req.client_ip))[..24].to_string()
+        }
+    };
+    req.app.rate_check(&format!("presence:{key}"), 20, 60).await?;
+    if req.json.get("playing").and_then(Value::as_bool) != Some(false) {
+        let _ = req
+            .app
+            .db
+            .exec(
+                "INSERT INTO media_presence (media_id, viewer) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM media_items WHERE id=$1 AND deleted_at IS NULL) \
+                 ON CONFLICT (media_id, viewer) DO UPDATE SET seen_at=now()",
+                &[id.into(), key.as_str().into()],
+            )
+            .await;
+    } else {
+        let _ = req.app.db.exec("DELETE FROM media_presence WHERE media_id=$1 AND viewer=$2", &[id.into(), key.as_str().into()]).await;
+    }
+    // Now and then: drop old rows.
+    if rand::random_range(0..50) == 0 {
+        let _ = req.app.db.exec("DELETE FROM media_presence WHERE seen_at < now() - interval '5 minutes'", &[]).await;
+    }
+    let n = req
+        .app
+        .db
+        .opt("SELECT COUNT(*) AS n FROM media_presence WHERE media_id=$1 AND seen_at > now() - interval '75 seconds'", &[id.into()])
+        .await
+        .and_then(|r| r.i("n"))
+        .unwrap_or(0);
+    Ok(Reply::ok(json!({ "watching": n })))
+}

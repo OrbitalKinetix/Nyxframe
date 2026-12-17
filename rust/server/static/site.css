@@ -1831,3 +1831,19 @@ body.quickdrop::after { content: "Drop to upload"; position: fixed; inset: 12px;
 .pl-sample { list-style: none; padding: 0; margin: 10px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 .pl-sample li { display: grid; gap: 4px; font-size: 12px; }
 .pl-sample img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; }
+
+/* Player extras (playerx.rs): sleep timer, cast, zoom, hold for 2x. */
+.nyxp-sleep.on, .nyxp-cast.on { color: var(--accent, #ff6b5a); }
+.nyxp-xbubble { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 6px 12px; border-radius: 999px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; pointer-events: none; }
+.nyxp-unzoom { position: absolute; top: 14px; right: 14px; z-index: 6; padding: 6px 12px; border-radius: 999px; border: 0; background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; }
+.nyxp.zoomed video, [data-nyxp].zoomed video { transform-origin: center; cursor: grab; }
+.nyxp video { transition: transform .08s linear; }
+
+/* Browsing in context (context.rs): prev / next, play all, caught up, watching now. */
+.ctx-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; }
+.ctx-nav .dim { flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.is-new .poster::after { content: "New"; position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--accent, #ff6b5a); color: #fff; font-size: 11px; font-weight: 700; }
+.caught-up { flex: 0 0 auto; align-self: center; display: grid; place-items: center; min-width: 120px; padding: 8px 12px; border-radius: 12px; border: 1px dashed var(--line); color: var(--dim, #999); font-size: 13px; }
+.grid > .caught-up { grid-column: 1 / -1; }
+.watching-now { margin: 6px 0; }
+.watching-now::first-letter { color: #ff4d5e; }

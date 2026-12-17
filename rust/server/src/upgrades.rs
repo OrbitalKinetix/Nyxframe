@@ -49,6 +49,15 @@ ALTER TABLE media_items ADD COLUMN IF NOT EXISTS squeeze_opt_out BOOLEAN NOT NUL
 -- Premieres / live streams that failed before they could be waited for: back in the queue.
 UPDATE playlist_import_items SET status='pending', attempts=0, error=NULL, retry_at=NULL
   WHERE status='failed' AND (error ILIKE '%premieres in%' OR error ILIKE '%live event%');
+-- Watching now, on the watch page: one row per viewer per video, refreshed
+-- every 30 s while playing (unlogged: losing it on a crash is fine).
+CREATE UNLOGGED TABLE IF NOT EXISTS media_presence (
+  media_id BIGINT NOT NULL,
+  viewer TEXT NOT NULL,
+  seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (media_id, viewer)
+);
+CREATE INDEX IF NOT EXISTS media_presence_seen_idx ON media_presence (seen_at);
 CREATE INDEX IF NOT EXISTS playlist_imports_channel_idx ON playlist_imports (channel_id) WHERE channel_id IS NOT NULL;
 ";
 

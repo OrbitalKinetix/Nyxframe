@@ -16,6 +16,15 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Videos start faster: resting the pointer on a video card (or pressing it on a phone) loads the start of that video ahead, and the next video loads in the last seconds of the one you're watching.
+- Sleep timer for videos: the moon button in the player stops playback at the end of the video or after 15, 30 or 60 minutes, fading the sound out.
+- Zoom into a video: pinch on phones or Ctrl + scroll on a computer, then drag to look around.
+- Cast and AirPlay button in the player, where the browser supports it.
+- On phones, press and hold a playing video to watch at 2× until you let go.
+- Play all and Shuffle on pages with videos: play a category, collection or search from start to end, or in random order.
+- Previous and Next under a post take you through the page you opened it from (also Shift + P / Shift + N, and swipes on pictures).
+- Home marks posts that are new since your last visit and shows where you're caught up.
+- "Watching now": a video shows how many people are watching it at the same moment.
 - Uploads pick up where they left off: if the page is reloaded or the connection drops, choosing the same file again resumes from what already arrived (for 12 hours).
 - Upload from your phone: "Send from your phone" on the upload page shows a QR code. Scan it and your phone can send photos and videos to your account for 30 minutes without signing in; they arrive private for you to finish.
 - Drop files on any page, or paste a picture, and the upload page opens with them already chosen.
@@ -72,6 +81,10 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- The player no longer downloads a higher quality than its size on screen can show (a small window or the mini player); it goes back up in full screen.
+- Cards show the picture's main colour while their thumbnail loads, and phones and small cards get smaller thumbnails.
+- Pages begin loading their styles, player code and main picture sooner (Early Hints).
+- Coming back to a video after more than an hour starts it a few seconds before where you stopped.
 - New videos from followed YouTube channels arrive within minutes: Nyxframe now hears from YouTube when a channel posts, and checks feeds between full listings.
 - Playlist downloads speed up when the server is idle and slow down when it's busy or YouTube pushes back.
 - Pictures lose their location, camera details and time taken before they leave your device, unless you turn on "Keep camera info". Pictures already on Nyxframe are cleaned too.

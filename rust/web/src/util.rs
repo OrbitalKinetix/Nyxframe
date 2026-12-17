@@ -316,10 +316,18 @@ pub fn card(m: &Value) -> String {
     let who = m["display_name"].as_str().or(m["username"].as_str()).unwrap_or("");
     let locked = truthy(&m["locked"]);
     format!(
-        r#"<a class="card" href="/media/{}"><div class="poster{}">{}{}{}</div><div class="t">{}</div><div class="s">{} · {} views</div></a>"#,
+        r#"<a class="card" href="/media/{}" data-id="{}"{}><div class="poster{}"{}>{}{}{}</div><div class="t">{}</div><div class="s">{} · {} views</div></a>"#,
         id(m, "id"),
+        id(m, "id"),
+        if s(m, "media_kind") == "video" && !locked { r#" data-video="1""# } else { "" },
         if locked { " locked" } else { "" },
-        if img.is_empty() { String::new() } else { format!(r#"<img src="{}" alt="" loading="lazy">"#, esc(img)) },
+        nyxframe_forms::safe_hex_color(s(m, "dominant_color")).map(|c| format!(r#" style="background:{c}""#)).unwrap_or_default(),
+        if img.is_empty() {
+            String::new()
+        } else {
+            let set = nyxframe_forms::thumb_srcset(img).map(|s| format!(r#" srcset="{}" sizes="{}""#, esc(&s), nyxframe_forms::THUMB_SIZES)).unwrap_or_default();
+            format!(r#"<img src="{}"{set} alt="" loading="lazy" decoding="async">"#, esc(img))
+        },
         if locked { r#"<div class="lock">18+</div>"# } else { "" },
         if s(m, "media_kind") == "video" { r#"<span class="badge play">▶</span>"# } else { "" },
         esc(m["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Untitled")),

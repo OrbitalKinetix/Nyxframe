@@ -77,3 +77,7 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
 ## 2026-12-17 — upload page + playlists
 - Done: resume, chunk checksums (sha2, members-only dep), precheck, client-side metadata strip (`nyxframe_forms::metastrip`), adaptive pace, drafts, apply-to-all, frame scrubber, trim/rotate fields, folder pick, quota preview, recent uploads + Retry, phone handoff page (`phone.rs`, page `upload_phone`), drop/paste anywhere (`quickdrop.rs`, IndexedDB via Reflect), playlist preview / new settings / health line.
 - Open: folder drag-and-drop; a progress bar per file on the phone page (it shows a percentage now).
+
+## 2026-12-17 — player + browsing
+- Done: `playerx.rs` (sleep timer, zoom, cast, hold 2×, break rewind, watching now, next warm), `warm.rs` (instant starts), `context.rs` (play all / shuffle, prev / next, caught up), height cap in `engine.rs` / `stream.rs`, card colour + srcset in `util::card`.
+- Open: zoom on picture posts uses the existing lightbox; a chapters side panel with sprite thumbnails.

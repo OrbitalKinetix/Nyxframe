@@ -275,6 +275,7 @@ pub fn start() {
     bind(&p);
     *p.addons.borrow_mut() = Some(addons::attach(root.dyn_ref::<web_sys::HtmlElement>().unwrap(), &v, &o));
     crate::watchx::attach(&root, &v, &o);
+    crate::playerx::attach(&root, &v, &o);
     spawn(load(p.clone()));
     setup_ambient(&p);
     setup_mini(&p);
@@ -614,7 +615,7 @@ impl P {
 
     fn resume(self: &Rc<Self>, saved: f64) {
         let d = self.v.duration();
-        let at = policy::resume_position(saved, if d.is_finite() { d } else { 0.0 });
+        let at = crate::playerx::after_break(self.id(), policy::resume_position(saved, if d.is_finite() { d } else { 0.0 }));
         if at > 0.0 {
             if (self.v.current_time() - at).abs() > 1.0 {
                 self.v.set_current_time(at);
@@ -1013,9 +1014,11 @@ impl P {
     }
 
     fn up_next(self: &Rc<Self>) {
-        let n = &self.o["next"];
+        // Playing all from a page: its next video, before the usual pick.
+        let run = crate::context::run_next(self.id()).map(|h| serde_json::json!({ "href": h, "title": "Next from your run", "why": "run" }));
+        let n = run.as_ref().unwrap_or(&self.o["next"]);
         let href = s(n, "href").to_string();
-        if href.is_empty() || self.v.loop_() || !pref_bool("autonext", true) {
+        if href.is_empty() || self.v.loop_() || !pref_bool("autonext", true) || self.root.has_attribute("data-sleep-end") {
             return;
         }
         let Some(bx) = sel(self, ".nyxp-next") else { return };
@@ -1028,6 +1031,7 @@ impl P {
             match s(n, "why") {
                 "queue" => "From your queue",
                 "episode" => "Next episode",
+                "run" => "Playing all",
                 _ => "Up next",
             },
             icon("play")

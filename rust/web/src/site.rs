@@ -24,6 +24,8 @@ pub fn start() {
     like_bookmark();
     comments();
     auth();
+    crate::warm::start();
+    crate::context::start();
     prefetch();
     count_view();
 }

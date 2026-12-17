@@ -247,8 +247,12 @@ impl Stream {
         while !self.stopped.get() {
             let t = self.video.current_time();
             let be = self.buffered_end(t);
+            let cap = height_cap(&self.video);
             let plan = match self.engine.borrow_mut().as_mut() {
-                Some(e) => e.plan(t, be),
+                Some(e) => {
+                    e.set_height_cap(cap);
+                    e.plan(t, be)
+                }
                 None => return Ok(()),
             };
             let is_top = |v: usize| self.top.get() == Some(v);
@@ -463,4 +467,19 @@ pub async fn attach_background(video: &HtmlVideoElement, master_url: &str) -> Op
     }));
     s.start(0.0).await.ok()?;
     Some(s)
+}
+
+/// The tallest rendition worth fetching for the player's size on screen
+/// (device pixels, 1.4x room, so 720 tall on a 1x screen still gets 1080p).
+/// Fullscreen, or a size the page can't tell: no limit.
+fn height_cap(v: &web_sys::HtmlVideoElement) -> Option<u32> {
+    if doc().fullscreen_element().is_some() {
+        return None;
+    }
+    let h = v.client_height() as f64;
+    if h < 50.0 {
+        return None;
+    }
+    let dpr = win().device_pixel_ratio().max(1.0);
+    Some((h * dpr * 1.4).round().max(360.0) as u32)
 }

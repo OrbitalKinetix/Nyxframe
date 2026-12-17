@@ -230,6 +230,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/upload/drafts", get(upload_more::drafts).post(upload_more::save_draft))
         .route("/api/upload/drafts/{draft_id}", delete(upload_more::delete_draft))
         .route("/api/upload/handoff", post(upload_more::handoff))
+        .route("/api/media/{media_id}/presence", post(upload_more::presence))
         .route("/api/media/upload/diagnostics", post(diag::upload_diagnostic))
         .route("/api/search/visual", post(upload::visual_search))
         .route("/api/search/meaning", get(localai::meaning))
