@@ -41,6 +41,7 @@ mod replace;
 mod squeeze;
 mod gpu;
 mod ratelimit;
+mod channel;
 mod guard;
 mod routes;
 mod sync;
@@ -63,7 +64,7 @@ mod webpush;
 mod ytcaptions;
 
 use axum::Router;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{delete, get, patch, post};
 use routes::{account as acc, admin as adm, ai_routes as air, browse as brw, collections as col, diag, feeds, media_actions as ma, messages as msg, notify as ntf, projects, site, social as soc};
 use std::net::SocketAddr;
 
@@ -98,6 +99,16 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/me/downloads", get(sync::devices::list).put(sync::devices::report))
         .route("/api/me/downloads/remove", post(sync::devices::remove))
         .route("/api/me/subscriptions/parse", post(sync::subs::read))
+        .route("/api/me/channel", get(channel::get_mine).put(channel::put_mine))
+        .route("/api/me/channel/verify", post(channel::verify::verify))
+        .route("/api/me/channel/unverify", post(channel::verify::unverify))
+        .route("/api/users/{username}/channel", get(channel::public))
+        .route("/api/look-templates", get(channel::templates::list))
+        .route("/api/look-templates/{template_id}/apply", post(channel::templates::apply))
+        .route("/api/me/look-templates", post(channel::templates::save))
+        .route("/api/me/look-templates/{template_id}", delete(channel::templates::remove))
+        .route("/api/users/{username}/search", get(channel::search))
+        .route("/users/{username}/card.png", get(channel::card::png))
         .route("/api/auth/device/start", post(tv::device_start))
         .route("/api/auth/device/poll", post(tv::device_poll))
         .route("/api/auth/device/approve", post(tv::device_approve))
@@ -427,6 +438,10 @@ async fn fallback(req: http::Req) -> http::R<http::Reply> {
     if req.method != axum::http::Method::GET || req.path.starts_with("/api/") {
         return Err(http::Reply::err(404, "Not found"));
     }
+    // Short channel links: /@name -> /users/name.
+    if let Some(to) = channel::short_link(&http::url_decode(&req.path)) {
+        return Ok(http::Reply::redirect(&to).status(301));
+    }
     pages::not_found(&req).await
 }
 
@@ -471,6 +486,7 @@ async fn serve_main() -> anyhow::Result<()> {
     }
     upgrades::ensure(&app).await;
     sync::start(&app).await;
+    channel::start(&app).await;
     upload::configure(&app).await;
     let parties = nocturne::party::restore(&format!("{}/_parties.json", app.settings.uploads_dir));
     if parties > 0 {

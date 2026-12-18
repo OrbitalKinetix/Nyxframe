@@ -244,3 +244,8 @@ Swift stays the view layer; the work is in the Rust core.
 - [ ] Watch a step-down on real Apple TV HD over weak Wi-Fi (CI screenshot can't show it).
 - [ ] Consider the iPhone player stepping down too (only reloads now; check whether its URL is already an adaptive master).
 
+
+## 2026-12-18 — section 1 (profiles)
+- [x] ProfilesView: add profiles, Kids / Teen / 18+ rating, emoji, remove (touch and hold).
+- [x] TV: profile rows show the emoji and Teen; `WatchingPreferences.profileId` is per Apple TV user when
+      TVUserManager gives one (looked up dynamically; needs the user-management entitlement to be non-nil).

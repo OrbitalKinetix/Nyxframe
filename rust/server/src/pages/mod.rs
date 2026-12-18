@@ -413,7 +413,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
     // the page's picture while the page itself is still being made.
     let mut links = assets::early_links(assets::needs_members(&req.path));
     let origin = req.origin();
-    if let Some(i) = head.image.as_deref().map(|i| i.strip_prefix(origin.trim_end_matches('/')).unwrap_or(i)).filter(|i| i.starts_with('/') && !i.contains(['<', '>', ',', ';', ' '])) {
+    if let Some(i) = head.image.as_deref().map(|i| i.strip_prefix(origin.trim_end_matches('/')).unwrap_or(i)).filter(|i| i.starts_with('/') && !i.ends_with("/card.png") && !i.contains(['<', '>', ',', ';', ' '])) {
         links.push_str(&format!(", <{i}>; rel=preload; as=image"));
     }
     Reply::html(page.into_string()).header("Cache-Control", page_cache_control(req)).header("Link", links)
@@ -1255,6 +1255,74 @@ pub async fn profile(req: Req) -> R<Reply> {
     let colls = if show_col { crate::routes::collections::for_profile(&req, pid, viewer, adult, 12).await } else { vec![] };
     let friends: Vec<Value> = if show_fr { crate::routes::social::profile_friends(&req, pid, viewer, 18).await.into_iter().map(|f| req.with_user_urls(f)).collect() } else { vec![] };
     let name = p.s("display_name").unwrap_or_else(|| s(&p, "username"));
+    // Channel extras (channel/): trailer, start here, shelves, status, stats.
+    let ch = crate::channel::load(&req.app, pid).await;
+    let now = crate::util::now();
+    let status = ch.live_status(now).cloned();
+    let r = &req;
+    let pick_one = move |id: i64| async move {
+        if id <= 0 {
+            return None;
+        }
+        fetch_feed(r, viewer, move |q| Some(format!("m.id={}", q.bind(id))), RECENT, 1, 0).await.ok().and_then(|mut v| v.pop()).filter(|m| adult || !tobool(m.get("is_adult")))
+    };
+    let (trailer, start_post) = tokio::join!(pick_one(ch.trailer), pick_one(ch.start_post));
+    let trailer = trailer.filter(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked")));
+    let start_series = if ch.start_series > 0 {
+        req.app.db.opt("SELECT id, title FROM series WHERE id=$1 AND user_id=$2", &[ch.start_series.into(), pid.into()]).await
+    } else {
+        None
+    };
+    let mut shelves: Vec<(String, Vec<Value>)> = Vec::new();
+    for sh in &ch.shelves {
+        if !crate::channel::can_see(&req.app, &sh.vis, pid, viewer).await {
+            continue;
+        }
+        let (kind, r) = (sh.kind.clone(), sh.r#ref);
+        let viewer_s = viewer.unwrap_or(0);
+        let items = fetch_feed(
+            &req,
+            viewer,
+            move |q| {
+                let o = q.bind(pid);
+                Some(match kind.as_str() {
+                    "videos" => format!("m.user_id={o} AND m.media_kind='video'"),
+                    "pictures" => format!("m.user_id={o} AND m.media_kind<>'video'"),
+                    "collection" => format!(
+                        "m.id IN (SELECT mci.media_id FROM media_collection_items mci JOIN media_collections mc ON mc.id=mci.collection_id WHERE mc.id={} AND mc.user_id={o} AND (mc.is_public OR mc.user_id={}))",
+                        q.bind(r),
+                        q.bind(viewer_s)
+                    ),
+                    "series" => format!("m.id IN (SELECT si.media_id FROM series_items si JOIN series se ON se.id=si.series_id WHERE se.id={} AND se.user_id={o})", q.bind(r)),
+                    "likes" => format!("m.id IN (SELECT ml.media_id FROM media_likes ml WHERE ml.user_id={o})"),
+                    _ => format!("m.user_id={o}"),
+                })
+            },
+            RECENT,
+            24,
+            0,
+        )
+        .await
+        .unwrap_or_default();
+        let items: Vec<Value> = items.into_iter().filter(|m| adult || !tobool(m.get("is_adult"))).collect();
+        if !items.is_empty() {
+            let title = if sh.title.is_empty() {
+                match sh.kind.as_str() {
+                    "videos" => "Videos",
+                    "pictures" => "Pictures",
+                    "collection" => "Collection",
+                    "series" => "Series",
+                    "likes" => "Liked",
+                    _ => "Uploads",
+                }
+                .to_string()
+            } else {
+                sh.title.clone()
+            };
+            shelves.push((title, items));
+        }
+    }
+    let ch_stats = if ch.show_stats || ch.show_calendar { Some(crate::channel::stats::read(&req.app, pid).await) } else { None };
     let following = tobool(p.get("followed_by_me"));
     let look = nyxframe_forms::look::channel(&crate::user_settings::lookup(&settings));
     let la = |n: &str| look.attrs.iter().find(|(k, _)| *k == n).map(|(_, v)| v.clone());
@@ -1317,12 +1385,20 @@ pub async fn profile(req: Req) -> R<Reply> {
                     div.ch-who {
                         h1.ch-name { (name) }
                         div.ch-handle { "@" (s(&p, "username")) @if let Some(h) = p.s("profile_headline") { " · " (h) } }
+                        @if let Some(st) = &status {
+                            div.ch-status title=[(st.until > 0).then(|| format!("Until {}", chrono::DateTime::from_timestamp(st.until, 0).map(|d| d.format("%b %-d").to_string()).unwrap_or_default()))] { span.nx-dot {} (st.text) }
+                        }
                         @if let Some(qt) = p.s("profile_quote").filter(|q| !q.is_empty()) { blockquote.ch-quote { (qt) } }
                         @if let Some(b) = p.s("bio").filter(|b| !b.is_empty()) { p.ch-bio { (b) } }
                         div.ch-meta {
                             @if let Some(l) = p.s("location_label").filter(|l| !l.is_empty()) { span { (l) } }
                             @if let Some(w) = p.s("website_url").filter(|w| w.starts_with("http")) { a href=(w) target="_blank" rel="noopener nofollow ugc" { (w.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/')) } }
                             @if let Some(j) = &joined { span { "Joined " (j) } }
+                            @for v in &ch.verified {
+                                a.ch-verified href=(v.url) target="_blank" rel="me noopener" title="Verified: this site links back to the channel" {
+                                    "✓ " (v.url.trim_start_matches("https://").trim_end_matches('/'))
+                                }
+                            }
                         }
                         @if !tags.is_empty() { div.ch-tags { @for t in &tags { a.chip href=(format!("/search?tags={}", urlencoding::encode(t))) { "#" (t) } } } }
                     }
@@ -1332,6 +1408,10 @@ pub async fn profile(req: Req) -> R<Reply> {
                         (stat(p.i("following_count"), "following"))
                         (stat(p.i("like_count"), "likes"))
                         @if show_fr { (stat(p.i("friend_count"), "friends")) }
+                    }
+                    form.ch-search data-channel-search=(s(&p, "username")) role="search" {
+                        input type="search" name="q" placeholder=(format!("Search {name}")) aria-label="Search this channel" minlength="2" maxlength="80";
+                        div.ch-search-out {}
                     }
                     div.acts {
                         @if viewer.is_some() && !owner {
@@ -1360,12 +1440,67 @@ pub async fn profile(req: Req) -> R<Reply> {
                 }
             }
             main.rows.ch-body {
+                @if let Some(t) = &trailer {
+                    @let tid = t.i("id").unwrap_or(0);
+                    section.ch-trailer.ch-pad {
+                        a.card.wide href=(format!("/media/{tid}")) data-trailer=(format!("/api/media/{tid}/hls/480p/playlist.m3u8{}", t.s("url").and_then(|u| u.split_once('?').map(|(_, q)| format!("?{q}"))).unwrap_or_default())) {
+                            div.poster { @if let Some(src) = t.s("thumb_url") { img src=(src) alt="" decoding="async" fetchpriority="high"; } }
+                            div.ch-trailer-cap { span.dim { "Channel trailer" } b { (t.s("title").unwrap_or_default()) } }
+                        }
+                    }
+                }
+                @if start_post.is_some() || start_series.is_some() {
+                    section.row.ch-sec.ch-start {
+                        div.row-head { h2 { "Start here" } }
+                        div.ch-pad.ch-start-grid {
+                            @if let Some(m) = &start_post { (card(m, false, None)) }
+                            @if let Some(se) = &start_series {
+                                a.ch-series-link href=(format!("/series/{}", se.i("id").unwrap_or(0))) { (icon("film")) span { "Series" } b { (se.s("title").unwrap_or_default()) } }
+                            }
+                        }
+                    }
+                }
+                @if let Some(st) = &ch_stats {
+                    @if ch.show_stats && !st["pending"].as_bool().unwrap_or(false) {
+                        section.row.ch-sec { div.row-head { h2 { "Channel stats" } } div.ch-pad.ch-statgrid {
+                            span.ch-stat { b { (compact(st["views"].as_i64().unwrap_or(0))) } i { "views" } }
+                            span.ch-stat { b { (compact(st["likes"].as_i64().unwrap_or(0))) } i { "likes" } }
+                            span.ch-stat { b { (st["watch_hours"].as_f64().unwrap_or(0.0)) } i { "hours watched" } }
+                            @if let Some(tags) = st["top_tags"].as_array() { @if !tags.is_empty() { div.ch-tags { @for t in tags { @if let Some(tag) = t["tag"].as_str() { a.chip href=(format!("/search?tags={}", urlencoding::encode(tag))) { "#" (tag) } } } } } }
+                        } }
+                    }
+                    @if ch.show_calendar { (calendar(&st["calendar"], now)) }
+                }
+                @for (title, items) in &shelves { (row(title, None, items, false)) }
                 @for which in &order { (section(which)) }
                 @if rows.is_empty() && colls.is_empty() && friends.is_empty() { div.empty { "Nothing public here yet." } }
             }
         }
     };
-    Ok(layout(&req, user.as_ref(), "", Head { title: name, description: p.s("bio").map(|b| cut(&b, 200)), image: p.s("avatar_url") }, body))
+    let card_img = Some(format!("{}/users/{}/card.png", req.origin(), urlencoding::encode(&s(&p, "username"))));
+    Ok(layout(&req, user.as_ref(), "", Head { title: name, description: p.s("bio").map(|b| cut(&b, 200)), image: card_img }, body))
+}
+
+/// The upload calendar: the last 53 weeks, one square per day, darker for more posts.
+fn calendar(cal: &Value, now: i64) -> Markup {
+    let today = chrono::DateTime::from_timestamp(now, 0).map(|d| d.date_naive()).unwrap_or_default();
+    let start = today - chrono::Duration::days(370);
+    let start = start - chrono::Duration::days(chrono::Datelike::weekday(&start).num_days_from_sunday() as i64);
+    let days = (today - start).num_days() + 1;
+    let total: i64 = cal.as_object().map(|o| o.values().filter_map(Value::as_i64).sum()).unwrap_or(0);
+    html! {
+        section.row.ch-sec {
+            div.row-head { h2 { "Upload calendar" } span.dim { (total) " posts this year" } }
+            div.ch-pad { div.ch-cal role="img" aria-label=(format!("{total} posts in the last year")) {
+                @for i in 0..days {
+                    @let d = start + chrono::Duration::days(i);
+                    @let k = d.format("%Y-%m-%d").to_string();
+                    @let n = cal.get(&k).and_then(Value::as_i64).unwrap_or(0);
+                    i data-l=(match n { 0 => 0, 1 => 1, 2..=3 => 2, _ => 3 }) title=(format!("{k}: {n}")) {}
+                }
+            } }
+        }
+    }
 }
 
 pub async fn library(req: Req) -> R<Reply> {

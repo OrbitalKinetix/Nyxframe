@@ -325,6 +325,7 @@ async fn push_state(pt: &Element, ps: &Element) {
 
 pub fn start() {
     crate::devices::start();
+    crate::channel::start();
     // Autosaving look editors.
     for form in qall("form[data-autosave]") {
         let timers = Rc::new(Cell::new(0));

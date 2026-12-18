@@ -61,6 +61,8 @@ mod sync;
 #[cfg(feature = "members")]
 mod devices;
 #[cfg(feature = "members")]
+mod channel;
+#[cfg(feature = "members")]
 mod studio;
 mod ui;
 #[cfg(feature = "members")]

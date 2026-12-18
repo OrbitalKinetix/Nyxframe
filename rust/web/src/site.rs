@@ -19,6 +19,8 @@ pub fn start() {
     row_arrows();
     music();
     hover_previews();
+    trailer();
+    channel_search();
     hero_trailer();
     seek_links();
     like_bookmark();
@@ -159,6 +161,91 @@ fn calm() -> bool {
     let root_reduce = doc().document_element().and_then(|e| e.get_attribute("data-motion")).as_deref() == Some("reduce");
     let off = doc().body().and_then(|b| b.get_attribute("data-previews")).as_deref() == Some("0");
     reduce || root_reduce || off
+}
+
+/// The search box on a channel: the creator's own posts, as you type.
+fn channel_search() {
+    let Some(form) = doc().query_selector("form[data-channel-search]").ok().flatten() else { return };
+    let Some(out) = qin(&form, ".ch-search-out") else { return };
+    let Some(input) = qin(&form, "input") else { return };
+    let name = data(&form, "channel-search").unwrap_or_default();
+    let timer = Rc::new(Cell::new(0));
+    let seq = Rc::new(Cell::new(0u32));
+    on(&form, "submit", |e| e.prevent_default());
+    let inp = input.clone();
+    on(&input, "input", move |_| {
+        cancel(timer.get());
+        let (inp, out, name, seq) = (inp.clone(), out.clone(), name.clone(), seq.clone());
+        timer.set(after(250, move || {
+            let q = value(&inp).trim().to_string();
+            if q.chars().count() < 2 {
+                out.set_inner_html("");
+                return;
+            }
+            let n = seq.get().wrapping_add(1);
+            seq.set(n);
+            spawn(async move {
+                let Ok(v) = get(&format!("/api/users/{}/search?q={}", js_sys::encode_uri_component(&name), js_sys::encode_uri_component(&q))).await else { return };
+                if seq.get() != n {
+                    return;
+                }
+                let items: Vec<String> = v["media"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(12)
+                    .map(|m| format!("<a href=\"/media/{}\">{}</a>", m["id"].as_i64().unwrap_or(0), crate::sync::esc(m["title"].as_str().unwrap_or("Untitled"))))
+                    .collect();
+                out.set_inner_html(&if items.is_empty() { "<p class=\"dim\">Nothing matches.</p>".to_string() } else { items.join("") });
+            });
+        }));
+    });
+}
+
+/// A channel's trailer: plays muted on a loop (480p) while it's on screen,
+/// unless motion is reduced, previews are off or data saver is on.
+fn trailer() {
+    let Some(card) = doc().query_selector(".ch-trailer [data-trailer]").ok().flatten() else { return };
+    let save = js_sys::Reflect::get(&win().navigator(), &"connection".into()).ok().and_then(|c| js_sys::Reflect::get(&c, &"saveData".into()).ok()).is_some_and(|v| v.is_truthy());
+    if calm() || save {
+        return;
+    }
+    let Some(poster) = qin(&card, ".poster") else { return };
+    let Ok(video) = make("video", "card-preview").dyn_into::<HtmlVideoElement>() else { return };
+    video.set_muted(true);
+    video.set_loop(true);
+    let _ = video.set_attribute("playsinline", "");
+    let url = data(&card, "trailer").unwrap_or_default();
+    let started: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let cb = wasm_bindgen::closure::Closure::<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>::new(move |entries: js_sys::Array, _| {
+        let Some(en) = entries.get(0).dyn_into::<web_sys::IntersectionObserverEntry>().ok() else { return };
+        if !en.is_intersecting() {
+            video.pause().ok();
+            return;
+        }
+        if started.replace(true) {
+            let _ = video.play();
+            return;
+        }
+        let _ = poster.append_child(&video);
+        let (video, card, url) = (video.clone(), card.clone(), url.clone());
+        spawn(async move {
+            let _keep = crate::stream::attach_background(&video, &url).await;
+            if let Ok(p) = video.play() {
+                if wasm_bindgen_futures::JsFuture::from(p).await.is_ok() {
+                    class(&card, "previewing", true);
+                }
+            }
+            // The stream lives as long as the page.
+            std::mem::forget(_keep);
+        });
+    });
+    if let Ok(io) = web_sys::IntersectionObserver::new(cb.as_ref().unchecked_ref()) {
+        if let Some(c) = doc().query_selector(".ch-trailer").ok().flatten() {
+            io.observe(&c);
+        }
+    }
+    cb.forget();
 }
 
 /// Rest on a video card and it plays a silent preview (the player engine).

@@ -1318,6 +1318,10 @@ pub fn start(app: &AppRef) {
     // After the first rebalance: keeps the HLS cache under its floor / cap.
     spawn_loop(app, "hls_cache_trim", 420, 1800, hls_trim);
     spawn_loop(app, "zip_sweep", 60, 1800, zip_sweep);
+    // Channel stats and upload calendars (channel/stats.rs), for channels that show them.
+    if !crate::upgrades::off("channel_stats") {
+        spawn_loop(app, "channel_stats", 900, 3600, crate::channel::stats::sweep);
+    }
     // Checks every file on every drive against the database (cleanup.rs).
     if std::env::var("GALLERY_STORAGE_DOCTOR").map(|v| !matches!(v.to_lowercase().as_str(), "false" | "0" | "no")).unwrap_or(true) {
         spawn_loop(app, "storage_doctor", 1800, 21600, crate::cleanup::scheduled);

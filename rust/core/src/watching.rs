@@ -362,9 +362,64 @@ pub struct ViewerProfile {
     pub id: i64,
     pub name: String,
     pub color: String,
+    /// No 18+ (Kids and Teen ratings).
     pub kids: bool,
     pub has_pin: bool,
     pub current: bool,
+    /// "kids" (no 18+, no comments or messages), "teen" (no 18+) or "adult".
+    pub rating: String,
+    /// An emoji shown instead of the initial ("" = the initial).
+    pub avatar: String,
+}
+
+/// What a channel shows besides uploads (GET /api/users/:name/channel).
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Default)]
+pub struct ChannelExtras {
+    pub trailer: Option<i64>,
+    pub start_post: Option<i64>,
+    pub start_series: Option<i64>,
+    pub status: Option<String>,
+    pub verified_links: Vec<String>,
+    pub shelves: Vec<ChannelShelf>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct ChannelShelf {
+    /// uploads, videos, pictures, collection, series or likes.
+    pub kind: String,
+    /// The collection or series id (others: 0).
+    pub reference: i64,
+    pub title: String,
+}
+
+pub(crate) fn parse_channel(v: &Value) -> ChannelExtras {
+    ChannelExtras {
+        trailer: v["trailer"].as_i64(),
+        start_post: v["start_post"].as_i64(),
+        start_series: v["start_series"].as_i64(),
+        status: v["status"]["text"].as_str().filter(|t| !t.is_empty()).map(str::to_string),
+        verified_links: v["verified"].as_array().into_iter().flatten().filter_map(|x| x["url"].as_str().map(str::to_string)).collect(),
+        shelves: v["shelves"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|x| ChannelShelf { kind: get_s(x, "kind"), reference: x["ref"].as_i64().unwrap_or(0), title: get_s(x, "title") })
+            .collect(),
+    }
+}
+
+fn parse_profile(p: &Value) -> ViewerProfile {
+    let kids = p["kids"].as_bool().unwrap_or(false);
+    ViewerProfile {
+        id: p["id"].as_i64().unwrap_or(0),
+        name: get_s(p, "name"),
+        color: get_s(p, "color"),
+        kids,
+        has_pin: p["has_pin"].as_bool().unwrap_or(false),
+        current: p["current"].as_bool().unwrap_or(false),
+        rating: p["rating"].as_str().map(str::to_string).unwrap_or_else(|| if kids { "kids".into() } else { "adult".into() }),
+        avatar: get_s(p, "avatar"),
+    }
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -659,11 +714,48 @@ impl NyxCore {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|p| ViewerProfile { id: p["id"].as_i64().unwrap_or(0), name: get_s(p, "name"), color: get_s(p, "color"), kids: p["kids"].as_bool().unwrap_or(false), has_pin: p["has_pin"].as_bool().unwrap_or(false), current: p["current"].as_bool().unwrap_or(false) })
+                    .map(parse_profile)
                     .collect(),
                 current: v["current"].as_i64().unwrap_or(0),
                 can_manage: v["can_manage"].as_bool().unwrap_or(false),
             })
+        })
+        .await
+    }
+
+    /// Adds a household profile. `rating`: kids, teen or adult; `avatar`: one emoji or "".
+    pub async fn create_profile(&self, name: String, rating: String, avatar: String) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move { i.post_json("/api/me/profiles", json!({ "name": name, "kids": rating != "adult", "rating": rating, "avatar": avatar })).await.map(|_| ()) }).await
+    }
+
+    /// Changes a profile; None leaves that part as it is.
+    pub async fn update_profile(&self, profile_id: i64, name: Option<String>, rating: Option<String>, avatar: Option<String>) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        let mut body = serde_json::Map::new();
+        if let Some(n) = name {
+            body.insert("name".into(), json!(n));
+        }
+        if let Some(r) = rating {
+            body.insert("rating".into(), json!(r));
+        }
+        if let Some(a) = avatar {
+            body.insert("avatar".into(), json!(a));
+        }
+        on_rt(async move { i.exchange_json("PATCH", &format!("/api/me/profiles/{profile_id}"), &HashMap::new(), Some(serde_json::to_vec(&Value::Object(body)).unwrap_or_default())).await.map(|_| ()) }).await
+    }
+
+    pub async fn delete_profile(&self, profile_id: i64) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move { i.exchange_json("DELETE", &format!("/api/me/profiles/{profile_id}"), &HashMap::new(), None).await.map(|_| ()) }).await
+    }
+
+    /// A channel's trailer, start-here picks, shelves, status and verified links.
+    pub async fn channel_extras(&self, username: String) -> Result<ChannelExtras, CoreError> {
+        let i = self.inner.clone();
+        on_rt(async move {
+            let v = i.get_json(&format!("/api/users/{}/channel", urlencoding::encode(&username)), &HashMap::new()).await?;
+            Ok(parse_channel(&v))
         })
         .await
     }
@@ -834,6 +926,13 @@ mod tests {
         let s = session(false, false);
         assert_eq!(s.resume_at(), 42.0);
         assert!(s.kids());
+        let p = parse_profile(&json!({ "id": 3, "name": "Ava", "kids": true, "rating": "teen", "avatar": "🦊" }));
+        assert_eq!((p.rating.as_str(), p.avatar.as_str(), p.kids), ("teen", "🦊", true));
+        assert_eq!(parse_profile(&json!({ "id": 1, "kids": true })).rating, "kids");
+        let c = parse_channel(&json!({ "trailer": 9, "status": { "text": "Away", "until": 0 }, "verified": [{ "url": "https://a.example/" }], "shelves": [{ "kind": "series", "ref": 4, "title": "" }] }));
+        assert_eq!(c.trailer, Some(9));
+        assert_eq!(c.status.as_deref(), Some("Away"));
+        assert_eq!(c.shelves[0].reference, 4);
         assert_eq!(s.notes().len(), 1);
         assert_eq!(s.creator_prefs().speed, Some(1.5));
         assert!((s.volume(true) - 0.501).abs() < 0.01);

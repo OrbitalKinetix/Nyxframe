@@ -16,6 +16,18 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Channel trailer: pick one of your videos to play muted at the top of your channel (Settings > Channel page). It stays still with reduced motion, previews off or data saver.
+- Shelves on your channel: up to 6 rows of your choice (latest uploads, videos, pictures, a collection, a series or things you liked), each for everyone, followers, friends or only you.
+- "Start here" on your channel: pin a post and a series for new visitors.
+- Search a channel: the search box on a channel finds that creator's posts as you type.
+- Channel stats and an upload calendar you can show on your channel (views, likes, hours watched, top tags; updated nightly).
+- Verified links: your website gets a ✓ on your channel once it links back to you (rel="me" or a /.well-known/nyxframe.txt file).
+- Channel status with an end date ("On a break until June"); while it's set you're left out of "people to follow" suggestions.
+- Short channel links: /@yourname opens your channel, and link previews of a channel now show a card with your colour, picture and a QR code.
+- Look templates: save your channel's look, share it in the template gallery, or wear someone else's in one tap (Settings > Channel page).
+- Household profiles can be Kids, Teen or 18+, with an emoji of their own. Kids profiles can't comment or send messages; Kids and Teen never see 18+ posts.
+- [iOS] Add, rate (Kids / Teen / 18+), give an emoji to or remove household profiles in the app: touch and hold a profile on Who's watching.
+- [tvOS] Each Apple TV user can keep their own Nyxframe profile, where tvOS shares who is using the TV.
 - Settings > Devices & sync: see every device signed in to your account, sign one out, sign out all the others, or sign out everywhere.
 - You get a notification when your account signs in on a new kind of device.
 - Continue on another device: send the video you're watching, at the same second, to your phone, Apple TV or another browser ("Continue on another device…" in Share on the website, in the ⋯ menu on iPhone). It opens there right away, or the next time Nyxframe is open.

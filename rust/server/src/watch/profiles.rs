@@ -28,11 +28,14 @@ const COLORS: &[&str] = &["#7c5cff", "#ff5c8a", "#2fd4c4", "#ffb547", "#5ca8ff",
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub id: i64,
+    /// No 18+ (kids and teen profiles).
     pub kids: bool,
+    /// Kids rating: no comments, replies or messages either.
+    pub strict: bool,
 }
 
 impl Profile {
-    pub const MAIN: Profile = Profile { id: 0, kids: false };
+    pub const MAIN: Profile = Profile { id: 0, kids: false, strict: false };
 }
 
 #[derive(Clone)]
@@ -42,7 +45,13 @@ struct Row {
     color: String,
     kids: bool,
     has_pin: bool,
+    /// "kids" (no 18+, no comments or messages), "teen" (no 18+) or "adult".
+    rating: String,
+    /// An emoji shown instead of the initial.
+    avatar: String,
 }
+
+pub const RATINGS: &[&str] = &["kids", "teen", "adult"];
 
 struct Cached {
     at: Instant,
@@ -61,13 +70,22 @@ async fn rows(app: &App, user: i64) -> (Vec<Row>, bool) {
         return (c.rows.clone(), c.main_pin);
     }
     let p = [user.into()];
+    let sql = if crate::channel::ready() {
+        "SELECT id, name, color, kids, pin_hash IS NOT NULL AS has_pin, rating, avatar FROM user_profiles WHERE user_id=$1 ORDER BY id"
+    } else {
+        "SELECT id, name, color, kids, pin_hash IS NOT NULL AS has_pin FROM user_profiles WHERE user_id=$1 ORDER BY id"
+    };
     let (list, main) = tokio::join!(
-        app.db.all("SELECT id, name, color, kids, pin_hash IS NOT NULL AS has_pin FROM user_profiles WHERE user_id=$1 ORDER BY id", &p),
+        app.db.all(sql, &p),
         app.db.opt("SELECT profile_pin_hash IS NOT NULL AS has_pin FROM users WHERE id=$1", &p)
     );
     let rows: Vec<Row> = list
         .iter()
-        .map(|r| Row { id: r.i("id").unwrap_or(0), name: r.s("name").unwrap_or_default(), color: r.s("color").unwrap_or_else(|| COLORS[0].into()), kids: r.b("kids"), has_pin: r.b("has_pin") })
+        .map(|r| {
+            let kids = r.b("kids");
+            let rating = r.s("rating").filter(|x| RATINGS.contains(&x.as_str())).unwrap_or_else(|| if kids { "kids".into() } else { "adult".into() });
+            Row { id: r.i("id").unwrap_or(0), name: r.s("name").unwrap_or_default(), color: r.s("color").unwrap_or_else(|| COLORS[0].into()), kids: kids || rating == "teen", has_pin: r.b("has_pin"), rating, avatar: r.s("avatar").unwrap_or_default() }
+        })
         .collect();
     let main_pin = main.is_some_and(|r| r.b("has_pin"));
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -84,7 +102,7 @@ pub async fn active(app: &App, viewer: Option<i64>) -> Profile {
     let hint = super::profile_hint();
     let Some(v) = viewer.filter(|_| hint > 0) else { return Profile::MAIN };
     match rows(app, v).await.0.into_iter().find(|r| r.id == hint) {
-        Some(r) => Profile { id: r.id, kids: r.kids },
+        Some(r) => Profile { id: r.id, kids: r.kids, strict: r.rating == "kids" },
         None => Profile::MAIN,
     }
 }
@@ -95,7 +113,22 @@ pub async fn kids(app: &App, viewer: Option<i64>) -> bool {
 }
 
 fn profile_json(r: &Row, current: i64) -> Value {
-    json!({ "id": r.id, "name": r.name, "color": r.color, "kids": r.kids, "has_pin": r.has_pin, "current": r.id == current })
+    json!({ "id": r.id, "name": r.name, "color": r.color, "kids": r.kids, "rating": r.rating, "avatar": r.avatar, "has_pin": r.has_pin, "current": r.id == current })
+}
+
+/// True when the request runs as a Kids-rated profile (no comments or messages).
+pub async fn strict(app: &App, viewer: Option<i64>) -> bool {
+    viewer.is_some() && super::profile_hint() > 0 && active(app, viewer).await.strict
+}
+
+/// One emoji (or nothing).
+fn clean_avatar(s: &str) -> String {
+    let t = s.trim();
+    if t.chars().count() <= 4 && t.chars().all(|c| !c.is_ascii() || c == '\u{200d}') { t.to_string() } else { String::new() }
+}
+
+fn rating_of(req: &Req) -> Option<String> {
+    req.js("rating").filter(|r| RATINGS.contains(&r.as_str()))
 }
 
 fn main_json(user: &Value, main_pin: bool, current: i64) -> Value {
@@ -151,15 +184,19 @@ pub async fn create(req: Req) -> R<Reply> {
     if pin.as_deref().is_some_and(|p| !valid_pin(p)) {
         return Err(Reply::err(400, "A PIN is 4 digits."));
     }
+    let rating = rating_of(&req).unwrap_or_else(|| if req.jb("kids") { "kids".into() } else { "adult".into() });
     let row = req
         .app
         .db
         .opt(
             "INSERT INTO user_profiles (user_id, name, color, kids, pin_hash) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-            &[id.into(), name.into(), color_or(req.js("color"), rows.len() + 1).into(), req.jb("kids").into(), pin.map(|p| crate::auth::password_hash(&p)).into()],
+            &[id.into(), name.into(), color_or(req.js("color"), rows.len() + 1).into(), (rating != "adult").into(), pin.map(|p| crate::auth::password_hash(&p)).into()],
         )
         .await
         .ok_or_else(|| Reply::err(500, "Could not save the profile."))?;
+    if crate::channel::ready() {
+        let _ = req.app.db.exec("UPDATE user_profiles SET rating=$2, avatar=$3 WHERE id=$1", &[row.i("id").unwrap_or(0).into(), rating.into(), clean_avatar(&req.js("avatar").unwrap_or_default()).into()]).await;
+    }
     forget(id);
     Ok(Reply::ok(json!({ "id": row.i("id") })))
 }
@@ -198,6 +235,15 @@ pub async fn update(req: Req) -> R<Reply> {
         }
         if let Some(k) = req.json.get("kids").and_then(Value::as_bool) {
             let _ = db.exec("UPDATE user_profiles SET kids=$2 WHERE id=$1", &[pid.into(), k.into()]).await;
+            if crate::channel::ready() && rating_of(&req).is_none() {
+                let _ = db.exec("UPDATE user_profiles SET rating=$2 WHERE id=$1", &[pid.into(), if k { "kids" } else { "adult" }.into()]).await;
+            }
+        }
+        if let (Some(r), true) = (rating_of(&req), crate::channel::ready()) {
+            let _ = db.exec("UPDATE user_profiles SET rating=$2, kids=$3 WHERE id=$1", &[pid.into(), r.as_str().into(), (r != "adult").into()]).await;
+        }
+        if let (Some(a), true) = (req.js("avatar"), crate::channel::ready()) {
+            let _ = db.exec("UPDATE user_profiles SET avatar=$2 WHERE id=$1", &[pid.into(), clean_avatar(&a).into()]).await;
         }
         if let Some(p) = &pin {
             let _ = db.exec("UPDATE user_profiles SET pin_hash=$2 WHERE id=$1", &[pid.into(), hash(p).into()]).await;
@@ -275,5 +321,7 @@ mod tests {
         assert_eq!(clean_name("  Kid\u{7}s  "), "Kids");
         assert_eq!(color_or(Some("#abcdef".into()), 0), "#abcdef");
         assert_eq!(color_or(Some("red".into()), 1), COLORS[1]);
+        assert_eq!(clean_avatar(" 🦊 "), "🦊");
+        assert_eq!(clean_avatar("abc"), "");
     }
 }

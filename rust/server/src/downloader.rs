@@ -297,7 +297,7 @@ fn client() -> reqwest::Client {
 }
 
 /// GET with redirects followed by hand (each hop's host checked).
-async fn get_public(url: &str, range: Option<&str>) -> Result<reqwest::Response, String> {
+pub(crate) async fn get_public(url: &str, range: Option<&str>) -> Result<reqwest::Response, String> {
     let mut u = reqwest::Url::parse(url).map_err(|_| "That isn't a link.".to_string())?;
     for _ in 0..6 {
         let addr = checked_addr(&u).await?;

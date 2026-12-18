@@ -393,6 +393,9 @@ pub async fn add_comment(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let u = uid(&user);
     req.app.rate_check(&format!("comment:{u}"), 30, 3600).await?;
+    if crate::watch::profiles::strict(&req.app, Some(u)).await {
+        return Err(Reply::err(403, "Kids profiles can't post comments or messages."));
+    }
     let id = mid(&req)?;
     let text = req.js("body").unwrap_or_default().trim().to_string();
     if text.is_empty() {

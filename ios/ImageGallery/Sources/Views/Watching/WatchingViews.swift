@@ -81,6 +81,11 @@ struct ProfilesView: View {
     @State private var pinFor: ViewerProfile?
     @State private var pin = ""
     @State private var message: String?
+    @State private var adding = false
+    @State private var newName = ""
+    @State private var newRating = "adult"
+    @State private var emojiFor: ViewerProfile?
+    @State private var emoji = ""
 
     var body: some View {
         ScrollView {
@@ -88,7 +93,7 @@ struct ProfilesView: View {
                 ForEach(list?.profiles ?? [], id: \.id) { p in
                     Button { switchTo(p, pin: nil) } label: {
                         VStack(spacing: 8) {
-                            Text(String(p.name.prefix(1)).uppercased())
+                            Text(p.avatar.isEmpty ? String(p.name.prefix(1)).uppercased() : p.avatar)
                                 .font(.system(size: 38, weight: .heavy))
                                 .frame(width: 96, height: 96)
                                 .background(Color(hex: p.color), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -98,15 +103,28 @@ struct ProfilesView: View {
                                 Text(p.name).font(.subheadline.weight(.semibold))
                                 if p.hasPin { Image(systemName: "lock.fill").font(.caption2) }
                             }
-                            if p.kids { Text("Kids").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+                            if p.rating == "kids" { Text("Kids").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+                            else if p.rating == "teen" { Text("Teen").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
                         }
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if list?.canManage == true && p.id > 0 {
+                            Picker("Rating", selection: Binding(get: { p.rating }, set: { r in change { try await NyxCoreBridge.shared.updateProfile(profileId: p.id, name: nil, rating: r, avatar: nil) } })) {
+                                Text("Kids").tag("kids"); Text("Teen").tag("teen"); Text("18+").tag("adult")
+                            }
+                            Button("Emoji…") { emoji = p.avatar; emojiFor = p }
+                            Button("Remove", role: .destructive) { change { try await NyxCoreBridge.shared.deleteProfile(profileId: p.id) } }
+                        }
+                    }
                 }
             }
             .padding(24)
+            if list?.canManage == true && (list?.profiles.count ?? 0) < 6 {
+                Button { adding = true } label: { Label("Add a profile", systemImage: "plus") }.buttonStyle(.bordered)
+            }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-            Text("Each profile has its own Continue watching, queue, notes and recommendations. Add or change profiles on the website.")
+            Text("Each profile has its own Continue watching, queue, notes and recommendations. Kids profiles hide 18+ posts, comments and messages; Teen profiles hide 18+ posts. Touch and hold a profile to change it.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
         }
         .navigationTitle("Who's watching?")
@@ -115,6 +133,32 @@ struct ProfilesView: View {
             SecureField("PIN", text: $pin).keyboardType(.numberPad)
             Button("Switch") { if let p = pinFor { switchTo(p, pin: pin) }; pin = "" }
             Button("Cancel", role: .cancel) { pin = "" }
+        }
+        .alert("New profile", isPresented: $adding) {
+            TextField("Name", text: $newName)
+            Button("Kids") { add("kids") }
+            Button("Teen") { add("teen") }
+            Button("18+") { add("adult") }
+            Button("Cancel", role: .cancel) { newName = "" }
+        }
+        .alert("Profile emoji", isPresented: Binding(get: { emojiFor != nil }, set: { if !$0 { emojiFor = nil } })) {
+            TextField("One emoji", text: $emoji)
+            Button("Save") { if let p = emojiFor { let e = emoji; change { try await NyxCoreBridge.shared.updateProfile(profileId: p.id, name: nil, rating: nil, avatar: e) } } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func add(_ rating: String) {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        newName = ""
+        guard !name.isEmpty else { return }
+        change { try await NyxCoreBridge.shared.createProfile(name: name, rating: rating, avatar: "") }
+    }
+
+    private func change(_ work: @escaping () async throws -> Void) {
+        Task {
+            do { try await work() } catch { message = error.coreMessage }
+            list = try? await NyxCoreBridge.shared.profiles()
         }
     }
 

@@ -87,12 +87,12 @@ struct LibraryScreen: View {
                 ForEach(profiles.profiles, id: \.id) { p in
                     Button { switchTo(p, pin: nil) } label: {
                         HStack(spacing: 14) {
-                            Text(String(p.name.prefix(1)).uppercased())
+                            Text(p.avatar.isEmpty ? String(p.name.prefix(1)).uppercased() : p.avatar)
                                 .font(.headline.weight(.heavy))
                                 .frame(width: 52, height: 52)
                                 .background(Color(hex: p.color), in: RoundedRectangle(cornerRadius: 12))
                             Text(p.name).font(.callout).lineLimit(1)
-                            if p.kids { Text("Kids").font(.caption2.bold()).foregroundStyle(.secondary) }
+                            if p.rating == "kids" { Text("Kids").font(.caption2.bold()).foregroundStyle(.secondary) } else if p.rating == "teen" { Text("Teen").font(.caption2.bold()).foregroundStyle(.secondary) }
                             Spacer()
                             if p.current { Image(systemName: "checkmark").foregroundStyle(TVTheme.ember) }
                         }

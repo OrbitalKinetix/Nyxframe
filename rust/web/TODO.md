@@ -95,3 +95,9 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
 ## 2026-12-17 — player + browsing
 - Done: `playerx.rs` (sleep timer, zoom, cast, hold 2×, break rewind, watching now, next warm), `warm.rs` (instant starts), `context.rs` (play all / shuffle, prev / next, caught up), height cap in `engine.rs` / `stream.rs`, card colour + srcset in `util::card`.
 - Open: zoom on picture posts uses the existing lightbox; a chapters side panel with sprite thumbnails.
+
+## 2026-12-18 — section 1 (profiles)
+- [x] `channel.rs` (members): Settings > Channel page form, verified links, look templates gallery.
+- [x] `site.rs` (public): channel trailer (480p, muted, only while on screen; off with reduced motion,
+      previews off or data saver) and channel search as you type (250 ms debounce, stale answers dropped).
+- [x] `browsex.rs`: profile ratings (Kids / Teen / 18+) and emoji; handlers wired once (they were added on every redraw).

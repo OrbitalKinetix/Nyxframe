@@ -111,9 +111,9 @@ pub async fn suggested_users(req: Req) -> R<Reply> {
         .app
         .db
         .query(
-            "WITH my_follows AS (SELECT followed_id FROM user_follows WHERE follower_id=$1), \
+            &format!("WITH my_follows AS (SELECT followed_id FROM user_follows WHERE follower_id=$1), \
              not_blocked AS (SELECT u.id FROM users u WHERE u.id != $1 AND u.id NOT IN (SELECT followed_id FROM my_follows) \
-               AND u.id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1 AND kind='block') AND u.id NOT IN (SELECT blocker_id FROM user_blocks WHERE blocked_id=$1 AND kind='block')), \
+               AND u.id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1 AND kind='block') AND u.id NOT IN (SELECT blocker_id FROM user_blocks WHERE blocked_id=$1 AND kind='block') {away}), \
              signals AS (SELECT uf2.followed_id AS user_id, COUNT(*)::real AS score FROM user_follows uf1 JOIN user_follows uf2 ON uf2.follower_id = uf1.followed_id WHERE uf1.follower_id = $1 GROUP BY uf2.followed_id \
                UNION ALL SELECT m.user_id AS user_id, COUNT(*)::real * 2 AS score FROM media_likes ml JOIN media_items m ON m.id = ml.media_id AND m.deleted_at IS NULL WHERE ml.user_id = $1 GROUP BY m.user_id), \
              ranked AS (SELECT s.user_id, SUM(s.score) AS total_score FROM signals s JOIN not_blocked nb ON nb.id = s.user_id GROUP BY s.user_id \
@@ -123,6 +123,13 @@ pub async fn suggested_users(req: Req) -> R<Reply> {
              FROM ranked r JOIN users u ON u.id = r.user_id LEFT JOIN user_follows f ON f.followed_id = u.id \
              GROUP BY r.user_id, u.username, u.display_name, u.bio, u.profile_headline, u.avatar_path, u.profile_color, u.public_profile \
              ORDER BY (MAX(r.total_score) > 0) DESC, MAX(r.total_score) DESC, follower_count DESC LIMIT $2",
+                // People with a channel status (away, on a break) aren't suggested.
+                away = if crate::channel::ready() {
+                    "AND NOT (COALESCE(u.channel->'status'->>'text', '') <> '' AND (COALESCE((u.channel->'status'->>'until')::bigint, 0) = 0 OR (u.channel->'status'->>'until')::bigint > extract(epoch FROM now())))"
+                } else {
+                    ""
+                }
+            ),
             &[uid(&user).into(), limit.into()],
         )
         .await

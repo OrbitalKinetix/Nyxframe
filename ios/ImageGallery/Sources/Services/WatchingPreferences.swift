@@ -38,8 +38,30 @@ enum WatchingPreferences {
     }
 
     /// The viewer profile this device uses (0 = the account's main one).
+    /// On Apple TV it is remembered per Apple TV user when tvOS tells the app
+    /// who is using it (needs the user-management entitlement; without it
+    /// there is one choice for the whole box, as before).
     static var profileId: Int64 {
-        get { Int64(UserDefaults.standard.integer(forKey: "watch_profile_id")) }
-        set { UserDefaults.standard.set(Int(newValue), forKey: "watch_profile_id") }
+        get { Int64(UserDefaults.standard.integer(forKey: profileKey)) }
+        set { UserDefaults.standard.set(Int(newValue), forKey: profileKey) }
     }
+
+    private static var profileKey: String {
+        #if os(tvOS)
+        if let user = appleTVUser { return "watch_profile_id.\(user)" }
+        #endif
+        return "watch_profile_id"
+    }
+
+    #if os(tvOS)
+    /// TVUserManager().currentUserIdentifier, looked up dynamically so a build
+    /// or tvOS version without it simply has none.
+    private static var appleTVUser: String? {
+        guard let cls = NSClassFromString("TVUserManager") as? NSObject.Type else { return nil }
+        let manager = cls.init()
+        let sel = NSSelectorFromString("currentUserIdentifier")
+        guard manager.responds(to: sel) else { return nil }
+        return (manager.perform(sel)?.takeUnretainedValue() as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+    #endif
 }

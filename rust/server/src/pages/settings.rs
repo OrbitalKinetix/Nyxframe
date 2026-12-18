@@ -66,6 +66,13 @@ fn fmt_num(n: f64) -> String {
 
 const ACCENTS: &[&str] = &["#e8455f", "#ff8a5c", "#f5b84a", "#37c9a7", "#3fa7f5", "#7b6cff", "#c35cf0", "#ff5fa2"];
 
+/// A picker of your own posts / series for the Channel page card.
+fn pick(name: &str, label: &str, cur: i64, rows: &[Value], key: &str) -> Markup {
+    html! {
+        label.field { span { (label) } select name=(name) { option value="0" { "None" } @for r in rows { @let id = r.i("id").unwrap_or(0); option value=(id) selected[id == cur] { (r.s(key).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("#{id}"))) } } } }
+    }
+}
+
 fn card(id: &str, ico: &str, title: &str, sub: &str, body: Markup) -> Markup {
     html! {
         section.set-card #(id) {
@@ -96,6 +103,15 @@ pub async fn settings(req: Req) -> R<Reply> {
     let blocks = api(&req, soc::my_blocks, &[], &[]).await["blocks"].as_array().cloned().unwrap_or_default();
     let saved = api(&req, ntf::list_saved, &[], &[]).await["saved_searches"].as_array().cloned().unwrap_or_default();
     let discord = api(&req, acc::discord_verify_status, &[], &[]).await;
+    // Channel extras (channel/): what the pickers offer.
+    let chx = crate::channel::load(&req.app, me_id).await;
+    let mp = [me_id.into()];
+    let (my_videos, my_posts, my_colls, my_series) = tokio::join!(
+        req.app.db.all("SELECT id, title FROM media_items WHERE user_id=$1 AND deleted_at IS NULL AND media_kind='video' ORDER BY created_at DESC LIMIT 150", &mp),
+        req.app.db.all("SELECT id, title FROM media_items WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 150", &mp),
+        req.app.db.all("SELECT id, name FROM media_collections WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100", &mp),
+        req.app.db.all("SELECT id, title AS name FROM series WHERE user_id=$1 ORDER BY id DESC LIMIT 100", &mp)
+    );
     let tags = json_list(u.get("featured_tags")).as_array().map(|a| a.iter().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
     let adult_ok = tobool(u.get("adult_content_consent")) || !u["age_verified_at"].is_null();
     let owner = tobool(u.get("site_owner"));
@@ -103,6 +119,7 @@ pub async fn settings(req: Req) -> R<Reply> {
         ("profile", "Profile"),
         ("appearance", "Appearance"),
         ("channel-look", "Channel look"),
+        ("channel-extras", "Channel page"),
         ("account", "Account"),
         ("security", "Security"),
         ("devices", "Devices & sync"),
@@ -321,6 +338,48 @@ pub async fn settings(req: Req) -> R<Reply> {
                             }
                             p.dim data-passkey-missing hidden { "This browser can't make passkeys (it needs a secure connection and passkey support)." }
                         }
+                    }))
+                    (card("channel-extras", "film", "Channel page", "A trailer, a start-here pick, your own shelves, a status, and stats for visitors.", html! {
+                        form #channel-extras-form data-channel-extras {
+                            (pick("trailer", "Trailer (plays muted at the top of your channel)", chx.trailer, &my_videos, "title"))
+                            (pick("start_post", "Start here: a post for new visitors", chx.start_post, &my_posts, "title"))
+                            (pick("start_series", "Start here: a series", chx.start_series, &my_series, "name"))
+                            h3.sub { "Shelves" }
+                            p.dim { "Up to 6 rows shown above your uploads, in this order. Each can be for everyone, followers, friends or only you." }
+                            @for i in 0..crate::channel::MAX_SHELVES {
+                                @let sh = chx.shelves.get(i).cloned().unwrap_or_default();
+                                div.shelf-row data-shelf=(i) {
+                                    select name="kind" aria-label="Shelf content" {
+                                        option value="" { "— empty —" }
+                                        @for (k, l) in [("uploads", "Latest uploads"), ("videos", "Videos"), ("pictures", "Pictures"), ("collection", "A collection"), ("series", "A series"), ("likes", "Things I liked")] { option value=(k) selected[sh.kind == k] { (l) } }
+                                    }
+                                    select name="ref" aria-label="Which collection or series" {
+                                        option value="0" { "—" }
+                                        optgroup label="Collections" { @for r in &my_colls { @let id = r.i("id").unwrap_or(0); option value=(id) selected[sh.kind == "collection" && sh.r#ref == id] { (r.s("name").unwrap_or_default()) } } }
+                                        optgroup label="Series" { @for r in &my_series { @let id = r.i("id").unwrap_or(0); option value=(id) selected[sh.kind == "series" && sh.r#ref == id] { (r.s("name").unwrap_or_default()) } } }
+                                    }
+                                    input name="title" placeholder="Title (optional)" maxlength="60" value=(sh.title);
+                                    select name="vis" aria-label="Who sees it" { @for (k, l) in [("public", "Everyone"), ("followers", "Followers"), ("friends", "Friends"), ("me", "Only me")] { option value=(k) selected[sh.vis == k || (sh.vis.is_empty() && k == "public")] { (l) } } }
+                                }
+                            }
+                            h3.sub { "Status" }
+                            div.btn-row {
+                                input name="status_text" placeholder="e.g. On a break until June" maxlength="80" value=(chx.status.text);
+                                input name="status_until" type="date" aria-label="Status ends" value=[(chx.status.until > 0).then(|| chrono::DateTime::from_timestamp(chx.status.until, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default())];
+                            }
+                            p.dim { "While a status is set you're left out of \u{201c}people to follow\u{201d} suggestions." }
+                            label.check { input type="checkbox" name="show_stats" checked[chx.show_stats]; span { "Show channel stats (views, likes, hours watched, top tags; updated nightly)" } }
+                            label.check { input type="checkbox" name="show_calendar" checked[chx.show_calendar]; span { "Show an upload calendar" } }
+                            div.btn-row { button.btn.primary type="submit" { "Save channel page" } a.btn href=(format!("/@{}", s(u, "username"))) { "View channel" } }
+                        }
+                        h3.sub { "Look templates" }
+                        p.dim { "Save your channel look (Channel look above) as a template, share it in the gallery, or wear someone else's." }
+                        form.btn-row #tpl-save { input name="name" placeholder="Template name" maxlength="40" required; label.check { input type="checkbox" name="public"; span { "Share in the gallery" } } button.btn type="submit" { "Save my look" } }
+                        div #tpl-list data-templates { p.dim { "Loading templates…" } }
+                        h3.sub { "Verified links" }
+                        p.dim { "Put " code { (format!("<a rel=\"me\" href=\"{}/users/{}\">", req.origin(), s(u, "username"))) } " on your site (or a " code { "/.well-known/nyxframe.txt" } " file with " code { (format!("nyxframe:{}", s(u, "username"))) } "), then check it here." }
+                        ul.nx-list #verified-links { @for v in &chx.verified { li.nx-row { span { "✓ " (v.url) } button.btn.sm data-unverify=(v.url) { "Remove" } } } }
+                        form.btn-row #verify-form { input name="url" type="url" placeholder="https://your-site.example" required; button.btn type="submit" { "Check link" } }
                     }))
                     (card("devices", "devices", "Devices & sync", "Where you're signed in, what each device keeps offline, and how they stay in step.", html! {
                         div #devices data-devices {

@@ -82,6 +82,9 @@ pub async fn send_direct(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let u = uid(&user);
     req.app.rate_check(&format!("dm:{u}"), 60, 3600).await?;
+    if crate::watch::profiles::strict(&req.app, Some(u)).await {
+        return Err(Reply::err(403, "Kids profiles can't post comments or messages."));
+    }
     let Some(other) = req.pi("user_id") else { return Err(Reply::err(404, "User not found.")) };
     if notify::is_blocked_either_way(&req.app, u, other).await {
         return Err(Reply::err(403, "You cannot message this user."));
@@ -207,6 +210,9 @@ pub async fn send_group(req: Req) -> R<Reply> {
     let user = req.current_user().await?;
     let u = uid(&user);
     req.app.rate_check(&format!("group_message:{u}"), 60, 3600).await?;
+    if crate::watch::profiles::strict(&req.app, Some(u)).await {
+        return Err(Reply::err(403, "Kids profiles can't post comments or messages."));
+    }
     let Some(g) = req.pi("group_id") else { return Err(Reply::err(404, "Group not found.")) };
     if !is_member(&req, g, u).await {
         return Err(Reply::err(404, "Group not found."));

@@ -431,25 +431,60 @@ async fn render_profiles(next: String) {
     for p in v["profiles"].as_array().into_iter().flatten() {
         let id = p["id"].as_i64().unwrap_or(0);
         let name = p["name"].as_str().unwrap_or("");
+        let rating = p["rating"].as_str().unwrap_or(if p["kids"].as_bool() == Some(true) { "kids" } else { "adult" });
+        let avatar = p["avatar"].as_str().filter(|a| !a.is_empty()).map(esc).unwrap_or_else(|| esc(&crate::util::initials(name)));
+        let sel = |v: &str| if v == rating { " selected" } else { "" };
         h.push_str(&format!(
             r#"<div class="profile-tile{}" data-pid="{id}" data-pin="{}"><button class="profile-pick" style="--pc:{}"><span>{}</span></button><b>{}</b>{}{}</div>"#,
             if p["current"].as_bool() == Some(true) { " current" } else { "" },
             p["has_pin"].as_bool() == Some(true),
             esc(p["color"].as_str().unwrap_or("#7c5cff")),
-            esc(&crate::util::initials(name)),
+            avatar,
             esc(name),
-            if p["kids"].as_bool() == Some(true) { r#"<small class="dim">Kids</small>"# } else { "" },
-            if can_manage && id > 0 { r#"<div class="profile-acts"><button class="link" data-prename>Rename</button><button class="link" data-premove>Remove</button></div>"# } else { "" },
+            match rating { "kids" => r#"<small class="dim">Kids</small>"#, "teen" => r#"<small class="dim">Teen</small>"#, _ => "" },
+            if can_manage && id > 0 {
+                format!(
+                    r#"<div class="profile-acts"><button class="link" data-prename>Rename</button><button class="link" data-pavatar>Emoji</button><select data-prating aria-label="Rating"><option value="kids"{}>Kids</option><option value="teen"{}>Teen</option><option value="adult"{}>18+</option></select><button class="link" data-premove>Remove</button></div>"#,
+                    sel("kids"),
+                    sel("teen"),
+                    sel("adult")
+                )
+            } else {
+                String::new()
+            },
         ));
     }
     grid.set_inner_html(&h);
+    // Handlers once: the grid is redrawn after every change.
+    if grid.get_attribute("data-wired").is_some() {
+        if let Some(add) = q("#profile-add") {
+            set_hidden(&add, !can_manage || v["profiles"].as_array().is_some_and(|a| a.len() >= 6));
+        }
+        return;
+    }
+    let _ = grid.set_attribute("data-wired", "");
+    {
+        let next = next.clone();
+        on(&grid, "change", move |e| {
+            let Some(sel) = closest(&e, "[data-prating]") else { return };
+            let Some(tile) = closest(&e, ".profile-tile") else { return };
+            let pid: i64 = data(&tile, "pid").and_then(|p| p.parse().ok()).unwrap_or(0);
+            let rating = crate::util::value(&sel);
+            let next = next.clone();
+            guard(async move {
+                patch(&format!("/api/me/profiles/{pid}"), json!({ "rating": rating })).await?;
+                render_profiles(next).await;
+                Ok(())
+            });
+        });
+    }
     if let Some(add) = q("#profile-add") {
         set_hidden(&add, !can_manage || v["profiles"].as_array().is_some_and(|a| a.len() >= 6));
         on(&add, "click", |_| {
             let Some(name) = crate::util::prompt("Profile name").filter(|n| !n.trim().is_empty()) else { return };
-            let kids = confirm("Make it a kids profile? (No 18+ posts, no profile settings.)");
+            let rating = crate::util::prompt("Rating: kids, teen or adult (18+)").map(|r| r.trim().to_lowercase()).filter(|r| ["kids", "teen", "adult"].contains(&r.as_str())).unwrap_or_else(|| "adult".into());
             guard(async move {
-                post("/api/me/profiles", json!({ "name": name.trim(), "kids": kids })).await?;
+                post("/api/me/profiles", json!({ "name": name.trim(), "kids": rating != "adult", "rating": rating })).await?;
                 render_profiles(crate::util::query("next").unwrap_or_else(|| "/".into())).await;
                 Ok(())
             });
@@ -463,6 +498,18 @@ async fn render_profiles(next: String) {
             let Some(name) = crate::util::prompt("New name").filter(|n| !n.trim().is_empty()) else { return };
             guard(async move {
                 patch(&format!("/api/me/profiles/{pid}"), json!({ "name": name.trim() })).await?;
+                render_profiles(next).await;
+                Ok(())
+            });
+            return;
+        }
+        if closest(&e, "[data-prating]").is_some() {
+            return;
+        }
+        if closest(&e, "[data-pavatar]").is_some() {
+            let Some(a) = crate::util::prompt("One emoji for this profile (leave empty for the initial)") else { return };
+            guard(async move {
+                patch(&format!("/api/me/profiles/{pid}"), json!({ "avatar": a.trim() })).await?;
                 render_profiles(next).await;
                 Ok(())
             });

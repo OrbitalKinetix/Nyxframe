@@ -199,7 +199,7 @@ SMARTER WATCHING\n\
 • Transcript with find-in-video, automatic chapters, and captions translated to English\n\
 • Smart speed through silences, even volume, audio only, and a cellular data saver\n\
 • Private notes at any moment, shown on the progress bar\n\
-• Profiles for everyone in the house, including kids profiles and PIN locks\n\n\
+• Profiles for everyone in the house: Kids, Teen or 18+, each with its own emoji and an optional PIN, added and changed right in the app\n\n\
 CREATE\n\
 • Upload up to 20 photos and videos at once from Photos or Files, with optional AI fill-in for titles and categories\n\
 • Schedule posts and manage everything in Studio, and replace a picture with a better copy (like an upscaled one) without losing its likes and comments\n\
