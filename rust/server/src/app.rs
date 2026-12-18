@@ -215,7 +215,14 @@ pub fn decode_user(mut row: Value) -> Value {
 
 pub fn is_site_owner(user: &Value) -> bool {
     let email = user.s("email").unwrap_or_default().to_lowercase();
-    !user["email_verified_at"].is_null() && SITE_OWNER_EMAILS.contains(&email.as_str())
+    (!user["email_verified_at"].is_null() && SITE_OWNER_EMAILS.contains(&email.as_str())) || (preview_owner() > 0 && user.i("id") == Some(preview_owner()))
+}
+
+/// GALLERY_PREVIEW_OWNER_ID: one extra account with owner rights, set only in
+/// the server's environment (the owner's preview/test account). Unset = none.
+fn preview_owner() -> i64 {
+    static ID: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| std::env::var("GALLERY_PREVIEW_OWNER_ID").ok().and_then(|v| v.trim().parse().ok()).filter(|i: &i64| *i > 0).unwrap_or(0))
 }
 
 /// accent_contrast_text / accent_gradient on user_settings.
