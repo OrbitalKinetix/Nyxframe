@@ -234,11 +234,38 @@ pub async fn collections(req: Req) -> R<Reply> {
     let others: Vec<Value> = all.into_iter().filter(|c| c.i("user_id") != me).collect();
     let suggestions = if user.is_some() { list(&api(&req, col::suggestions, &[], &[]).await, "suggestions") } else { vec![] };
     let cats = req.app.db.all("SELECT id, name FROM categories ORDER BY name", &[]).await;
+    let shared = match me {
+        Some(m) if crate::talk::ready() => req
+            .app
+            .db
+            .all(
+                "SELECT c.id, c.name, u.username AS owner, cm.accepted_at IS NOT NULL AS accepted FROM collection_members cm JOIN media_collections c ON c.id=cm.collection_id JOIN users u ON u.id=c.user_id WHERE cm.user_id=$1 ORDER BY cm.created_at DESC LIMIT 100",
+                &[m.into()],
+            )
+            .await,
+        _ => vec![],
+    };
     let body = html! {
         main.page data-page="collections" {
             div.page-head {
                 div.grow { h1 { "Collections" } p { "Hand-picked sets, and smart collections that fill themselves from a filter." } }
                 @if user.is_some() { button.btn.primary #new-collection { (icon("plus")) "New collection" } }
+            }
+            @if !shared.is_empty() {
+                h2.sub { "Shared with you" }
+                ul.nx-list {
+                    @for sc in &shared {
+                        li.nx-row {
+                            span.grow { a href=(format!("/collections/{}", sc.i("id").unwrap_or(0))) { b { (s(sc, "name")) } } " by @" (s(sc, "owner")) }
+                            @if tobool(sc.get("accepted")) {
+                                button.btn.sm data-api=(format!("/api/collections/{}/join", sc.i("id").unwrap_or(0))) data-body=r#"{"accept":false}"# data-confirm="Leave this shared collection?" data-reload { "Leave" }
+                            } @else {
+                                button.btn.sm.primary data-api=(format!("/api/collections/{}/join", sc.i("id").unwrap_or(0))) data-body=r#"{"accept":true}"# data-reload { "Accept" }
+                                button.btn.sm data-api=(format!("/api/collections/{}/join", sc.i("id").unwrap_or(0))) data-body=r#"{"accept":false}"# data-reload { "Decline" }
+                            }
+                        }
+                    }
+                }
             }
             @if user.is_some() {
                 h2.sub { "Yours" }
@@ -306,6 +333,9 @@ pub async fn collection(req: Req) -> R<Reply> {
                 }
                 div.acts {
                     @if !media.is_empty() { a.btn href=(format!("/api/collections/{cid}/download")) { (icon("download")) "Download all" } }
+                    @if owner && crate::talk::ready() && !tobool(c.get("is_smart")) {
+                        button.btn data-api=(format!("/api/collections/{cid}/members")) data-prompt="Share with which friend? (their username)" data-key="username" data-done="Invite sent" { (icon("users")) "Share with a friend" }
+                    }
                 }
             }
             @if media.is_empty() { div.empty { @if owner { "Add posts to this collection with the Save button on any watch page." } @else { "Nothing here yet." } } }

@@ -200,7 +200,7 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
     let vi = q.bind(vid);
     let mut c = vec!["m.deleted_at IS NULL".to_string(), format!("(m.visibility='public' OR m.user_id={vi})"), format!("(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id={vi})")];
     if viewer.is_some() {
-        c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi})"));
+        c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi} AND kind <> 'restrict')"));
     }
     if let Some(k) = f.media_kind.as_deref().filter(|k| *k == "image" || *k == "video") {
         c.push(format!("m.media_kind={}", q.bind(k)));
@@ -315,7 +315,7 @@ pub async fn feed_signal(req: Req) -> R<Reply> {
         "m.deleted_at IS NULL".to_string(),
         "(m.visibility='public' OR m.user_id=$1)".into(),
         "(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id=$1)".into(),
-        "m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1)".into(),
+        "m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1 AND kind <> 'restrict')".into(),
     ];
     if !adult_ok {
         c.push("m.is_adult=false".into());
@@ -417,7 +417,7 @@ async fn feed_with_order(req: &Req, viewer: Option<i64>, tags: &[String], follow
         "m.deleted_at IS NULL".to_string(),
         format!("(m.visibility='public' OR m.user_id={vi})"),
         format!("(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id={vi})"),
-        format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi})"),
+        format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi} AND kind <> 'restrict')"),
     ];
     if !adult_ok {
         c.push("m.is_adult=false".into());

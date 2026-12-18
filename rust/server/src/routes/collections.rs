@@ -55,7 +55,9 @@ fn with_urls(req: &Req, mut c: Value, adult: bool) -> Value {
 
 async fn fetch(req: &Req, id: i64, viewer: Option<i64>) -> Option<Value> {
     let v = viewer.unwrap_or(0);
-    req.app.db.opt(&format!("{COLLECTION_SELECT} WHERE mc.id=$2 AND (mc.is_public OR mc.user_id=$1) GROUP BY mc.id, u.id"), &[v.into(), id.into()]).await
+    // Shared collections (talk/collab.rs): accepted members see private ones too.
+    let member = if crate::talk::ready() { " OR EXISTS (SELECT 1 FROM collection_members cmm WHERE cmm.collection_id=mc.id AND cmm.user_id=$1 AND cmm.accepted_at IS NOT NULL)" } else { "" };
+    req.app.db.opt(&format!("{COLLECTION_SELECT} WHERE mc.id=$2 AND (mc.is_public OR mc.user_id=$1{member}) GROUP BY mc.id, u.id"), &[v.into(), id.into()]).await
 }
 
 pub async fn suggestions(req: Req) -> R<Reply> {
@@ -95,7 +97,14 @@ pub async fn list(req: Req) -> R<Reply> {
     if mine && viewer.is_none() {
         return Err(Reply::err(401, "Login required"));
     }
-    let filter = if mine { "mc.user_id=$1" } else { "(mc.is_public OR mc.user_id=$1)" };
+    let shared = crate::talk::ready() && mine;
+    let filter = if shared {
+        "(mc.user_id=$1 OR EXISTS (SELECT 1 FROM collection_members cmm WHERE cmm.collection_id=mc.id AND cmm.user_id=$1 AND cmm.accepted_at IS NOT NULL))"
+    } else if mine {
+        "mc.user_id=$1"
+    } else {
+        "(mc.is_public OR mc.user_id=$1)"
+    };
     let rows = req.app.db.all(&format!("{COLLECTION_SELECT} WHERE {filter} GROUP BY mc.id, u.id ORDER BY mc.updated_at DESC, mc.created_at DESC LIMIT 100"), &[viewer.unwrap_or(0).into()]).await;
     let out: Vec<Value> = rows.into_iter().map(|r| with_urls(&req, decode(r), adult)).collect();
     Ok(Reply::ok(json!({ "collections": out })))
@@ -168,8 +177,10 @@ pub async fn save_item(req: Req) -> R<Reply> {
     let Some(mid) = req.ji("media_id") else { return Err(Reply::err(400, "media_id is required.")) };
     let saved = req.json.get("saved").is_none_or(|v| v.is_null() || tobool(Some(v)));
     let nf = || Reply::err(404, "Collection not found.");
-    let c = fetch(&req, cid, Some(u)).await.filter(|c| c.i("user_id") == Some(u)).ok_or_else(nf)?;
-    let _ = c;
+    // The owner, or a friend it was shared with (talk/collab.rs).
+    if !crate::talk::collab::can_edit(&req.app, cid, u).await {
+        return Err(nf());
+    }
     let m = fetch_by_id(&req, mid, Some(u)).await.filter(|m| m["deleted_at"].is_null()).ok_or_else(nf)?;
     if m.s("visibility").as_deref() == Some("private") && m.i("user_id") != Some(u) {
         return Err(nf());

@@ -23,6 +23,10 @@ struct M {
     current: RefCell<Option<Current>>,
     timer: Cell<i32>,
     last_id: Cell<i64>,
+    /// The message being replied to (0 = none).
+    reply: Cell<i64>,
+    /// A cheap fingerprint of the last drawn page (reactions/receipts change without new ids).
+    last_sig: Cell<u64>,
     list: Element,
     msgs: Element,
     head: Element,
@@ -83,15 +87,51 @@ fn render_list(m: &M) {
     m.list.set_inner_html(if html.is_empty() { r#"<p class="dim pad">No conversations yet. Make friends to message them.</p>"# } else { &html });
 }
 
-fn bubble(m: &Value, group: bool) -> String {
+const QUICK: &[&str] = &["❤️", "😂", "👍", "😮", "😢"];
+
+/// `/media/<id>?t=<s>` in a message -> (id, seconds).
+fn moment_link(body: &str) -> Option<(i64, i64)> {
+    let at = body.find("/media/")?;
+    let rest = &body[at + 7..];
+    let id: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let id: i64 = id.parse().ok()?;
+    let t = rest.split_once("?t=").or_else(|| rest.split_once("&t=")).map(|(_, x)| x.chars().take_while(char::is_ascii_digit).collect::<String>()).and_then(|x| x.parse().ok()).unwrap_or(0);
+    Some((id, t))
+}
+
+fn clock(t: i64) -> String {
+    if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }
+}
+
+fn bubble(m: &Value, group: bool, seen: bool) -> String {
     let mine = id(m, "sender_id") == me();
+    let mid = id(m, "id");
+    let body = s(m, "body");
+    let quote = m["reply_to"]["body"].as_str().map(|b| format!(r#"<blockquote class="reply-q">{}</blockquote>"#, esc(b))).unwrap_or_default();
+    let card = moment_link(body)
+        .map(|(v, t)| format!(r#"<a class="moment-card" href="/media/{v}?t={t}"><img src="/api/media/{v}/thumb" alt="" loading="lazy"><span>▶ Watch from {}</span></a>"#, clock(t)))
+        .unwrap_or_default();
+    let counts = m["reactions"]["counts"].as_object().map(|o| o.iter().map(|(e, n)| format!(r#"<i>{} {}</i>"#, esc(e), n)).collect::<String>()).unwrap_or_default();
+    let acts = if group {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="bubble-acts"><button data-reply-to="{mid}" title="Reply" aria-label="Reply">↩</button>{}</div>"#,
+            QUICK.iter().map(|e| format!(r#"<button data-react="{mid}" data-emoji="{e}">{e}</button>"#)).collect::<String>()
+        )
+    };
+    let text = if m["muted"].as_bool() == Some(true) && !mine {
+        format!(r#"<details class="muted-msg"><summary>Hidden message (muted word or restricted)</summary><p>{}</p></details>"#, esc(body))
+    } else {
+        format!("<p>{}</p>", esc(body))
+    };
     format!(
-        r#"<div class="bubble{}" data-mid="{}">{}<p>{}</p><span>{}</span></div>"#,
+        r#"<div class="bubble{}" data-mid="{mid}">{}{quote}{text}{card}{}<span>{}{}</span>{acts}</div>"#,
         if mine { " mine" } else { "" },
-        id(m, "id"),
         if !mine && group { format!("<b>{}</b>", esc(m["display_name"].as_str().filter(|x| !x.is_empty()).or(m["username"].as_str()).unwrap_or(""))) } else { String::new() },
-        esc(s(m, "body")),
-        ago(s(m, "created_at"))
+        if counts.is_empty() { String::new() } else { format!(r#"<div class="rx">{counts}</div>"#) },
+        ago(s(m, "created_at")),
+        if seen { " · Seen" } else { "" }
     )
 }
 
@@ -104,12 +144,26 @@ async fn load(m: &Rc<M>, scroll: bool) -> Result<(), ApiErr> {
     let d = get(&api_path(&c)).await?;
     let list = arr(&d["messages"]);
     let newest = list.last().map(|x| id(x, "id")).unwrap_or(0);
-    if newest == m.last_id.get() && !scroll {
+    // Redraw when a message, a reaction or a read receipt changed.
+    let sig = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for x in &list {
+            id(x, "id").hash(&mut h);
+            x["reactions"].to_string().hash(&mut h);
+            x["read_at"].is_null().hash(&mut h);
+        }
+        h.finish()
+    };
+    if newest == m.last_id.get() && sig == m.last_sig.get() && !scroll {
         return Ok(());
     }
     m.last_id.set(newest);
+    m.last_sig.set(sig);
+    // "Seen" under your last message the other person read (when they share read receipts).
+    let seen_id = list.iter().rev().find(|x| id(x, "sender_id") == me() && !x["read_at"].is_null()).map(|x| id(x, "id")).unwrap_or(0);
     let at_bottom = m.msgs.scroll_height() - m.msgs.scroll_top() - m.msgs.client_height() < 80;
-    m.msgs.set_inner_html(&if list.is_empty() { r#"<div class="empty"><p>No messages yet.</p></div>"#.to_string() } else { list.iter().map(|x| bubble(x, c.group)).collect() });
+    m.msgs.set_inner_html(&if list.is_empty() { r#"<div class="empty"><p>No messages yet.</p></div>"#.to_string() } else { list.iter().map(|x| bubble(x, c.group, id(x, "id") == seen_id)).collect() });
     if scroll || at_bottom {
         m.msgs.set_scroll_top(m.msgs.scroll_height());
     }
@@ -188,6 +242,8 @@ pub fn start() {
         current: RefCell::new(None),
         timer: Cell::new(0),
         last_id: Cell::new(0),
+        reply: Cell::new(0),
+        last_sig: Cell::new(0),
         list,
         msgs,
         head,
@@ -236,9 +292,13 @@ pub fn start() {
             }
             t2.set_value("");
             let _ = t2.style().set_property("height", "auto");
+            let reply = m2.reply.replace(0);
+            if let Some(bar) = q("#reply-bar") {
+                bar.remove();
+            }
             let m3 = m2.clone();
             guard(async move {
-                post(&api_path(&c), json!({ "body": body })).await?;
+                post(&api_path(&c), json!({ "body": body, "reply_to_id": (reply > 0).then_some(reply) })).await?;
                 load(&m3, true).await?;
                 if !c.group {
                     let t = get("/api/messages/threads").await?;
@@ -247,6 +307,43 @@ pub fn start() {
                 }
                 Ok(())
             });
+        });
+    }
+    // Reply and react on a message.
+    {
+        let m2 = m.clone();
+        on(&m.msgs, "click", move |e| {
+            if let Some(b) = closest(&e, "[data-reply-to]") {
+                let mid: i64 = data(&b, "reply-to").and_then(|v| v.parse().ok()).unwrap_or(0);
+                m2.reply.set(mid);
+                let quote = b.closest(".bubble").ok().flatten().and_then(|x| qin(&x, "p")).map(|p| p.text_content().unwrap_or_default()).unwrap_or_default();
+                if let Some(old) = q("#reply-bar") {
+                    old.remove();
+                }
+                let bar = make("div", "reply-bar");
+                bar.set_id("reply-bar");
+                bar.set_inner_html(&format!("<span>Replying to: {}</span><button type=\"button\" aria-label=\"Cancel reply\">×</button>", esc(&quote.chars().take(80).collect::<String>())));
+                let m3 = m2.clone();
+                let bar2 = bar.clone();
+                on(&bar, "click", move |_| {
+                    m3.reply.set(0);
+                    bar2.remove();
+                });
+                let _ = m2.composer.prepend_with_node_1(&bar);
+                if let Some(t) = qin(&m2.composer, "textarea") {
+                    focus(&t);
+                }
+                return;
+            }
+            if let Some(b) = closest(&e, "[data-react]") {
+                let mid = data(&b, "react").unwrap_or_default();
+                let emoji = data(&b, "emoji").unwrap_or_default();
+                let m3 = m2.clone();
+                guard(async move {
+                    post(&format!("/api/messages/react/{mid}"), json!({ "emoji": emoji })).await?;
+                    load(&m3, false).await
+                });
+            }
         });
     }
     if let (Some(dlg), Some(nb)) = (q("#group-dialog"), q("#new-group")) {

@@ -35,10 +35,14 @@ pub async fn load(app: &App, id: i64) -> Value {
         }
     }
     let params = [id.into()];
-    let own_q = app.db.all(
+    let held = if crate::talk::ready() { " AND cm.held_at IS NULL" } else { "" };
+    let own_sql = format!(
         "SELECT cm.body, CASE WHEN u.public_profile THEN COALESCE(u.display_name, u.username) ELSE u.username END AS author, \
            (SELECT COUNT(*) FROM media_comment_reactions r WHERE r.comment_id = cm.id) AS likes \
-         FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 ORDER BY cm.created_at LIMIT 500",
+         FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1{held} ORDER BY cm.created_at LIMIT 500"
+    );
+    let own_q = app.db.all(
+        &own_sql,
         &params,
     );
     let (own, ext) = tokio::join!(own_q, crate::external_comments::load(app, id));

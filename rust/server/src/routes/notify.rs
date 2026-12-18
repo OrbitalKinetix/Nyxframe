@@ -7,7 +7,10 @@ use crate::http::{R, Reply, Req};
 use crate::util::{cut, tobool, vstr};
 use serde_json::{Map, Value, json};
 
-const KINDS: &[&str] = &["follow", "friend_request", "friend_accept", "comment", "message", "mention", "reply", "reaction", "saved_search", "comment_reaction", "new_upload", "playlist_import", "premiere", "upload_ready", "new_sign_in"];
+const KINDS: &[&str] = &[
+    "follow", "friend_request", "friend_accept", "comment", "message", "mention", "reply", "reaction", "saved_search", "comment_reaction", "new_upload", "playlist_import", "premiere", "upload_ready", "new_sign_in",
+    "repost", "community", "party_invite", "collection_invite", "report_outcome",
+];
 
 fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Option<&str>) -> (String, String) {
     let a = actor.unwrap_or("Someone");
@@ -18,6 +21,12 @@ fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Opti
         "comment" => ("New comment", format!("{a} commented{}.", title.map(|t| format!(" on \"{t}\"")).unwrap_or_else(|| " on your post".into()))),
         "message" => ("New message", format!("{a} sent you a message.")),
         "mention" => ("You were mentioned", format!("{a} mentioned you in a comment.")),
+        "repost" => ("Your post was reposted", format!("{a} reposted your post.")),
+        "community" => ("New community post", format!("{a} posted in their community.")),
+        "party_invite" => ("Watch party", format!("{a} invited you to a watch party.")),
+        "collection_invite" => ("Shared collection", format!("{a} invited you to a shared collection.")),
+        "report_outcome" => ("About your report", "We looked at a post you reported.".to_string()),
+        "digest" => ("Your Nyxframe day", preview.unwrap_or("You have new notifications.").to_string()),
         "reply" => ("New reply", format!("{a} replied to your comment.")),
         "reaction" => ("New reaction", format!("{a} reacted to your post.")),
         "comment_reaction" => ("New reaction", format!("{a} reacted to your comment.")),
@@ -32,7 +41,7 @@ fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Opti
     (t.to_string(), b)
 }
 
-async fn push_notify(app: &App, recipient: i64, actor: Option<i64>, kind: &str, media_id: Option<i64>, preview: Option<&str>) {
+pub(crate) async fn push_notify(app: &App, recipient: i64, actor: Option<i64>, kind: &str, media_id: Option<i64>, preview: Option<&str>) {
     let subs = app.db.all("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id=$1", &[recipient.into()]).await;
     if subs.is_empty() {
         return;
@@ -52,6 +61,7 @@ async fn push_notify(app: &App, recipient: i64, actor: Option<i64>, kind: &str, 
         (Some(m), _) => format!("/media/{m}"),
         (None, "message") => "/messages".into(),
         (None, "friend_request") => "/friends".into(),
+        (None, "digest") => "/notifications".into(),
         _ => "/".into(),
     };
     let payload = json!({ "title": t, "body": b, "url": url });
@@ -85,6 +95,11 @@ pub async fn create(app: &App, recipient: i64, actor: Option<i64>, kind: &str, m
             return None;
         }
     }
+    // The recipient's notification settings (talk/prefs.rs): types switched off.
+    let social = crate::talk::prefs::of(app, recipient).await;
+    if social.notify_off.iter().any(|k| k == kind) {
+        return None;
+    }
     let preview = preview.map(|p| cut(p.trim(), 160)).filter(|p| !p.is_empty());
     let row = app
         .db
@@ -98,7 +113,11 @@ pub async fn create(app: &App, recipient: i64, actor: Option<i64>, kind: &str, m
             return None;
         }
     };
-    push_notify(app, recipient, actor, kind, media_id, preview.as_deref()).await;
+    // Quiet hours hold every push; the digest holds the low-priority ones for the daily summary.
+    let held = social.quiet_at(crate::util::now()) || (social.push_mode == "digest" && crate::talk::prefs::QUIET_KINDS.contains(&kind));
+    if !held {
+        push_notify(app, recipient, actor, kind, media_id, preview.as_deref()).await;
+    }
     crate::sync::hub::emit(recipient, "notify", json!({ "what": kind }));
     if kind == "message" {
         crate::sync::hub::emit(recipient, "messages", json!({}));

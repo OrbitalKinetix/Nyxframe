@@ -7,8 +7,13 @@ use crate::routes::notify;
 use crate::util::{bools, cut};
 use serde_json::{Value, json};
 
-const MSG_SELECT: &str = "SELECT msg.*, u.username, u.display_name, u.avatar_path, u.profile_color, u.public_profile, (now() - u.last_seen_at) <= interval '180 seconds' AS is_online \
-                          FROM user_messages msg JOIN users u ON u.id = msg.sender_id";
+fn msg_select() -> String {
+    format!(
+        "SELECT msg.*, u.username, u.display_name, u.avatar_path, u.profile_color, u.public_profile, COALESCE((now() - {}) <= interval '180 seconds', false) AS is_online \
+         FROM user_messages msg JOIN users u ON u.id = msg.sender_id",
+        crate::talk::seen("u")
+    )
+}
 
 fn decode_message(mut r: Value) -> Value {
     bools(&mut r, &["public_profile", "is_online"]);
@@ -37,17 +42,17 @@ pub async fn threads(req: Req) -> R<Reply> {
         .app
         .db
         .all(
-            "SELECT other_user.id AS id, other_user.id AS user_id, other_user.username, \
+            &format!("SELECT other_user.id AS id, other_user.id AS user_id, other_user.username, \
                CASE WHEN other_user.public_profile THEN other_user.display_name ELSE other_user.username END AS display_name, \
                CASE WHEN other_user.public_profile THEN other_user.avatar_path ELSE NULL END AS avatar_path, \
-               other_user.profile_color, other_user.public_profile, other_user.last_seen_at, \
-               (now() - other_user.last_seen_at) <= interval '180 seconds' AS is_online, \
+               other_user.profile_color, other_user.public_profile, {seen} AS last_seen_at, \
+               COALESCE((now() - {seen}) <= interval '180 seconds', false) AS is_online, \
                latest.id AS last_message_id, latest.body AS last_message, latest.created_at AS last_message_at, \
                latest.sender_id AS last_sender_id, COALESCE(unread.unread_count, 0) AS unread_count \
              FROM (SELECT CASE WHEN sender_id=$1 THEN recipient_id ELSE sender_id END AS other_id, MAX(id) AS last_id FROM user_messages WHERE sender_id=$1 OR recipient_id=$1 GROUP BY other_id) threads \
              JOIN user_messages latest ON latest.id = threads.last_id JOIN users other_user ON other_user.id = threads.other_id \
              LEFT JOIN (SELECT sender_id AS other_id, COUNT(*) AS unread_count FROM user_messages WHERE recipient_id=$1 AND read_at IS NULL GROUP BY sender_id) unread ON unread.other_id = threads.other_id \
-             ORDER BY latest.created_at DESC LIMIT 100",
+             ORDER BY latest.created_at DESC LIMIT 100", seen = crate::talk::seen("other_user")),
             &[uid(&user).into()],
         )
         .await;
@@ -70,12 +75,14 @@ pub async fn direct_messages(req: Req) -> R<Reply> {
     let limit = req.qi("limit").unwrap_or(80).clamp(1, 200);
     let mut rows = db
         .all(
-            &format!("{MSG_SELECT} WHERE (msg.sender_id=$1 AND msg.recipient_id=$2) OR (msg.sender_id=$2 AND msg.recipient_id=$1) ORDER BY msg.created_at DESC, msg.id DESC LIMIT $3"),
+            &format!("{} WHERE (msg.sender_id=$1 AND msg.recipient_id=$2) OR (msg.sender_id=$2 AND msg.recipient_id=$1) ORDER BY msg.created_at DESC, msg.id DESC LIMIT $3", msg_select()),
             &[u.into(), other.into(), limit.into()],
         )
         .await;
     rows.reverse();
-    Ok(Reply::ok(json!({ "messages": rows.into_iter().map(decode_message).collect::<Vec<_>>() })))
+    let mut rows: Vec<Value> = rows.into_iter().map(decode_message).collect();
+    crate::talk::dm::decorate(&req.app, u, other, &mut rows).await;
+    Ok(Reply::ok(json!({ "messages": rows })))
 }
 
 pub async fn send_direct(req: Req) -> R<Reply> {
@@ -97,13 +104,22 @@ pub async fn send_direct(req: Req) -> R<Reply> {
         return Err(Reply::err(400, "User not found."));
     }
     let db = &req.app.db;
-    let id = db
-        .opt("INSERT INTO user_messages (sender_id, recipient_id, body) VALUES ($1, $2, $3) RETURNING id", &[u.into(), other.into(), body.as_str().into()])
-        .await
-        .and_then(|r| r.i("id"))
-        .ok_or_else(|| Reply::err(500, "Could not send message."))?;
-    let msg = db.opt(&format!("{MSG_SELECT} WHERE msg.id = $1"), &[id.into()]).await.map(decode_message);
-    notify::create(&req.app, other, Some(u), "message", None, Some(&body)).await;
+    // Replies, muted words and restricted people (talk/dm.rs).
+    let reply_to = crate::talk::dm::reply_target(&req.app, u, other, req.json.get("reply_to_id").and_then(Value::as_i64)).await;
+    let quiet = crate::talk::dm::quiet(&req.app, u, other, &body).await;
+    let id = if crate::talk::ready() {
+        db.opt("INSERT INTO user_messages (sender_id, recipient_id, body, reply_to_id, muted) VALUES ($1, $2, $3, $4, $5) RETURNING id", &[u.into(), other.into(), body.as_str().into(), reply_to.into(), quiet.into()]).await
+    } else {
+        db.opt("INSERT INTO user_messages (sender_id, recipient_id, body) VALUES ($1, $2, $3) RETURNING id", &[u.into(), other.into(), body.as_str().into()]).await
+    }
+    .and_then(|r| r.i("id"))
+    .ok_or_else(|| Reply::err(500, "Could not send message."))?;
+    let msg = db.opt(&format!("{} WHERE msg.id = $1", msg_select()), &[id.into()]).await.map(decode_message);
+    if quiet {
+        crate::sync::hub::emit(other, "messages", json!({}));
+    } else {
+        notify::create(&req.app, other, Some(u), "message", None, Some(&body)).await;
+    }
     Ok(Reply::ok(json!({ "message": msg })))
 }
 

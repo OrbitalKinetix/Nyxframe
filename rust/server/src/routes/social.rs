@@ -48,12 +48,12 @@ pub async fn search_users(req: Req) -> R<Reply> {
         .app
         .db
         .all(
-            "SELECT u.id, u.username, \
+            &format!("SELECT u.id, u.username, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.display_name ELSE u.username END AS display_name, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.bio ELSE NULL END AS bio, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.profile_headline ELSE NULL END AS profile_headline, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.avatar_path ELSE NULL END AS avatar_path, \
-               u.profile_color, u.public_profile, u.show_liked_count, u.show_collections, u.show_recent_uploads, u.show_friends, u.adult_content_consent, u.email_verified_at, u.last_seen_at, \
+               u.profile_color, u.public_profile, u.show_liked_count, u.show_collections, u.show_recent_uploads, u.show_friends, u.adult_content_consent, u.email_verified_at, {seen} AS last_seen_at, \
                COUNT(DISTINCT m.id) AS media_count, COUNT(DISTINCT f.follower_id) AS follower_count, \
                MAX(CASE WHEN mine.follower_id IS NULL THEN 0 ELSE 1 END) AS followed_by_me, \
                MAX(CASE WHEN mine.notifications_muted THEN 1 ELSE 0 END) AS follow_notifications_muted \
@@ -63,7 +63,7 @@ pub async fn search_users(req: Req) -> R<Reply> {
                OR (CASE WHEN u.public_profile OR u.id::text=$1 THEN u.display_name ELSE NULL END) ILIKE $3 \
                OR (CASE WHEN u.public_profile OR u.id::text=$1 THEN u.bio ELSE NULL END) ILIKE $3 \
                OR (CASE WHEN u.public_profile OR u.id::text=$1 THEN u.profile_headline ELSE NULL END) ILIKE $3 \
-             GROUP BY u.id ORDER BY (u.username=$2) DESC, follower_count DESC, media_count DESC, u.created_at DESC LIMIT $4",
+             GROUP BY u.id ORDER BY (u.username=$2) DESC, follower_count DESC, media_count DESC, u.created_at DESC LIMIT $4", seen = crate::talk::seen("u")),
             &[v.to_string().into(), q.as_str().into(), like_escape(&q).into(), limit.into()],
         )
         .await;
@@ -152,6 +152,43 @@ pub async fn suggested_users(req: Req) -> R<Reply> {
             req.with_user_urls(r)
         })
         .collect();
+    let mut out = out;
+    if crate::talk::ready() {
+        let me = uid(&user);
+        // Creators whose posts look like what you liked (CLIP), ahead of the trending fill-ins.
+        let have: Vec<i64> = out.iter().filter(|r| r["match_reason"] == "signal").filter_map(|r| r.i("id")).collect();
+        let alike = crate::talk::circle::look_alike_creators(&req.app, me, &have, 5).await;
+        if !alike.is_empty() {
+            out.retain(|r| !r.i("id").is_some_and(|i| alike.contains(&i)));
+            let rows = req
+                .app
+                .db
+                .all("SELECT id, username, display_name, bio, profile_headline, avatar_path, profile_color, public_profile FROM users WHERE id = ANY($1)", &[crate::db::P::IntArray(alike.clone())])
+                .await;
+            let at = out.iter().position(|r| r["match_reason"] != "signal").unwrap_or(out.len());
+            for (n, id) in alike.iter().enumerate() {
+                if let Some(mut r) = rows.iter().find(|r| r.i("id") == Some(*id)).cloned() {
+                    r["public_profile"] = json!(true);
+                    r["match_reason"] = json!("looks_like_your_likes");
+                    out.insert((at + n).min(out.len()), req.with_user_urls(r));
+                }
+            }
+            out.truncate(limit as usize);
+        }
+        // "Followed by N people you follow."
+        let ids: Vec<i64> = out.iter().filter_map(|r| r.i("id")).collect();
+        let mutuals = req
+            .app
+            .db
+            .all(
+                "SELECT f2.followed_id AS id, COUNT(*) AS n FROM user_follows f1 JOIN user_follows f2 ON f2.follower_id=f1.followed_id WHERE f1.follower_id=$1 AND f2.followed_id = ANY($2) GROUP BY 1",
+                &[me.into(), crate::db::P::IntArray(ids)],
+            )
+            .await;
+        for r in &mut out {
+            r["mutuals"] = json!(mutuals.iter().find(|m| m.i("id") == r.i("id")).and_then(|m| m.i("n")).unwrap_or(0));
+        }
+    }
     Ok(Reply::ok(json!({ "users": out, "limit": limit })))
 }
 
@@ -197,6 +234,11 @@ pub async fn public_profile_row(req: &Req, username: &str, viewer: Option<i64>) 
     let o = row.as_object_mut().unwrap();
     let raw_counts = o.remove("show_follow_counts_raw");
     let raw_joined = o.remove("show_joined_date_raw");
+    if !owner && crate::talk::ready() {
+        // Presence is private until the person turns it on, and then for friends only (talk/circle.rs).
+        o.remove("is_online");
+        o.remove("last_seen_at");
+    }
     if !owner {
         if !tobool(o.get("show_liked_count")) {
             o.remove("like_count");
@@ -211,6 +253,10 @@ pub async fn public_profile_row(req: &Req, username: &str, viewer: Option<i64>) 
         if !tobool(o.get("show_friends")) {
             o.remove("friend_count");
         }
+    }
+    if !owner && crate::talk::circle::presence_visible(&req.app, id, viewer).await {
+        let online = req.app.db.opt("SELECT (now() - last_seen_at) <= interval '180 seconds' AS on FROM users WHERE id=$1", &[id.into()]).await.map(|r| r.b("on")).unwrap_or(false);
+        row["is_online"] = json!(online);
     }
     Some(row)
 }
@@ -260,11 +306,11 @@ pub(crate) async fn profile_friends(req: &Req, user: i64, viewer: Option<i64>, l
     req.app
         .db
         .all(
-            "SELECT u.id, u.username, CASE WHEN u.public_profile OR u.id::text=$1 THEN u.display_name ELSE u.username END AS display_name, \
+            &format!("SELECT u.id, u.username, CASE WHEN u.public_profile OR u.id::text=$1 THEN u.display_name ELSE u.username END AS display_name, \
                CASE WHEN u.public_profile OR u.id::text=$1 THEN u.bio ELSE NULL END AS bio, CASE WHEN u.public_profile OR u.id::text=$1 THEN u.avatar_path ELSE NULL END AS avatar_path, \
-               u.profile_color, u.public_profile, u.last_seen_at, fr.responded_at AS friended_at \
+               u.profile_color, u.public_profile, {seen} AS last_seen_at, fr.responded_at AS friended_at \
              FROM friend_requests fr JOIN users u ON u.id = CASE WHEN fr.requester_id::text=$2 THEN fr.addressee_id ELSE fr.requester_id END \
-             WHERE fr.status='accepted' AND (fr.requester_id::text=$2 OR fr.addressee_id::text=$2) ORDER BY fr.responded_at DESC, fr.created_at DESC LIMIT $3",
+             WHERE fr.status='accepted' AND (fr.requester_id::text=$2 OR fr.addressee_id::text=$2) ORDER BY fr.responded_at DESC, fr.created_at DESC LIMIT $3", seen = crate::talk::seen("u")),
             &[viewer.unwrap_or(0).to_string().into(), user.to_string().into(), limit.into()],
         )
         .await
@@ -411,7 +457,14 @@ pub async fn friend_requests(req: Req) -> R<Reply> {
                 .map(|mut r| {
                     let public = tobool(r.get("public_profile"));
                     r["public_profile"] = json!(public);
-                    r["is_online"] = json!(tobool(r.get("is_online")));
+                    // Presence only for people who share it (talk/circle.rs).
+                    r["is_online"] = json!(tobool(r.get("is_online")) && (!crate::talk::ready() || r.get("presence").and_then(Value::as_str) == Some("true")));
+                    if let Some(o) = r.as_object_mut() {
+                        o.remove("presence");
+                        if crate::talk::ready() {
+                            o.remove("last_seen_at");
+                        }
+                    }
                     let mut nested = json!({ "id": r["user_id"], "public_profile": public });
                     for k in ["username", "display_name", "bio", "avatar_path", "profile_color", "last_seen_at"] {
                         if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
@@ -471,7 +524,8 @@ async fn follow_list(req: Req, join_col: &str, where_col: &str) -> R<Reply> {
             &format!(
                 "SELECT u.id, u.username, CASE WHEN u.public_profile OR u.id::text=$1 THEN u.display_name ELSE u.username END AS display_name, \
                    CASE WHEN u.public_profile OR u.id::text=$1 THEN u.bio ELSE NULL END AS bio, CASE WHEN u.public_profile OR u.id::text=$1 THEN u.avatar_path ELSE NULL END AS avatar_path, \
-                   u.profile_color, u.public_profile, u.last_seen_at FROM user_follows f JOIN users u ON u.id = f.{join_col} WHERE f.{where_col}=$2 ORDER BY f.created_at DESC LIMIT 200"
+                   u.profile_color, u.public_profile, {seen} AS last_seen_at FROM user_follows f JOIN users u ON u.id = f.{join_col} WHERE f.{where_col}=$2 ORDER BY f.created_at DESC LIMIT 200",
+                seen = crate::talk::seen("u")
             ),
             &[viewer.unwrap_or(0).to_string().into(), t.into()],
         )
@@ -501,8 +555,9 @@ pub async fn block(req: Req) -> R<Reply> {
     req.app.rate_check(&format!("block_user:{u}"), 60, 3600).await?;
     let t = target(&req)?;
     let kind = req.js("kind").unwrap_or_default();
-    if kind != "block" && kind != "mute" {
-        return Err(Reply::err(400, "kind must be block or mute."));
+    // restrict (talk/): their comments wait for your approval and their messages arrive quietly.
+    if kind != "block" && kind != "mute" && !(kind == "restrict" && crate::talk::ready()) {
+        return Err(Reply::err(400, "kind must be block, mute or restrict."));
     }
     if u == t {
         return Err(Reply::err(400, "You cannot block or mute yourself."));

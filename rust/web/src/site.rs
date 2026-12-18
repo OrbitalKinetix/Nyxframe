@@ -25,6 +25,7 @@ pub fn start() {
     seek_links();
     like_bookmark();
     comments();
+    api_actions();
     auth();
     crate::warm::start();
     crate::context::start();
@@ -408,6 +409,96 @@ fn like_bookmark() {
             });
         });
     }
+}
+
+/// One handler for the small social actions the server draws as plain
+/// markup (talk/): `[data-api="/api/..."]` buttons (optional data-method,
+/// data-body JSON, data-prompt + data-key for a typed value, data-confirm,
+/// data-done toast, data-reload) and `form[data-api-form]` forms (named
+/// fields as JSON; a `lines:` prefix on a name sends its lines as a list).
+fn api_actions() {
+    on(&doc(), "click", |e| {
+        let Some(b) = closest(&e, "[data-api]") else { return };
+        e.prevent_default();
+        if !signed_in() {
+            need_login();
+            return;
+        }
+        if let Some(c) = data(&b, "confirm") {
+            if !confirm(&c) {
+                return;
+            }
+        }
+        let mut body: serde_json::Value = data(&b, "body").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+        if let Some(p) = data(&b, "prompt") {
+            let Some(v) = prompt(&p) else { return };
+            body[data(&b, "key").unwrap_or_else(|| "note".into())] = json!(v);
+        }
+        let url = data(&b, "api").unwrap_or_default();
+        send(b, url, body);
+    });
+    on(&doc(), "submit", |e| {
+        let Some(f) = e.target().and_then(|t| t.dyn_into::<Element>().ok()).filter(|f| f.has_attribute("data-api-form")) else { return };
+        e.prevent_default();
+        let mut body = serde_json::Map::new();
+        for el in qall_in(&f, "[name]") {
+            let raw = el.get_attribute("name").unwrap_or_default();
+            let ty = el.get_attribute("type").unwrap_or_default();
+            let (name, lines) = match raw.strip_prefix("lines:") {
+                Some(n) => (n.to_string(), true),
+                None => (raw, false),
+            };
+            // name[] checkboxes: the checked values as a list.
+            if let Some(list) = name.strip_suffix("[]") {
+                let e = body.entry(list.to_string()).or_insert_with(|| json!([]));
+                if checked(&el) {
+                    if let Some(a) = e.as_array_mut() {
+                        a.push(json!(value(&el)));
+                    }
+                }
+                continue;
+            }
+            let v = if el.has_attribute("data-tz") {
+                json!(-(js_sys::Date::new_0().get_timezone_offset() as i64))
+            } else if ty == "checkbox" {
+                json!(checked(&el))
+            } else if lines {
+                json!(value(&el).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>())
+            } else if ty == "number" || el.has_attribute("data-num") {
+                json!(value(&el).parse::<i64>().unwrap_or(0))
+            } else {
+                json!(value(&el))
+            };
+            // "a.b" names build nested objects (poll.choices, poll.days).
+            match name.split_once('.') {
+                Some((a, k)) => {
+                    let o = body.entry(a.to_string()).or_insert_with(|| json!({}));
+                    o[k] = v;
+                }
+                None => {
+                    body.insert(name, v);
+                }
+            }
+        }
+        let url = data(&f, "api-form").unwrap_or_default();
+        send(f, url, serde_json::Value::Object(body));
+    });
+}
+
+fn send(el: Element, url: String, body: serde_json::Value) {
+    let method = data(&el, "method").unwrap_or_else(|| "POST".into());
+    guard(async move {
+        api(&method, &url, Body::Json(body)).await?;
+        if let Some(d) = data(&el, "done") {
+            toast_kind(&d, "good");
+        }
+        if el.has_attribute("data-reload") {
+            reload();
+        } else {
+            el.class_list().toggle("on").ok();
+        }
+        Ok(())
+    });
 }
 
 fn comments() {

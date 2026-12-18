@@ -10,8 +10,11 @@ only 720p / 360p / 144p. One release per section; owner approved all.
 - [x] Section 1 — profiles (server `server/src/channel/`, web `web/src/channel.rs` + trailer/search in `site.rs`,
       profile ratings in `browsex.rs`, core `watching.rs` ChannelExtras + profile management, Swift ProfilesView).
       Schema `scripts/pg_add_channel.sql` (run at start). Open items in `server/src/channel/TODO.md`.
-- [ ] 2 — social · [ ] 3 — downloads · [ ] 5 — player · [ ] 6 — looks · [ ] ladder + storage
-- Public wasm budget (gzip): 356,098 B before → 362,280 B after section 4 (+1.7%), 365,462 B after section 1 (+2.6%; plan cap +5% overall).
+- [x] Section 2 — social (server `server/src/talk/`, web `site.rs` api_actions + `messages.rs`, core `social.rs`,
+      Swift repost item). Schema `scripts/pg_add_social.sql`. Open items in `server/src/talk/TODO.md`.
+- [ ] 3 — downloads · [ ] 3 — downloads · [ ] 5 — player · [ ] 6 — looks · [ ] ladder + storage
+- Public wasm budget (gzip): 356,098 B before → 362,280 B after section 4 (+1.7%), 365,462 B after section 1 (+2.6%), 367,270 B after section 2 (+3.1%; plan cap +5% overall: ~6.6 KB left,
+  so sections 3/5/6 keep UI server-drawn or in the members module).
 
 ## 2026-12-17 — YouTube imports failing ("Requested format is not available")
 - [x] Cause: yt-dlp nightly (2026.12.14) needs Node >= 22 for the n-challenge; the Alpine 3.20 image has Node 20.15

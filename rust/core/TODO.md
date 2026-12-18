@@ -29,3 +29,8 @@
 - [x] `ViewerProfile` gains `rating` + `avatar`; `create_profile`, `update_profile`, `delete_profile`.
 - [x] `channel_extras(username)` -> trailer, start here, shelves, status, verified links.
 - [ ] Use `channel_extras` on the iPhone / TV channel screens.
+
+## 2026-12-18 — section 2 (social)
+- [x] `social.rs`: repost/unrepost, heart/pin comment, community posts + vote, social settings (with the device's
+      UTC offset).
+- [ ] Comments in the core (iOS still decodes them in Swift), then show hearts / pinned / held.

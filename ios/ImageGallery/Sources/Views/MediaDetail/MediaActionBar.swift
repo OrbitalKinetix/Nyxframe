@@ -17,6 +17,8 @@ struct MediaActionBar: View {
     var onSaveOffline: (() -> Void)? = nil
     /// Videos: "Continue on another device…" (handoff).
     var onHandoff: (() -> Void)? = nil
+    /// Someone else's public post: "Repost to my channel…".
+    var onRepost: (() -> Void)? = nil
 
     @State private var likeBounce = false
     @State private var showingCollect = false
@@ -53,6 +55,9 @@ struct MediaActionBar: View {
                     Button(action: onDownload) { Label("Download to device", systemImage: "square.and.arrow.down") }
                     if let onSaveOffline {
                         Button(action: onSaveOffline) { Label(offlineLabel ?? "Save offline", systemImage: "arrow.down.circle") }
+                    }
+                    if let onRepost {
+                        Button(action: onRepost) { Label("Repost to my channel…", systemImage: "arrow.2.squarepath") }
                     }
                     if let onHandoff {
                         Button(action: onHandoff) { Label("Continue on another device…", systemImage: "laptopcomputer.and.iphone") }

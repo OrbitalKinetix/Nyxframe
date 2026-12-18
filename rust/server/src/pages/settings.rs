@@ -103,6 +103,20 @@ pub async fn settings(req: Req) -> R<Reply> {
     let blocks = api(&req, soc::my_blocks, &[], &[]).await["blocks"].as_array().cloned().unwrap_or_default();
     let saved = api(&req, ntf::list_saved, &[], &[]).await["saved_searches"].as_array().cloned().unwrap_or_default();
     let discord = api(&req, acc::discord_verify_status, &[], &[]).await;
+    // Social settings and comments waiting for approval (talk/).
+    let soc = crate::talk::prefs::of(&req.app, me_id).await;
+    let held_list = if crate::talk::ready() {
+        req.app
+            .db
+            .all(
+                "SELECT cm.id, cm.media_id, cm.body, u.username, m.title FROM media_comments cm JOIN media_items m ON m.id=cm.media_id JOIN users u ON u.id=cm.user_id WHERE m.user_id=$1 AND cm.held_at IS NOT NULL ORDER BY cm.created_at DESC LIMIT 50",
+                &[me_id.into()],
+            )
+            .await
+    } else {
+        vec![]
+    };
+    let held_count = held_list.len();
     // Channel extras (channel/): what the pickers offer.
     let chx = crate::channel::load(&req.app, me_id).await;
     let mp = [me_id.into()];
@@ -126,6 +140,7 @@ pub async fn settings(req: Req) -> R<Reply> {
         ("privacy", "Privacy"),
         ("alerts", "Notifications"),
         ("playback", "Playback"),
+        ("social", "Social"),
         ("integrations", "Integrations"),
         ("developer", "Developer"),
     ];
@@ -456,6 +471,49 @@ pub async fn settings(req: Req) -> R<Reply> {
                             div.form-foot { span.err {} span.dim.look-state {} }
                         }
                     }))
+                    @if crate::talk::ready() {
+                        (card("social", "users", "Comments, messages & notifications", "Who can comment, what gets held for you, presence, read receipts, and when you hear about things.", html! {
+                            form data-api-form="/api/me/social" data-method="PUT" data-done="Saved" {
+                                h3.sub { "Comments on your posts" }
+                                label.check { input type="checkbox" name="comments_followers_only" checked[soc.comments_followers_only]; span { "Only followers can comment" } }
+                                label.field { span { "Slow mode" } select name="comments_slow_secs" data-num {
+                                    @for (v, l) in [(0, "Off"), (30, "One comment every 30 s"), (60, "Every minute"), (300, "Every 5 minutes"), (900, "Every 15 minutes")] { option value=(v) selected[soc.comments_slow_secs == v] { (l) } }
+                                } }
+                                label.field { span { "Hold comments with these words for my approval (comma separated)" } textarea name="held_words" rows="2" maxlength="1600" { (soc.held_words.join(", ")) } }
+                                @if held_count > 0 { p { a href="#held-list" { (held_count) " comment" @if held_count != 1 { "s" } " waiting for you" } } }
+                                h3.sub { "Messages" }
+                                label.field { span { "Fold away messages with these words, without a notification" } textarea name="dm_muted_words" rows="2" maxlength="1600" { (soc.dm_muted_words.join(", ")) } }
+                                label.check { input type="checkbox" name="read_receipts" checked[soc.read_receipts]; span { "Read receipts: let people see when I've read their messages" } }
+                                h3.sub { "Presence" }
+                                label.check { input type="checkbox" name="presence" checked[soc.presence]; span { "Show friends when I'm online and what I'm watching (watch together from their Library)" } }
+                                h3.sub { "Notifications" }
+                                div.kind-grid {
+                                    @for k in crate::talk::prefs::OPTIONAL_KINDS {
+                                        label.check { input type="checkbox" name="notify_on[]" value=(k) checked[!soc.notify_off.iter().any(|x| x == k)]; span { (k.replace('_', " ")) } }
+                                    }
+                                }
+                                div.btn-row {
+                                    label.field { span { "Quiet hours from" } select name="quiet_from" data-num { @for h in 0..24 { option value=(h) selected[soc.quiet_from == h] { (format!("{h:02}:00")) } } } }
+                                    label.field { span { "to" } select name="quiet_to" data-num { @for h in 0..24 { option value=(h) selected[soc.quiet_to == h] { (format!("{h:02}:00")) } } } }
+                                    input type="hidden" name="tz_offset_min" data-tz;
+                                }
+                                p.dim { "Same hour twice = no quiet hours. Notifications still arrive in the app; only the pushes wait." }
+                                label.field { span { "Pushes" } select name="push_mode" {
+                                    option value="instant" selected[soc.push_mode == "instant"] { "Right away" }
+                                    option value="digest" selected[soc.push_mode == "digest"] { "Likes, follows and new uploads in one summary at 18:00" }
+                                } }
+                                div.btn-row { button.btn.primary type="submit" { "Save" } }
+                            }
+                            @if !held_list.is_empty() {
+                                h3.sub #held-list { "Held comments" }
+                                ul.nx-list { @for c in &held_list {
+                                    li.nx-row { span.grow { b { "@" (s(c, "username")) } " on " a href=(format!("/media/{}", c.i("media_id").unwrap_or(0))) { (c.s("title").unwrap_or_else(|| "a post".into())) } ": " (s(c, "body")) }
+                                        button.btn.sm data-api=(format!("/api/comments/{}/approve", c.i("id").unwrap_or(0))) data-reload { "Approve" }
+                                        button.btn.sm data-delete-comment=(c.i("id").unwrap_or(0)) { "Delete" } }
+                                } }
+                            }
+                        }))
+                    }
                     (card("integrations", "send", "Discord", "Get a message in your own server when your uploads get likes or comments, and verify your account.", html! {
                         form data-form="prefs" {
                             div.field { label { "Discord webhook URL" } input type="url" name="discord_webhook_url" value=(prefs["discord_webhook_url"].as_str().unwrap_or("")) placeholder="https://discord.com/api/webhooks/…"; }

@@ -81,10 +81,13 @@ pub async fn resolve_report(req: Req) -> R<Reply> {
     let report = db.opt("SELECT * FROM media_reports WHERE id=$1", &[rid.into()]).await.ok_or_else(|| Reply::err(404, "Report not found."))?;
     let mid = report.i("media_id").unwrap_or(0);
     audit(&req.app, Some(o), &format!("report_{st}"), "report", Some(rid), Some(format!("media_id={mid}"))).await;
-    if truthy(req.json.get("delete_media")) {
+    let removed = truthy(req.json.get("delete_media"));
+    if removed {
         let _ = db.exec("UPDATE media_items SET deleted_at=CURRENT_TIMESTAMP, visibility='private' WHERE id=$1 AND deleted_at IS NULL", &[mid.into()]).await;
         audit(&req.app, Some(o), "delete_media", "media", Some(mid), None).await;
     }
+    // The reporter hears the outcome (talk/reports.rs).
+    crate::talk::reports::resolved(&req.app, rid, &st, removed).await;
     Ok(Reply::ok(json!({ "report": report })))
 }
 

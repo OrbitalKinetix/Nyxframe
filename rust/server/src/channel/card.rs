@@ -93,7 +93,7 @@ pub async fn png(req: Req) -> R<Reply> {
     let row = req
         .app
         .db
-        .opt("SELECT id, username, profile_color, public_profile, avatar_path, updated_at::text AS v, user_settings->>'accent_color' AS accent FROM users WHERE username=$1 AND banned_at IS NULL", &[name.as_str().into()])
+        .opt("SELECT id, username, profile_color, public_profile, avatar_path, updated_at::text AS v, user_settings::jsonb->>'accent_color' AS accent FROM users WHERE username=$1 AND banned_at IS NULL", &[name.as_str().into()])
         .await
         .ok_or_else(|| Reply::err(404, "No such channel."))?;
     let id = row.i("id").unwrap_or(0);

@@ -394,7 +394,7 @@ fn social() {
             }
             guard(async move {
                 post(&format!("/api/users/{}/block", data(&bl, "block").unwrap_or_default()), json!({ "kind": kind, "active": active })).await?;
-                toast_kind(if !active { "Undone." } else if kind == "block" { "Blocked." } else { "Muted." }, "good");
+                toast_kind(if !active { "Undone." } else if kind == "block" { "Blocked." } else if kind == "restrict" { "Restricted: their comments wait for you and their messages arrive quietly." } else { "Muted." }, "good");
                 reload_after(500);
                 Ok(())
             });

@@ -1322,6 +1322,8 @@ pub fn start(app: &AppRef) {
     if !crate::upgrades::off("channel_stats") {
         spawn_loop(app, "channel_stats", 900, 3600, crate::channel::stats::sweep);
     }
+    // Daily notification summaries for people on "digest" (talk/prefs.rs).
+    spawn_loop(app, "push_digest", 600, 900, crate::talk::prefs::digest_sweep);
     // Checks every file on every drive against the database (cleanup.rs).
     if std::env::var("GALLERY_STORAGE_DOCTOR").map(|v| !matches!(v.to_lowercase().as_str(), "false" | "0" | "no")).unwrap_or(true) {
         spawn_loop(app, "storage_doctor", 1800, 21600, crate::cleanup::scheduled);

@@ -6,6 +6,8 @@ struct MediaDetailView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var showingReport = false
     @State private var handoffAt: Double?
+    @State private var reposting = false
+    @State private var repostNote = ""
     @State private var showingEdit = false
     @State private var showingAgeVerification = false
     @State private var showingFullScreen = false
@@ -262,8 +264,17 @@ struct MediaDetailView: View {
                 onDownload: { viewModel.downloadToDevice() },
                 offlineLabel: offlineLabel(media),
                 onSaveOffline: media.isVideo ? { OfflineStore.shared.save(media) } : nil,
-                onHandoff: media.isVideo ? { handoffAt = videoController?.player?.currentTime().seconds ?? 0 } : nil
+                onHandoff: media.isVideo ? { handoffAt = videoController?.player?.currentTime().seconds ?? 0 } : nil,
+                onRepost: (session.currentUser != nil && media.userId != session.currentUser?.id) ? { repostNote = ""; reposting = true } : nil
             )
+            .alert("Repost to your channel", isPresented: $reposting) {
+                TextField("Add a note (optional)", text: $repostNote)
+                Button("Repost") {
+                    let note = repostNote
+                    Task { _ = try? await NyxCoreBridge.shared.repost(mediaId: Int64(media.id), note: note) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
 
             // Description card, like the website's: stats line, text, tags.
             VStack(alignment: .leading, spacing: 10) {

@@ -89,7 +89,7 @@ async fn visible(req: &Req, q: &mut Sql, viewer: Option<i64>) -> Vec<String> {
         c.push("m.is_adult=false".into());
     }
     if viewer.is_some() {
-        c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi})"));
+        c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi} AND kind <> 'restrict')"));
     }
     c.extend(super::hide::clauses(&req.app, q, viewer).await);
     c

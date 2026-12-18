@@ -16,6 +16,20 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Creators can heart comments and pin one to the top of their post.
+- Comment controls for your posts: only followers can comment, slow mode, and comments with words you choose wait for your approval (Settings > Social).
+- Restrict someone (from the ⋯ menu on their channel): their comments wait for your approval and their messages arrive quietly, without them knowing.
+- Repost someone's post to your channel with a note; the post shows how many reposts it has.
+- Community posts on your channel: a text update, one of your pictures or videos, or a poll (2 to 4 choices, open up to a week), for everyone, followers, friends or close friends.
+- Close friends: a list of friends for posts only they see.
+- Shared collections: invite friends to add posts to one of your collections ("Share with a friend" on the collection).
+- Friends watching now in your Library, for friends who share their presence (off unless they turn it on).
+- Messages: react with an emoji, reply to a specific message, links to a moment of a video show as a card, and "Seen" when the other person shares read receipts.
+- Fold away messages that contain words you choose, without a notification.
+- Notification settings: switch off each kind, set quiet hours for pushes, or get likes, follows and new uploads in one summary at 18:00.
+- People to follow now include creators whose posts look like the ones you like, and show how many people you follow already follow them.
+- When you report a post you can point at the moment in the video, and you hear back once it's been looked at.
+- [iOS] Repost to your channel from the ⋯ menu on a post.
 - Channel trailer: pick one of your videos to play muted at the top of your channel (Settings > Channel page). It stays still with reduced motion, previews off or data saver.
 - Shelves on your channel: up to 6 rows of your choice (latest uploads, videos, pictures, a collection, a series or things you liked), each for everyone, followers, friends or only you.
 - "Start here" on your channel: pin a post and a series for new visitors.
@@ -106,6 +120,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Your online status and last-seen time are now private: only friends see them, and only if you turn on presence (Settings > Social).
 - Deleted posts stay in Studio's Trash for 30 days (was 10) so you can restore them.
 - When two devices disagree about where you are in a video, the newest change wins, and a video you finished stays finished even if an offline device reports an older spot later.
 - The server keeps fewer database connections open when it is quiet, so it uses less memory on the host.

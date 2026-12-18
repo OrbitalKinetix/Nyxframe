@@ -80,7 +80,7 @@ pub async fn media_random(req: Req) -> R<Reply> {
     let mut c = vec!["m.deleted_at IS NULL", "m.visibility='public'", "(m.publish_at IS NULL OR m.publish_at <= now())"];
     let mut params: Vec<P> = vec![];
     if let Some(v) = viewer {
-        c.push("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1)");
+        c.push("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1 AND kind <> 'restrict')");
         params.push(v.into());
     }
     if !adult {
@@ -190,15 +190,22 @@ pub async fn media_detail(req: Req) -> R<Reply> {
     if db.opt("INSERT INTO media_views (media_id, viewer_key) VALUES ($1, $2) ON CONFLICT (media_id, viewer_key) DO NOTHING RETURNING media_id", &[id.into(), key.into()]).await.is_some() {
         let _ = db.exec("UPDATE media_items SET views=views+1 WHERE id=$1", &[id.into()]).await;
     }
+    let (extra_cols, held_filter) = crate::talk::comments::list_sql("$2", "$3");
     let mut comments = db
         .all(
-            "SELECT cm.id, cm.media_id, cm.user_id, cm.body, cm.created_at, cm.parent_comment_id, u.username, \
+            &format!(
+                "SELECT cm.id, cm.media_id, cm.user_id, cm.body, cm.created_at, cm.parent_comment_id, u.username, \
                CASE WHEN u.public_profile THEN u.display_name ELSE u.username END AS display_name, \
-               CASE WHEN u.public_profile THEN u.avatar_path ELSE NULL END AS user_avatar_path \
-             FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 ORDER BY cm.created_at ASC LIMIT 80",
-            &[id.into()],
+               CASE WHEN u.public_profile THEN u.avatar_path ELSE NULL END AS user_avatar_path{extra_cols} \
+             FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 AND $2::text IS NOT NULL AND $3::bigint IS NOT NULL{held_filter} ORDER BY cm.created_at ASC LIMIT 80"
+            ),
+            &[id.into(), viewer.unwrap_or(0).to_string().into(), item.i("user_id").unwrap_or(0).into()],
         )
         .await;
+    if crate::talk::ready() {
+        let pinned = db.opt("SELECT pinned_comment_id FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.i("pinned_comment_id"));
+        crate::talk::comments::pin_first(&mut comments, pinned);
+    }
     if !comments.is_empty() {
         let ids: Vec<i64> = comments.iter().filter_map(|c| c.i("id")).collect();
         let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
@@ -409,13 +416,26 @@ pub async fn add_comment(req: Req) -> R<Reply> {
     if !tobool(item.get("comments_enabled")) {
         return Err(Reply::err(403, "Comments are disabled for this post."));
     }
-    let row = req
+    let owner = item.i("user_id").unwrap_or(0);
+    // The creator's rules (talk/comments.rs): followers only, slow mode, held words, restricted people.
+    let hold = matches!(crate::talk::comments::check(&req, owner, u, id, &text).await?, crate::talk::comments::Verdict::Hold);
+    let sql = if hold {
+        "INSERT INTO media_comments (media_id, user_id, body, parent_comment_id, held_at) VALUES ($1, $2, $3, $4, now()) RETURNING *"
+    } else {
+        "INSERT INTO media_comments (media_id, user_id, body, parent_comment_id) VALUES ($1, $2, $3, $4) RETURNING *"
+    };
+    let mut row = req
         .app
         .db
-        .one("INSERT INTO media_comments (media_id, user_id, body, parent_comment_id) VALUES ($1, $2, $3, $4) RETURNING *", &[id.into(), u.into(), text.as_str().into(), parent.clone().into()])
+        .one(sql, &[id.into(), u.into(), text.as_str().into(), parent.clone().into()])
         .await
         .map_err(|e| Reply::err(500, format!("Could not add comment: {e}")))?;
-    let owner = item.i("user_id").unwrap_or(0);
+    if hold {
+        if let Some(r) = row.as_mut() {
+            r["held"] = json!(true);
+        }
+        return Ok(Reply::ok(json!({ "comment": row, "held": true })));
+    }
     notify::create(&req.app, owner, Some(u), if parent.is_some() { "reply" } else { "comment" }, Some(id), Some(&text)).await;
     let names = mentions(&text);
     if !names.is_empty() {
@@ -426,7 +446,7 @@ pub async fn add_comment(req: Req) -> R<Reply> {
             let m = r.i("id").unwrap_or(0);
             if m != u && m != owner && !done.contains(&m) {
                 done.push(m);
-                if !notify::is_blocked_either_way(&req.app, u, m).await {
+                if crate::talk::comments::may_mention(&req, u, m, id).await {
                     notify::create(&req.app, m, Some(u), "mention", Some(id), Some(&text)).await;
                 }
             }
@@ -825,6 +845,12 @@ pub async fn report_media(req: Req) -> R<Reply> {
         )
         .await;
     let report = db.opt("SELECT * FROM media_reports WHERE media_id=$1 AND user_id=$2", &[id.into(), u.into()]).await;
+    if let Some(rid) = report.as_ref().and_then(|r| r.i("id")) {
+        if crate::talk::ready() {
+            let _ = db.exec("UPDATE media_reports SET outcome=NULL, resolved_at=NULL WHERE id=$1", &[rid.into()]).await;
+        }
+        crate::talk::reports::add_moment(&req.app, rid, req.json.get("at_seconds").and_then(Value::as_f64)).await;
+    }
     Ok(Reply::ok(json!({ "report": report })))
 }
 

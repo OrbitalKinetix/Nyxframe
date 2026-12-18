@@ -249,3 +249,7 @@ Swift stays the view layer; the work is in the Rust core.
 - [x] ProfilesView: add profiles, Kids / Teen / 18+ rating, emoji, remove (touch and hold).
 - [x] TV: profile rows show the emoji and Teen; `WatchingPreferences.profileId` is per Apple TV user when
       TVUserManager gives one (looked up dynamically; needs the user-management entitlement to be non-nil).
+
+## 2026-12-18 — section 2 (social)
+- [x] "Repost to my channel…" in the post ⋯ menu (core `repost`).
+- [ ] Community tab, social settings screen, message reactions (core calls are ready).

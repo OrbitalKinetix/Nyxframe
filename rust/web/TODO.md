@@ -101,3 +101,9 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
 - [x] `site.rs` (public): channel trailer (480p, muted, only while on screen; off with reduced motion,
       previews off or data saver) and channel search as you type (250 ms debounce, stale answers dropped).
 - [x] `browsex.rs`: profile ratings (Kids / Teen / 18+) and emoji; handlers wired once (they were added on every redraw).
+
+## 2026-12-18 — section 2 (social)
+- [x] `site.rs` api_actions: one delegated handler for `[data-api]` buttons and `form[data-api-form]` forms
+      (nested names, `lines:` lists, `name[]` checkbox lists, `data-tz`), so new social features are server markup.
+- [x] `messages.rs`: reply-to bar, quick reactions, "Seen", folded muted messages, video-moment cards, redraw on
+      reaction/receipt changes (hash of the page).

@@ -686,13 +686,15 @@ pub async fn watch(req: Req) -> R<Reply> {
             let _ = db.exec("UPDATE media_items SET views=views+1 WHERE id=$1", &[id.into()]).await;
         }
     };
-    let comment_params = [id.into()];
-    let comments_q = db.all(
+    let comment_params = [id.into(), viewer.unwrap_or(0).to_string().into(), item.i("user_id").unwrap_or(0).into()];
+    // Hearts, held comments and the pinned one (talk/comments.rs).
+    let (cm_cols, cm_held) = crate::talk::comments::list_sql("$2", "$3");
+    let comments_sql = format!(
         "SELECT cm.id, cm.body, cm.created_at, u.username, CASE WHEN u.public_profile THEN u.display_name ELSE u.username END AS display_name, \
-           CASE WHEN u.public_profile THEN u.avatar_path ELSE NULL END AS avatar_path, u.id AS user_id \
-         FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 ORDER BY cm.created_at ASC LIMIT 80",
-        &comment_params,
+           CASE WHEN u.public_profile THEN u.avatar_path ELSE NULL END AS avatar_path, u.id AS user_id{cm_cols} \
+         FROM media_comments cm JOIN users u ON u.id = cm.user_id WHERE cm.media_id = $1 AND $2::text IS NOT NULL AND $3::bigint IS NOT NULL{cm_held} ORDER BY cm.created_at ASC LIMIT 80"
     );
+    let comments_q = db.all(&comments_sql, &comment_params);
     let resume_q = async {
         match viewer {
             Some(v) => crate::watch::progress::resume(&req.app, v, profile.id, id).await,
@@ -735,6 +737,15 @@ pub async fn watch(req: Req) -> R<Reply> {
         variants_q,
         embeddable_q,
     ) }, async { tokio::join!(queue_q, series_q, auto_chapters_q) });
+    let mut comments = comments;
+    let (repost_count, my_repost) = if crate::talk::ready() {
+        let pinned = db.opt("SELECT pinned_comment_id FROM media_items WHERE id=$1", &[id.into()]).await.and_then(|r| r.i("pinned_comment_id"));
+        crate::talk::comments::pin_first(&mut comments, pinned);
+        tokio::join!(crate::talk::reposts::count(&req.app, id), crate::talk::reposts::mine(&req.app, viewer, id))
+    } else {
+        (0, None)
+    };
+    let is_owner = viewer.is_some() && viewer == item.i("user_id");
     // A premiere on now: everyone watches together in its room.
     let premiere_room = if is_video_post && req.q("party").is_none() { crate::watch::premieres::live_room(&req.app, id).await } else { None };
     let palette = palette_row.and_then(|r| r.s("palette")).map(|p| crate::nocturne::palette::decode(&p)).unwrap_or_default();
@@ -802,6 +813,13 @@ pub async fn watch(req: Req) -> R<Reply> {
                     }
                     button.btn.on[tobool(item.get("liked_by_me"))] data-toggle="like" data-id=(id) { (icon("heart")) span data-count { (item.i("like_count").unwrap_or(0)) } }
                     button.btn.on[tobool(item.get("bookmarked_by_me"))] data-toggle="bookmark" data-id=(id) { (icon("bookmark")) "Save" }
+                    @if crate::talk::ready() && !is_owner && !locked && item.s("visibility").as_deref() == Some("public") {
+                        @if my_repost.is_some() {
+                            button.btn.on data-api=(format!("/api/media/{id}/repost")) data-method="DELETE" data-reload title="Undo repost" { (icon("share")) "Reposted" @if repost_count > 0 { " · " (repost_count) } }
+                        } @else {
+                            button.btn data-api=(format!("/api/media/{id}/repost")) data-prompt="Add a note (optional)" data-key="note" data-done="Reposted to your channel" data-reload title="Repost to your channel" { (icon("share")) "Repost" @if repost_count > 0 { " · " (repost_count) } }
+                        }
+                    }
                     div.menu.collect { button.btn data-collect=(id) { (icon("folder")) "Collect" } div.panel {} }
                     @if !locked {
                         div.menu.share {
@@ -900,10 +918,24 @@ pub async fn watch(req: Req) -> R<Reply> {
                         } @else { p { a href=(format!("/login?next=/media/{id}")) style="color:var(--accent2)" { "Sign in" } " to comment." } }
                     }
                     @for c in &comments {
-                        div.comment {
+                        @let cid = c.i("id").unwrap_or(0);
+                        div.comment.pinned[tobool(c.get("pinned"))].held[tobool(c.get("held"))] {
                             @if c.s("avatar_path").is_some() { img.avatar src=(format!("/api/users/{}/avatar", c.i("user_id").unwrap_or(0))) alt=""; } @else { span.avatar { (initials(&s(c, "username"))) } }
-                            div.grow { b { (c.s("display_name").unwrap_or_default()) } span { (ago(&s(c, "created_at"))) } p { @if video { (rich_text(&s(c, "body"))) } @else { (s(c, "body")) } } }
-                            @if viewer.is_some() && (viewer == c.i("user_id") || viewer == item.i("user_id")) { button.iconbtn.sm data-delete-comment=(c.i("id").unwrap_or(0)) title="Delete comment" aria-label="Delete comment" { (icon("trash")) } }
+                            div.grow {
+                                @if tobool(c.get("pinned")) { small.cm-flag { "📌 Pinned by the creator" } }
+                                @if tobool(c.get("held")) { small.cm-flag { "Waiting for the creator's approval" } }
+                                b { (c.s("display_name").unwrap_or_default()) } span { (ago(&s(c, "created_at"))) }
+                                @if tobool(c.get("hearted")) { span.cm-heart title="The creator loved this" { "❤️" } }
+                                p { @if video { (rich_text(&s(c, "body"))) } @else { (s(c, "body")) } }
+                            }
+                            @if is_owner && crate::talk::ready() {
+                                @if tobool(c.get("held")) { button.btn.sm data-api=(format!("/api/comments/{cid}/approve")) data-reload { "Approve" } }
+                                @else {
+                                    button.iconbtn.sm.on[tobool(c.get("hearted"))] data-api=(format!("/api/comments/{cid}/heart")) title="Heart" aria-label="Heart this comment" { "♥" }
+                                    button.iconbtn.sm data-api=(format!("/api/comments/{cid}/pin")) data-reload title=(if tobool(c.get("pinned")) { "Unpin" } else { "Pin to the top" }) aria-label="Pin" { "📌" }
+                                }
+                            }
+                            @if viewer.is_some() && (viewer == c.i("user_id") || viewer == item.i("user_id")) { button.iconbtn.sm data-delete-comment=(cid) title="Delete comment" aria-label="Delete comment" { (icon("trash")) } }
                         }
                     }
                 }
@@ -1323,6 +1355,17 @@ pub async fn profile(req: Req) -> R<Reply> {
         }
     }
     let ch_stats = if ch.show_stats || ch.show_calendar { Some(crate::channel::stats::read(&req.app, pid).await) } else { None };
+    // Community posts and reposts (talk/).
+    let (community, reposts) = tokio::join!(crate::talk::posts::for_channel(&req, pid, viewer, 10), crate::talk::reposts::for_profile(&req, pid, viewer, 24));
+    let close = match viewer {
+        Some(v) if !owner => crate::talk::circle::is_close(&req.app, pid, v).await,
+        _ => false,
+    };
+    let my_close = match viewer {
+        Some(v) if !owner && crate::talk::ready() => req.app.db.opt("SELECT 1 AS x FROM close_friends WHERE user_id=$1 AND friend_id=$2", &[v.into(), pid.into()]).await.is_some(),
+        _ => false,
+    };
+    let _ = close;
     let following = tobool(p.get("followed_by_me"));
     let look = nyxframe_forms::look::channel(&crate::user_settings::lookup(&settings));
     let la = |n: &str| look.attrs.iter().find(|(k, _)| *k == n).map(|(_, v)| v.clone());
@@ -1426,7 +1469,11 @@ pub async fn profile(req: Req) -> R<Reply> {
                             div.menu.more-menu {
                                 button.iconbtn aria-label="More" { "⋯" }
                                 div {
+                                    @if crate::talk::ready() && fs == "friends" {
+                                        button data-api="/api/me/close-friends" data-body=(json!({ "user_id": pid, "on": !my_close }).to_string()) data-reload { @if my_close { "Remove from close friends" } @else { "Add to close friends" } }
+                                    }
                                     button data-block=(pid) data-kind="mute" { "Mute" }
+                                    @if crate::talk::ready() { button data-block=(pid) data-kind="restrict" title="Their comments wait for your approval and their messages arrive quietly" { "Restrict" } }
                                     button data-block=(pid) data-kind="block" { "Block" }
                                 }
                             }
@@ -1472,6 +1519,53 @@ pub async fn profile(req: Req) -> R<Reply> {
                     @if ch.show_calendar { (calendar(&st["calendar"], now)) }
                 }
                 @for (title, items) in &shelves { (row(title, None, items, false)) }
+                @if owner && crate::talk::ready() {
+                    section.row.ch-sec #community-new {
+                        div.row-head { h2 { "Post to your community" } }
+                        form.ch-pad.community-form data-api-form="/api/community" data-reload {
+                            textarea name="body" rows="2" maxlength="1000" placeholder="Share an update, ask your followers something…" {}
+                            details { summary { "Add a poll" }
+                                textarea name="lines:poll.choices" rows="3" placeholder="One choice per line (2 to 4)" {}
+                                label { "Open for " input type="number" name="poll.days" min="1" max="7" value="1"; " days" }
+                            }
+                            div.btn-row {
+                                select name="vis" aria-label="Who sees it" { option value="public" { "Everyone" } option value="followers" { "Followers" } option value="friends" { "Friends" } option value="close" { "Close friends" } }
+                                button.btn.primary type="submit" { "Post" }
+                            }
+                        }
+                    }
+                }
+                @if !community.is_empty() {
+                    section.row.ch-sec #community {
+                        div.row-head { h2 { "Community" } }
+                        div.ch-pad.community {
+                            @for c in &community {
+                                @let cid = c.i("id").unwrap_or(0);
+                                article.cpost {
+                                    div.cpost-meta { span.dim { (ago(&s(c, "created_at"))) } @if c.s("vis").as_deref() != Some("public") { span.chip { (match c.s("vis").as_deref() { Some("followers") => "Followers", Some("friends") => "Friends", Some("close") => "Close friends", _ => "" }) } } @if owner { button.iconbtn.sm data-api=(format!("/api/community/{cid}")) data-method="DELETE" data-confirm="Delete this post?" data-reload aria-label="Delete" { (icon("trash")) } } }
+                                    @if let Some(b) = c.s("body").filter(|b| !b.is_empty()) { p { (b) } }
+                                    @if let (Some(m), Some(t)) = (c.i("media_id"), c.s("media_thumb")) { a.cpost-media href=(format!("/media/{m}")) { img src=(t) alt="" loading="lazy"; } }
+                                    @if let Some(pl) = c.get("poll").filter(|p| p.is_object()) {
+                                        @let total = pl["total"].as_i64().unwrap_or(0).max(1);
+                                        div.poll {
+                                            @for (i, ch) in pl["choices"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+                                                @let n = pl["votes"].get(i).and_then(Value::as_i64);
+                                                @let mine = pl["my_choice"].as_i64() == Some(i as i64);
+                                                @if let Some(n) = n {
+                                                    div.poll-res.on[mine] { i style=(format!("width:{}%", n * 100 / total)) {} span { (ch.as_str().unwrap_or("")) } b { (n * 100 / total) "%" } }
+                                                } @else {
+                                                    button.poll-opt data-api=(format!("/api/community/{cid}/vote")) data-body=(json!({ "choice": i }).to_string()) data-reload { (ch.as_str().unwrap_or("")) }
+                                                }
+                                            }
+                                            small.dim { (pl["total"].as_i64().unwrap_or(0)) " votes" @if pl["closed"].as_bool() == Some(true) { " · closed" } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if !reposts.is_empty() { (row("Reposts", None, &reposts, false)) }
                 @for which in &order { (section(which)) }
                 @if rows.is_empty() && colls.is_empty() && friends.is_empty() { div.empty { "Nothing public here yet." } }
             }
@@ -1514,6 +1608,7 @@ pub async fn library(req: Req) -> R<Reply> {
     let saved = fetch_feed(&req, Some(v), move |q| Some(format!("EXISTS (SELECT 1 FROM media_bookmarks b2 WHERE b2.media_id=m.id AND b2.user_id={})", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
     let following = fetch_feed(&req, Some(v), move |q| Some(format!("m.user_id IN (SELECT followed_id FROM user_follows WHERE follower_id={})", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
     let mine = fetch_feed(&req, Some(v), move |q| Some(format!("m.user_id={}", q.bind(v))), RECENT, 30, 0).await.unwrap_or_default();
+    let watching = crate::talk::circle::watching_now(&req.app, v).await;
     let body = html! {
         main.page style="padding-left:0;padding-right:0" {
             div.page-head style="padding:0 var(--gutter)" {
@@ -1522,6 +1617,19 @@ pub async fn library(req: Req) -> R<Reply> {
                 a.btn href="/profiles" { (icon("users")) "Profiles" }
                 a.btn href="/settings/hidden" { (icon("eye")) "Hidden & muted" }
                 a.btn href="/studio" { "Open Studio" }
+            }
+            @if !watching.is_empty() {
+                section.row #friends-watching {
+                    div.row-head { h2 { "Friends watching now" } }
+                    div.ch-pad.fw-list {
+                        @for f in &watching {
+                            a.fw href=(format!("/media/{}", f.i("media_id").unwrap_or(0))) {
+                                img src=(format!("/api/media/{}/thumb", f.i("media_id").unwrap_or(0))) alt="" loading="lazy";
+                                span { b { (f.s("display_name").filter(|d| !d.is_empty()).or(f.s("username")).unwrap_or_default()) } " is watching " (f.s("title").unwrap_or_default()) }
+                            }
+                        }
+                    }
+                }
             }
             (row("Continue watching", None, &cont, false))
             @if !queued.is_empty() {

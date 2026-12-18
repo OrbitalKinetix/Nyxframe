@@ -224,7 +224,7 @@ async fn visual_search_run(req: &Req, ph: Option<String>, dh: Option<String>, vi
         c.push("m.is_adult=false".into());
     }
     if viewer.is_some() {
-        c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={v})"));
+        c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={v} AND kind <> 'restrict')"));
     }
     if let Some(e) = exclude {
         c.push(format!("m.id != {}", q.bind(e)));

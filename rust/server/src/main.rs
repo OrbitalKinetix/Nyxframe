@@ -45,6 +45,7 @@ mod channel;
 mod guard;
 mod routes;
 mod sync;
+mod talk;
 mod nocturne;
 mod serve;
 mod sniff;
@@ -103,6 +104,25 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/me/channel/verify", post(channel::verify::verify))
         .route("/api/me/channel/unverify", post(channel::verify::unverify))
         .route("/api/users/{username}/channel", get(channel::public))
+        .route("/api/me/social", get(talk::prefs::get_mine).put(talk::prefs::put_mine))
+        .route("/api/comments/{comment_id}/heart", post(talk::comments::heart))
+        .route("/api/comments/{comment_id}/pin", post(talk::comments::pin))
+        .route("/api/comments/{comment_id}/approve", post(talk::comments::approve))
+        .route("/api/me/held-comments", get(talk::comments::held))
+        .route("/api/media/{media_id}/repost", post(talk::reposts::repost).delete(talk::reposts::unrepost))
+        .route("/api/me/close-friends", get(talk::circle::list).post(talk::circle::set))
+        .route("/api/me/friends-watching", get(talk::circle::friends_watching))
+        .route("/api/me/party-invite", post(talk::circle::party_invite))
+        .route("/api/collections/{collection_id}/members", get(talk::collab::members).post(talk::collab::invite))
+        .route("/api/collections/{collection_id}/members/{user_id}", delete(talk::collab::remove))
+        .route("/api/collections/{collection_id}/join", post(talk::collab::join))
+        .route("/api/me/shared-collections", get(talk::collab::shared_with_me))
+        .route("/api/messages/react/{message_id}", post(talk::dm::react))
+        .route("/api/messages/card", get(talk::dm::card))
+        .route("/api/community", post(talk::posts::create))
+        .route("/api/community/{post_id}", delete(talk::posts::remove))
+        .route("/api/community/{post_id}/vote", post(talk::posts::vote))
+        .route("/api/users/{username}/community", get(talk::posts::list))
         .route("/api/look-templates", get(channel::templates::list))
         .route("/api/look-templates/{template_id}/apply", post(channel::templates::apply))
         .route("/api/me/look-templates", post(channel::templates::save))
@@ -487,6 +507,7 @@ async fn serve_main() -> anyhow::Result<()> {
     upgrades::ensure(&app).await;
     sync::start(&app).await;
     channel::start(&app).await;
+    talk::start(&app).await;
     upload::configure(&app).await;
     let parties = nocturne::party::restore(&format!("{}/_parties.json", app.settings.uploads_dir));
     if parties > 0 {

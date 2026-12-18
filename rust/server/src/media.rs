@@ -274,7 +274,7 @@ async fn feed_rows(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut Sql) 
     let vi = q.bind(vid);
     let mut clauses = vec!["m.deleted_at IS NULL".to_string(), format!("(m.visibility='public' OR m.user_id={vi})"), format!("(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id={vi})")];
     if viewer.is_some() {
-        clauses.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi})"));
+        clauses.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi} AND kind <> 'restrict')"));
     }
     if !adult_ok {
         clauses.push("m.is_adult=false".into());
