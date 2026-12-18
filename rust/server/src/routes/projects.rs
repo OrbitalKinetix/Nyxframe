@@ -205,7 +205,7 @@ CREATE\n\
 • Schedule posts and manage everything in Studio, and replace a picture with a better copy (like an upscaled one) without losing its likes and comments\n\
 • Upload progress as a Live Activity\n\n\
 CONNECT\n\
-• Like, react, comment and reply; follow creators and add friends\n\
+• Like, react, comment and reply; repost to your channel; follow creators and add friends\n\
 • Inbox with activity and messages, collections, and your year in review\n\
 • Home Screen widgets\n\
 • Nyxframe Radio: one soundtrack for the whole site, the same song on every device at the same moment\n\n\
