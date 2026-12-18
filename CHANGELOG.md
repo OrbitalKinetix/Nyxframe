@@ -85,6 +85,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- The server keeps fewer database connections open when it is quiet, so it uses less memory on the host.
 - Server moved to Alpine 3.25 (from 3.21): newer system libraries, ffmpeg and Node for YouTube imports.
 - YouTube imports fix themselves when yt-dlp needs a newer JavaScript runtime: the server fetches one and pauses downloads instead of failing them, and the server's system is kept on the newest Alpine release.
 - Sharper 720p and 1080p: higher bitrates for the GPU-encoded qualities (720p 4.5 Mbit/s, 1080p 8, 1440p 14; 1.5x for 60 fps), and imported videos are no longer squeezed below their source. Existing videos get the new quality the next time they are watched.

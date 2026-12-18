@@ -9,7 +9,7 @@
 
 use crate::config::Settings;
 use bytes::{BufMut, BytesMut};
-use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
+use deadpool_postgres::{Manager, ManagerConfig, Pool, QueueMode, RecyclingMethod};
 use postgres_types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -466,6 +466,22 @@ fn pg_err(e: &tokio_postgres::Error) -> String {
     e.as_db_error().map(|d| d.message().to_string()).unwrap_or_else(|| e.to_string())
 }
 
+/// Closes pooled connections unused for `DB_IDLE_CLOSE` (each idle Postgres
+/// backend holds several MB of server RAM). Bursts reopen them on demand.
+const DB_IDLE_CLOSE: Duration = Duration::from_secs(300);
+
+fn spawn_idle_reaper(pool: &Pool) {
+    let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+    let pool = pool.clone();
+    rt.spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            pool.retain(|_, m| m.last_used() < DB_IDLE_CLOSE);
+        }
+    });
+}
+
 impl Db {
     pub fn new(settings: Arc<Settings>) -> Self {
         let s = &settings;
@@ -482,7 +498,17 @@ impl Db {
             // open transaction is closed by the server instead of holding locks.
             .options(format!("-c statement_timeout={} -c idle_in_transaction_session_timeout=60000", s.db_statement_timeout_ms));
         let mgr = Manager::from_config(pg, tokio_postgres::NoTls, ManagerConfig { recycling_method: RecyclingMethod::Fast });
-        let pool = Pool::builder(mgr).max_size(s.db_pool_size).wait_timeout(Some(Duration::from_secs(10))).runtime(deadpool_postgres::Runtime::Tokio1).build().expect("db pool");
+        // LIFO: the most recently returned connection is reused first, so quiet
+        // connections really go idle and the reaper below can close them (FIFO
+        // round-robined every connection, keeping the whole pool open forever).
+        let pool = Pool::builder(mgr)
+            .max_size(s.db_pool_size)
+            .queue_mode(QueueMode::Lifo)
+            .wait_timeout(Some(Duration::from_secs(10)))
+            .runtime(deadpool_postgres::Runtime::Tokio1)
+            .build()
+            .expect("db pool");
+        spawn_idle_reaper(&pool);
         Self { pool, exists_cache: Mutex::default(), result_cache: Mutex::default() }
     }
 
