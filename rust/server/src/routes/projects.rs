@@ -209,6 +209,11 @@ CONNECT\n\
 • Inbox with activity and messages, collections, and your year in review\n\
 • Home Screen widgets\n\
 • Nyxframe Radio: one soundtrack for the whole site, the same song on every device at the same moment\n\n\
+YOUR DEVICES\n\
+• Live sync: progress, queue, notes and settings change on every device the moment they change\n\
+• Continue on another device: hand a video to your TV, computer or another phone at the same second\n\
+• See every signed-in device, sign one out, or sign out everywhere; offline videos per device\n\
+• Switch between saved accounts without signing in again\n\n\
 Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refreshed every day.\n\nSign in with a passkey (Face ID / Touch ID) as well as a password; it's also the way back in if you forget the password.\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, is right in the app: see who's online and how many are in, then join with one tap",
      "7C5CFF", None),
@@ -231,7 +236,8 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
 • Night Gallery: the collection as an ambient picture frame, with the clock and moon phase\n\
 • Slideshow mode for photos and art\n\
 • Inbox and account screens\n\
-• Nyxframe Radio: the site's one soundtrack, the same song as every other device, fading out for videos\n\n\
+• Nyxframe Radio: the site's one soundtrack, the same song as every other device, fading out for videos\n\
+• Live sync with your other devices: send a video from your phone and it plays here at the same second\n\n\
 Sign in by scanning a code with your phone, or with your Nyxframe username and password.\n\nCOMMUNITY\n\
 • Our Discord server, Midnight Gravity Observatory, on the home screen: see who's online and scan the QR code with your phone to join",
      "7C5CFF", None),

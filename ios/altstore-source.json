@@ -8,7 +8,7 @@
       "bundleIdentifier": "com.imagegallery.ios",
       "developerName": "Voxellic",
       "subtitle": "Browse, upload, and manage your self-hosted media gallery",
-      "localizedDescription": "Nyxframe is the native iOS companion to the self-hosted Nyxframe web app: browse and upload photos/videos (trim and turn before posting, see your storage, retry failed uploads, and a heads-up when you already posted a file), react and comment, manage your uploads in Studio, follow other creators, and get notifications.",
+      "localizedDescription": "Nyxframe is the native iOS companion to the self-hosted Nyxframe web app: browse and upload photos/videos (trim and turn before posting, see your storage, retry failed uploads, and a heads-up when you already posted a file), react and comment, manage your uploads in Studio, follow other creators, get notifications, and stay in sync on every device (live progress and queue, handoff to another device, sign out devices remotely, switch accounts).",
       "iconURL": "https://raw.githubusercontent.com/OrbitalKinetix/Nyxframe/main/favicon.ico",
       "tintColor": "37C9A7",
       "screenshotURLs": [],
