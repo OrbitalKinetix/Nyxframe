@@ -217,6 +217,7 @@ impl Inner {
             if let Some(p) = self.profile.read().unwrap_or_else(|e| e.into_inner()).clone() {
                 r = r.header("X-Nyx-Profile", p);
             }
+            r = r.header("X-Nyx-Client", crate::sync::client_tag());
             r = match &payload {
                 Payload::None => r,
                 Payload::Json(b) => r.header("Content-Type", "application/json").body(b.clone()),

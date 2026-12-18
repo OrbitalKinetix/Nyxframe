@@ -16,6 +16,15 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Settings > Devices & sync: see every device signed in to your account, sign one out, sign out all the others, or sign out everywhere.
+- You get a notification when your account signs in on a new kind of device.
+- Continue on another device: send the video you're watching, at the same second, to your phone, Apple TV or another browser ("Continue on another device…" in Share on the website, in the ⋯ menu on iPhone). It opens there right away, or the next time Nyxframe is open.
+- Changes show up on your other devices the moment they happen: progress, your queue, notes, hidden posts, settings, notifications and messages (no more waiting for the next refresh).
+- Sign in to the website with your phone: "Sign in with your phone" on the sign-in page shows a QR code to approve in the app or on a phone that's signed in.
+- Switch between several accounts on the website (user menu > Switch account) and on iPhone (Settings > Devices & accounts), without signing in each time.
+- Settings > Devices & sync lists the offline videos each of your devices keeps, and you can delete them from another device.
+- Import your YouTube subscriptions: choose subscriptions.csv from Google Takeout on the Playlists page and pick which channels to follow (new videos only).
+- Choose to keep this device's own player settings instead of the synced ones (Settings > Devices & sync).
 - [iOS] Upload: trim videos and turn videos or pictures before posting, keep camera info if you want it, see how much storage the upload takes, and get asked first if you already posted that exact file.
 - [iOS] Upload: Recent uploads (the clock button) lists your uploads of the last day, with Retry for ones that failed on the server.
 - Drag a whole folder onto the upload page: every picture and video in it is queued (up to 500), with each folder as the subcategory.
@@ -85,6 +94,8 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Deleted posts stay in Studio's Trash for 30 days (was 10) so you can restore them.
+- When two devices disagree about where you are in a video, the newest change wins, and a video you finished stays finished even if an offline device reports an older spot later.
 - The server keeps fewer database connections open when it is quiet, so it uses less memory on the host.
 - Server moved to Alpine 3.25 (from 3.21): newer system libraries, ffmpeg and Node for YouTube imports.
 - YouTube imports fix themselves when yt-dlp needs a newer JavaScript runtime: the server fetches one and pauses downloads instead of failing them, and the server's system is kept on the newest Alpine release.
@@ -152,6 +163,12 @@ back to the commit titles, so write them here.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
 
 ### Security
+- Signing out now ends that device's session on the server too, and changing your password or two-factor settings signs every other device out.
+- A two-factor code works only once.
+- Failed sign-ins lock out only the address they came from, so someone else can't lock you out of your account; repeated failures for one name are slowed down instead.
+- A device switched to a kids profile stays on it, whatever an old app or a cleared cookie asks for, until someone switches away with the PIN.
+- Suspended accounts are treated as signed out everywhere, including pages that were still readable.
+- The private downloader connects only to the exact address it checked, so a link can't be redirected into the home network between the check and the download.
 - Exact (re-encoded) video trims run one at a time on the server; one that waits too long uses the nearest keyframe instead.
 - [iOS] The "already posted" check only hashes files up to 512 MB and gives up after 15 seconds per file, so it never holds up an upload.
 - A phone upload link can only send files (up to 100 per link): it can no longer list, retry or change your other uploads, and what it sends always arrives private.

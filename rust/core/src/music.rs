@@ -886,6 +886,10 @@ mod tests {
             None
         }
         fn save_token(&self, _token: Option<String>) {}
+        fn load_value(&self, _: String) -> Option<String> {
+            None
+        }
+        fn save_value(&self, _: String, _: Option<String>) {}
     }
 
     struct Rec(Mutex<Vec<MusicCommand>>);

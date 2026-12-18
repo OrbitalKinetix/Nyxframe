@@ -84,6 +84,8 @@ pub async fn device_start(req: Req) -> R<Reply> {
         "user_code": display_code(&user_code),
         "verify_url": format!("{origin}/link"),
         "verify_url_complete": format!("{origin}/link?code={user_code}"),
+        // The website's "Sign in with your phone" draws this.
+        "qr_svg": if req.jb("web") { crate::upload_more::qr_svg(&format!("{origin}/link?code={user_code}")) } else { None },
         "expires_in": LINK_TTL.as_secs(),
         "interval": POLL_INTERVAL.as_secs(),
     }))
@@ -118,7 +120,9 @@ pub async fn device_poll(req: Req) -> R<Reply> {
     let _ = req.app.db.exec("UPDATE users SET last_login_at=now(), last_seen_at=now() WHERE id=$1", &[approved.into()]).await;
     req.app.telemetry.count("auth_device_link", 1);
     let token = req.app.issue_session(&user);
-    Ok(Reply::ok(json!({ "status": "approved", "token": token, "user": req.with_user_urls(user) })).header("Cache-Control", "no-store"))
+    let r = Reply::ok(json!({ "status": "approved", "token": token, "user": req.with_user_urls(user) })).header("Cache-Control", "no-store");
+    // The website's "Sign in with your phone" polls this too: it gets the cookie.
+    Ok(if req.jb("web") { req.app.with_session(r, &token) } else { r })
 }
 
 /// Approves a waiting code for `user_id`; the device's name, or why not.

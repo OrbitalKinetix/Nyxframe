@@ -35,6 +35,17 @@ final class KeychainTokenStore: PlatformStore {
             KeychainHelper.remove(forKey: Self.key)
         }
     }
+
+    /// Other small secrets the core keeps (saved accounts).
+    func loadValue(key: String) -> String? { KeychainHelper.get(forKey: "core.\(key)") }
+
+    func saveValue(key: String, value: String?) {
+        if let value, !value.isEmpty {
+            KeychainHelper.set(value, forKey: "core.\(key)")
+        } else {
+            KeychainHelper.remove(forKey: "core.\(key)")
+        }
+    }
 }
 
 extension FeedItem: Identifiable {

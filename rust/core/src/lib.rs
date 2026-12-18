@@ -10,6 +10,7 @@ mod agecheck;
 mod community;
 mod edit;
 mod signin;
+mod sync;
 mod forms;
 mod nocturne;
 mod offline;
@@ -33,6 +34,7 @@ pub use watching::*;
 pub use tv_browse::*;
 pub use tv::*;
 pub use signin::*;
+pub use sync::*;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,6 +81,9 @@ pub fn core_error_message(error: &CoreError) -> String {
 pub trait PlatformStore: Send + Sync {
     fn load_token(&self) -> Option<String>;
     fn save_token(&self, token: Option<String>);
+    /// Other small secrets kept the same way (saved accounts: sync.rs).
+    fn load_value(&self, key: String) -> Option<String>;
+    fn save_value(&self, key: String, value: Option<String>);
 }
 
 // ---- models ----------------------------------------------------------------------------------------

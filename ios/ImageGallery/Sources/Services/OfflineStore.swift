@@ -57,6 +57,12 @@ final class OfflineStore: ObservableObject {
     }
 
     /// Drops copies the owner no longer allows (on launch / foreground).
+    /// Reports this iPhone's offline videos to the account and deletes the
+    /// ones another device asked to remove (Settings > Devices).
+    func syncWithAccount() async {
+        if await library.syncWithAccount() > 0 { reload() }
+    }
+
     func revalidate() async {
         _ = await library.revalidate()
         reload()

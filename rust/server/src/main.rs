@@ -41,7 +41,9 @@ mod replace;
 mod squeeze;
 mod gpu;
 mod ratelimit;
+mod guard;
 mod routes;
+mod sync;
 mod nocturne;
 mod serve;
 mod sniff;
@@ -82,6 +84,20 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/passkeys/login/finish", post(passkeys::login_finish))
         .route("/api/auth/2fa/verify", post(acc::verify_2fa))
         .route("/api/auth/logout", post(acc::logout))
+        .route("/api/auth/logout-everywhere", post(sync::sessions::sign_out_everywhere))
+        .route("/api/auth/accounts", get(sync::accounts::list))
+        .route("/api/auth/accounts/add", post(sync::accounts::add))
+        .route("/api/auth/accounts/switch", post(sync::accounts::switch))
+        .route("/api/auth/accounts/forget", post(sync::accounts::forget))
+        .route("/api/me/sessions", get(sync::sessions::list))
+        .route("/api/me/sessions/revoke-others", post(sync::sessions::sign_out_others))
+        .route("/api/me/sessions/{session_id}/revoke", post(sync::sessions::revoke_one))
+        .route("/api/me/sync", get(sync::hub::poll))
+        .route("/api/me/sync/events", get(sync::hub::events))
+        .route("/api/me/handoff", get(sync::handoff::take).post(sync::handoff::send))
+        .route("/api/me/downloads", get(sync::devices::list).put(sync::devices::report))
+        .route("/api/me/downloads/remove", post(sync::devices::remove))
+        .route("/api/me/subscriptions/parse", post(sync::subs::read))
         .route("/api/auth/device/start", post(tv::device_start))
         .route("/api/auth/device/poll", post(tv::device_poll))
         .route("/api/auth/device/approve", post(tv::device_approve))
@@ -454,6 +470,7 @@ async fn serve_main() -> anyhow::Result<()> {
         return Ok(());
     }
     upgrades::ensure(&app).await;
+    sync::start(&app).await;
     upload::configure(&app).await;
     let parties = nocturne::party::restore(&format!("{}/_parties.json", app.settings.uploads_dir));
     if parties > 0 {

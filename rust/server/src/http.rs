@@ -612,6 +612,8 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
     let is_ws = req.headers().get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
     let coding = Coding::pick(req.headers());
 
+    // Who is changing something (for the sync stream, after the reply).
+    let writer = if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) { None } else { crate::sync::hub::writer(&app, req.headers()) };
     let mut resp = if method == Method::OPTIONS {
         Response::builder().status(204).body(Body::empty()).unwrap()
     } else if cross_site_write(&app, req.headers(), &method) {
@@ -619,7 +621,8 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
         Reply::err(403, "This request came from another site and was blocked.").into_response()
     } else {
         // The viewer's profile (watch/profiles.rs) for everything this request does.
-        let profile = crate::watch::hint_from(req.headers());
+        // A device pinned to a kids profile stays on it (sync/sessions.rs).
+        let profile = crate::sync::sessions::locked_profile(req.headers()).unwrap_or_else(|| crate::watch::hint_from(req.headers()));
         crate::db::REQ_DB.scope(std::cell::Cell::new((0, 0)), crate::watch::PROFILE_HINT.scope(profile, async move {
             let r = next.run(req).await;
             (r, crate::db::REQ_DB.with(|c| c.get()))
@@ -647,13 +650,16 @@ pub async fn middleware(axum::extract::State(app): axum::extract::State<AppRef>,
         h.append(header::VARY, HeaderValue::from_static("Origin"));
     }
     h.insert("Access-Control-Allow-Methods", HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
-    h.insert("Access-Control-Allow-Headers", HeaderValue::from_static("Authorization, Content-Type, X-Nyx-Profile"));
+    h.insert("Access-Control-Allow-Headers", HeaderValue::from_static("Authorization, Content-Type, X-Nyx-Profile, X-Nyx-Client"));
     h.insert(header::SERVER, HeaderValue::from_static("Nyxframe-Rust"));
     if method == Method::OPTIONS || is_ws {
         return resp;
     }
     let status = resp.status().as_u16();
     if !matches!(method, Method::GET | Method::HEAD) {
+        if let (Some(u), true) = (writer, status < 400) {
+            crate::sync::hub::after_write(u, &path);
+        }
         app.db.clear_cached();
         if status < 400 && changes_pages(&path) {
             crate::pages::mark_pages_stale();

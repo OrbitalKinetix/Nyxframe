@@ -252,8 +252,9 @@ async fn pop_new_notes() {
 fn bell() {
     if signed_in() {
         refresh_dots();
+        // While the live sync stream is open it refreshes the bell itself.
         every(30_000, || {
-            if !document_hidden() {
+            if !document_hidden() && !crate::sync::live() {
                 refresh_dots();
             }
         });

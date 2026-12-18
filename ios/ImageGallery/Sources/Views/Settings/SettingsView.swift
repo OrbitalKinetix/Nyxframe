@@ -156,6 +156,9 @@ struct SettingsView: View {
                     NavigationLink { LinkTVView() } label: {
                         Label("Sign in an Apple TV", systemImage: "appletv")
                     }
+                    NavigationLink { DevicesView() } label: {
+                        Label("Devices & accounts", systemImage: "laptopcomputer.and.iphone")
+                    }
                     NavigationLink("Backend") { BackendSettingsView() }
                     Toggle("Require \(biometricLock.biometryLabel) to open", isOn: $biometricLockEnabled)
                         .onChange(of: biometricLockEnabled) { newValue in

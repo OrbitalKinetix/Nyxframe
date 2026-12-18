@@ -11,8 +11,23 @@ use crate::http::{R, Reply, Req};
 use serde_json::{Map, Value, json};
 
 /// Saves (or clears) a resume point; marks the video watched at the end.
-pub async fn save(app: &App, user: i64, profile: i64, media: i64, pos: f64, dur: Option<f64>) -> Value {
+/// With `at` (unix seconds, a position recorded on a device that was
+/// offline) it only lands when nothing newer was saved since, and
+/// never brings back a video finished after that moment. Newest wins.
+pub async fn save_at(app: &App, user: i64, profile: i64, media: i64, pos: f64, dur: Option<f64>, at: Option<i64>) -> Value {
     let db = &app.db;
+    if let Some(t) = at {
+        let newer = db
+            .opt(
+                "SELECT 1 AS x FROM media_watch_progress WHERE user_id=$1 AND profile_id=$2 AND media_id=$3 AND updated_at > to_timestamp($4)::timestamp \
+                 UNION ALL SELECT 1 FROM media_watched WHERE user_id=$1 AND profile_id=$2 AND media_id=$3 AND finished_at > to_timestamp($4)::timestamp LIMIT 1",
+                &[user.into(), profile.into(), media.into(), (t as f64).into()],
+            )
+            .await;
+        if newer.is_some() {
+            return json!({ "saved": false, "stale": true });
+        }
+    }
     let finished = dur.is_some_and(|d| d > 0.0 && nyxframe_player::policy::finished(pos, d));
     if pos < 5.0 || finished {
         let _ = db.exec("DELETE FROM media_watch_progress WHERE user_id=$1 AND profile_id=$2 AND media_id=$3", &[user.into(), profile.into(), media.into()]).await;

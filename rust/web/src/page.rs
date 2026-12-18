@@ -36,6 +36,10 @@ fn share_menu() {
                 }
                 None => copy(base, "Link copied".into()),
             },
+            Some("handoff") => {
+                let t = video().map(|v| v.current_time()).unwrap_or(0.0);
+                crate::sync::handoff_menu(id.parse().unwrap_or(0), t);
+            }
             Some("clip") => {
                 if let Some(st) = q(".theatre") {
                     st.scroll_into_view();

@@ -1847,3 +1847,28 @@ body.quickdrop::after { content: "Drop to upload"; position: fixed; inset: 12px;
 .grid > .caught-up { grid-column: 1 / -1; }
 .watching-now { margin: 6px 0; }
 .watching-now::first-letter { color: #ff4d5e; }
+
+/* ---- account syncing (2026-12-18): sheets, device lists, phone sign-in ---- */
+.nx-sheet { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(0,0,0,.55); padding: 16px; }
+.nx-sheet-box { width: min(440px, 100%); max-height: 80vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+.nx-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.nx-sheet-body { padding: 12px 16px 16px; }
+.nx-list { display: grid; gap: 6px; }
+.nx-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(var(--bg-rgb),.35); color: var(--text); text-align: left; font: inherit; }
+button.nx-row { cursor: pointer; }
+button.nx-row:hover, .nx-row.on { border-color: var(--accent); }
+.nx-row > span { flex: 1; min-width: 0; display: grid; }
+.nx-row small { color: var(--muted); font-size: 12px; }
+.nx-row .pill { font-style: normal; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--line); margin-left: 6px; }
+.nx-row .pill.on { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.nx-ico { font-size: 20px; flex: 0 0 auto !important; }
+.nx-dot { flex: 0 0 8px !important; width: 8px; height: 8px; border-radius: 50%; background: var(--line2); }
+.nx-dot.on { background: #37c9a7; box-shadow: 0 0 0 3px rgba(55,201,167,.2); }
+.nx-dl { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin: 6px 0; }
+.nx-dl summary { cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.nx-dl summary small { color: var(--muted); flex: 1; }
+.set-card h3.sub { margin: 18px 0 8px; font-size: 14px; color: var(--text2); }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.phone-login { margin-top: 12px; text-align: center; }
+.phone-login .qr svg { width: 180px; height: 180px; background: #fff; border-radius: 12px; padding: 6px; }
+.phone-login .code { letter-spacing: .12em; }

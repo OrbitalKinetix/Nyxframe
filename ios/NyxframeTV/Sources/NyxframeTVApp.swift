@@ -205,7 +205,16 @@ struct TVRootView: View {
     private func updatePolling() {
         if session.currentUser != nil {
             unreadCounts.startPolling()
+            // Live sync: a video handed over from the phone or a browser
+            // plays here at the same second; a remote sign-out ends the session.
+            SyncService.shared.onHandoff = { h in link = .play(mediaId: Int(h.mediaId), startAt: h.t) }
+            SyncService.shared.onSignedOut = { Task { await session.logout() } }
+            SyncService.shared.start()
+            Task {
+                if let h = try? await NyxCoreBridge.shared.handoffTake() { link = .play(mediaId: Int(h.mediaId), startAt: h.t) }
+            }
         } else {
+            SyncService.shared.stop()
             unreadCounts.stopPolling()
             unreadCounts.reset()
         }

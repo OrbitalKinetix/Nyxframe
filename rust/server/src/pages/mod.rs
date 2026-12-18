@@ -264,6 +264,8 @@ pub(crate) fn icon(name: &str) -> Markup {
         "code" => "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14",
         "party" => "M4 20 9 7l8 8zM14 4c1 1 1 2.5 0 3.5M18 8c1-1 2.5-1 3.5 0M17 3l.5 1.5M20 5.5l1.5.5",
         "clock" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2",
+        "devices" => "M3 5h13v9H3zM7 18h5M9.5 14v4M18 8h3v11h-3z",
+        "handoff" => "M4 6h10v8H4zM14 10h6M17 7l3 3-3 3M8 18h2",
         _ => "",
     };
     html! { svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" { path d=(d) {} } }
@@ -370,6 +372,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                                     a href="/messages" { (icon("chat")) "Messages" }
                                     a href="/settings" { (icon("gear")) "Settings" }
                                     a href="/profiles" data-no-prefetch { (icon("users")) "Switch profile" }
+                                    button data-accounts { (icon("users")) "Switch account" }
                                     @if is_site_owner(u) { a href="/admin" { (icon("shield")) "Admin" } }
                                     hr;
                                     button data-logout { "Sign out" }
@@ -809,6 +812,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                                     button data-share="time" data-id=(id) { (icon("clock")) "Copy link at this moment" }
                                     button data-share="clip" data-id=(id) { (icon("scissors")) "Make a clip…" }
                                     button data-share="party" data-id=(id) { (icon("party")) "Start a watch party" }
+                                    button data-share="handoff" data-id=(id) { (icon("handoff")) "Continue on another device…" }
                                 }
                                 @if embeddable { button data-share="embed" data-id=(id) data-video=[video.then_some("1")] { (icon("code")) "Copy embed code" } }
                                 @if !video { a href=(format!("/night-gallery?user={}", urlencoding::encode(&s(&item, "username")))) data-no-prefetch { (icon("moon")) "Night Gallery of @" (s(&item, "username")) } }
@@ -1422,6 +1426,8 @@ pub async fn login(req: Req) -> R<Reply> {
                     div.field #code-field hidden { label { "Authentication code" } input name="code" inputmode="numeric" autocomplete="one-time-code"; }
                     button.btn.primary type="submit" style="width:100%;justify-content:center" { "Sign in" }
                     button.btn type="button" data-passkey-login hidden style="width:100%;justify-content:center;margin-top:8px" { "🔑 Sign in with a passkey" }
+                    button.btn type="button" data-phone-login style="width:100%;justify-content:center;margin-top:8px" { "📱 Sign in with your phone" }
+                    div.phone-login data-phone-login-box hidden {}
                 }
                 form #register-form hidden {
                     div.field { label { "Username" } input name="username" minlength="3" pattern="[A-Za-z0-9_.\\-]+" required; }
@@ -1702,6 +1708,16 @@ pub async fn upload_playlists(req: Req) -> R<Reply> {
             }
             (upload_tabs("playlists"))
             div.pl-layout {
+                details.set-card #subs-import {
+                    summary { b { "Import your YouTube subscriptions" } }
+                    p.dim.small { "In Google Takeout choose YouTube and YouTube Music > subscriptions, then pick subscriptions.csv here. You choose which channels to follow; each one brings only its new videos from now on." }
+                    div.row2 {
+                        div.field { label { "File" } input type="file" #subs-file accept=".csv,.json,text/csv,application/json"; }
+                        div.field { label { "Main category for their videos" } input #subs-cat value="YouTube" maxlength="80"; }
+                    }
+                    div #subs-list {}
+                    div.btn-row { button.btn.primary type="button" #subs-follow hidden { "Follow selected" } span.dim #subs-state {} }
+                }
                 form.set-card #pl-form novalidate {
                     h2 #pl-form-title { "Add a playlist" }
                     div.field #pl-url-field { label { "Playlist or channel link" } input name="url" inputmode="url" placeholder="youtube.com/playlist?list=… or youtube.com/@channel" required; }

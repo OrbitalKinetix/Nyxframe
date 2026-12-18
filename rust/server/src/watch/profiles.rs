@@ -258,6 +258,9 @@ pub async fn switch(req: Req) -> R<Reply> {
         }
     }
     let kids = rows.iter().find(|r| r.id == pid).is_some_and(|r| r.kids);
+    // A kids profile pins this device on the server: clearing the cookie or
+    // an old app sending another profile id can't leave it (sync/sessions.rs).
+    crate::sync::sessions::set_lock(&req, kids.then_some(pid)).await;
     Ok(Reply::ok(json!({ "current": pid, "kids": kids })).cookie(cookie(&req, pid)))
 }
 

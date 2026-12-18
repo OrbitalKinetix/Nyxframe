@@ -41,7 +41,7 @@ fn viewers_chart(daily: &[Value]) -> Markup {
 
 fn vis_pill(m: &Value) -> Markup {
     if !m["deleted_at"].is_null() {
-        return html! { span.pill.bad { "Deleted" } };
+        return html! { span.pill.bad { "In trash" } };
     }
     let v = m.s("visibility").unwrap_or_else(|| "public".into());
     let scheduled = m.s("publish_at").is_some_and(|p| !p.is_empty());
@@ -109,7 +109,7 @@ pub async fn studio(req: Req) -> R<Reply> {
             h2.sub { "Content" }
             div.toolbar {
                 div.search.grow { (icon("search")) input #studio-filter placeholder="Filter by title or tag" autocomplete="off"; }
-                select #studio-status aria-label="Status" { option value="" { "All" } option value="public" { "Public" } option value="unlisted" { "Unlisted" } option value="private" { "Private" } option value="deleted" { "Deleted" } }
+                select #studio-status aria-label="Status" { option value="" { "All" } option value="public" { "Public" } option value="unlisted" { "Unlisted" } option value="private" { "Private" } option value="deleted" { "Trash (restorable for 30 days)" } }
                 select #studio-kind aria-label="Type" { option value="" { "All types" } option value="video" { "Videos" } option value="image" { "Images" } }
             }
             div.bulkbar #bulkbar hidden {

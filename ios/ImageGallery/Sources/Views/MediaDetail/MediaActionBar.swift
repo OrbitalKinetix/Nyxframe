@@ -15,6 +15,8 @@ struct MediaActionBar: View {
     /// the saved state ("Saved offline", "Saving 40%").
     var offlineLabel: String? = nil
     var onSaveOffline: (() -> Void)? = nil
+    /// Videos: "Continue on another device…" (handoff).
+    var onHandoff: (() -> Void)? = nil
 
     @State private var likeBounce = false
     @State private var showingCollect = false
@@ -51,6 +53,9 @@ struct MediaActionBar: View {
                     Button(action: onDownload) { Label("Download to device", systemImage: "square.and.arrow.down") }
                     if let onSaveOffline {
                         Button(action: onSaveOffline) { Label(offlineLabel ?? "Save offline", systemImage: "arrow.down.circle") }
+                    }
+                    if let onHandoff {
+                        Button(action: onHandoff) { Label("Continue on another device…", systemImage: "laptopcomputer.and.iphone") }
                     }
                     Button(role: .destructive, action: onReport) { Label("Report", systemImage: "flag") }
                 } label: {

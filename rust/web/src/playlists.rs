@@ -8,6 +8,7 @@ use crate::util::*;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 const ORD: [&str; 6] = ["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"];
@@ -516,6 +517,7 @@ fn on_click(p: &Rc<P>, e: web_sys::Event) {
 }
 
 pub fn start() {
+    subs_import();
     let b = boot();
     let (Some(form), Some(list)) = (q("#pl-form"), q("#pl-list")) else { return };
     let p = Rc::new(P {
@@ -654,5 +656,84 @@ pub fn start() {
         if let Err(x) = load(p2.clone()).await {
             p2.list.set_inner_html(&format!(r#"<p class="err">{}</p>"#, esc(&x.msg)));
         }
+    });
+}
+
+// ---- import YouTube subscriptions (Takeout) ---------------------------------------------------------
+
+/// Reads a Takeout subscriptions file on the server, lists the channels, and
+/// follows the chosen ones one at a time through the normal playlist follow
+/// (new videos only), so the usual limits and checks apply to each.
+pub fn subs_import() {
+    let (Some(file), Some(list), Some(go)) = (q("#subs-file"), q("#subs-list"), q("#subs-follow")) else { return };
+    let (l2, g2) = (list.clone(), go.clone());
+    on(&file, "change", move |e| {
+        let Some(input) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) else { return };
+        let Some(f) = input.files().and_then(|fs| fs.get(0)) else { return };
+        let (list, go) = (l2.clone(), g2.clone());
+        guard(async move {
+            let fd = web_sys::FormData::new().map_err(|_| ApiErr::from("form"))?;
+            let _ = fd.append_with_blob("file", &f);
+            let d = post_form("/api/me/subscriptions/parse", fd).await?;
+            let chans = arr(&d["channels"]);
+            let mut html = format!("<p class=\"dim small\">{} channels. <a href=\"#\" data-subs-all>Select all new</a></p><div class=\"nx-list\">", chans.len());
+            for c in &chans {
+                let following = truthy(&c["following"]);
+                html.push_str(&format!(
+                    "<label class=\"nx-row\"><input type=\"checkbox\" data-sub-url=\"{}\"{}> <span>{}<small>{}</small></span></label>",
+                    crate::sync::esc(s(c, "url")),
+                    if following { " disabled checked" } else { "" },
+                    crate::sync::esc(s(c, "title")),
+                    if following { "Already following" } else { "" }
+                ));
+            }
+            html.push_str("</div>");
+            list.set_inner_html(&html);
+            set_hidden(&go, chans.is_empty());
+            Ok(())
+        });
+    });
+    on(&list, "click", |e| {
+        if closest(&e, "[data-subs-all]").is_some() {
+            e.prevent_default();
+            for c in qall("[data-sub-url]:not([disabled])") {
+                set_checked(&c, true);
+            }
+        }
+    });
+    let busy = Rc::new(Cell::new(false));
+    on(&go, "click", move |_| {
+        if busy.replace(true) {
+            return;
+        }
+        let urls: Vec<(Element, String)> = qall("[data-sub-url]:not([disabled])").into_iter().filter(|c| checked(c)).filter_map(|c| data(&c, "sub-url").map(|u| (c, u))).collect();
+        let cat = q("#subs-cat").map(|c| value(&c)).filter(|c| !c.trim().is_empty()).unwrap_or_else(|| "YouTube".into());
+        let busy = busy.clone();
+        spawn(async move {
+            let (total, mut ok, mut failed) = (urls.len(), 0, 0);
+            for (i, (cb, url)) in urls.into_iter().enumerate() {
+                if let Some(st) = q("#subs-state") {
+                    text(&st, &format!("Following {} of {total}…", i + 1));
+                }
+                let body = json!({ "url": url, "category_names": [cat], "subcategory_names": [], "visibility": "public", "check_every_minutes": 360, "import_existing": false, "comments_enabled": true, "downloads_enabled": true });
+                match post("/api/playlists", body).await {
+                    Ok(_) => {
+                        ok += 1;
+                        let _ = cb.set_attribute("disabled", "");
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        if e.status == 400 && e.msg.contains("up to") {
+                            toast_kind(&e.msg, "bad");
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(st) = q("#subs-state") {
+                text(&st, &format!("Following {ok} new channel{}{}.", if ok == 1 { "" } else { "s" }, if failed > 0 { format!(" ({failed} couldn't be followed)") } else { String::new() }));
+            }
+            busy.set(false);
+        });
     });
 }

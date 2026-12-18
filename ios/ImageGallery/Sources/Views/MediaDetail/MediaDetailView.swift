@@ -5,6 +5,7 @@ struct MediaDetailView: View {
     @StateObject private var viewModel: MediaDetailViewModel
     @EnvironmentObject private var session: SessionStore
     @State private var showingReport = false
+    @State private var handoffAt: Double?
     @State private var showingEdit = false
     @State private var showingAgeVerification = false
     @State private var showingFullScreen = false
@@ -123,6 +124,9 @@ struct MediaDetailView: View {
             }
         }
         .sheet(isPresented: $showingReport) { ReportSheet(viewModel: viewModel) }
+        .sheet(isPresented: Binding(get: { handoffAt != nil }, set: { if !$0 { handoffAt = nil } })) {
+            HandoffSheet(mediaId: Int64(viewModel.media?.id ?? 0), seconds: handoffAt ?? 0)
+        }
         .sheet(isPresented: $showingEdit) { MediaEditSheet(viewModel: viewModel) }
         // Owner-only, and driven off the loaded media rather than a passed-in
         // flag so it stays correct when the view model reloads the post.
@@ -257,7 +261,8 @@ struct MediaDetailView: View {
                 onOpenOriginal: { openOriginal(media) },
                 onDownload: { viewModel.downloadToDevice() },
                 offlineLabel: offlineLabel(media),
-                onSaveOffline: media.isVideo ? { OfflineStore.shared.save(media) } : nil
+                onSaveOffline: media.isVideo ? { OfflineStore.shared.save(media) } : nil,
+                onHandoff: media.isVideo ? { handoffAt = videoController?.player?.currentTime().seconds ?? 0 } : nil
             )
 
             // Description card, like the website's: stats line, text, tags.

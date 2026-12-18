@@ -96,13 +96,14 @@ pub fn verify_token(secret: &str, token: &str) -> Option<Value> {
     Some(v)
 }
 
-/// Session token payload: {id, username, display_name}.
-pub fn issue_session(secret: &str, user: &Value, ttl: i64) -> String {
+/// Session token payload: {id, username, display_name, sid, iat}. `sid`
+/// names the device's session (sync/sessions.rs); `iat` is the issue time.
+pub fn issue_session(secret: &str, user: &Value, ttl: i64, sid: &str) -> String {
     let id = match &user["id"] {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    issue_token(secret, json!({ "id": id, "username": user["username"], "display_name": user["display_name"] }), ttl)
+    issue_token(secret, json!({ "id": id, "username": user["username"], "display_name": user["display_name"], "sid": sid, "iat": crate::util::now() }), ttl)
 }
 
 const TOTP_PENDING_SUFFIX: &str = "#image_gallery_2fa_pending";
@@ -141,7 +142,7 @@ mod tests {
     use super::*;
     #[test]
     fn token_roundtrip() {
-        let t = issue_session("s3cret", &json!({ "id": 42, "username": "bob", "display_name": "Bob" }), 60);
+        let t = issue_session("s3cret", &json!({ "id": 42, "username": "bob", "display_name": "Bob" }), 60, "abc");
         let v = verify_token("s3cret", &t).unwrap();
         assert_eq!(v["id"], "42");
         assert!(verify_token("other", &t).is_none());

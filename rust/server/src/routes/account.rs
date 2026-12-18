@@ -166,15 +166,23 @@ pub async fn login(req: Req) -> R<Reply> {
     let username_raw = cut(req.js("username").unwrap_or_default().trim(), 80);
     let password = req.js("password").unwrap_or_default();
     let ip = req.client_ip.clone();
+    // Locked out per address only: failures for a username from elsewhere
+    // can't lock its owner out. They slow every try for that name instead
+    // (up to 4 s), which still makes guessing from many addresses slow.
     let recent = app
         .db
         .opt(
-            "SELECT COUNT(*) AS n FROM auth_attempts WHERE successful=false AND created_at >= (now() - interval '15 minutes') AND (ip_address=$1 OR username=$2)",
+            "SELECT COUNT(*) FILTER (WHERE ip_address=$1) AS by_ip, COUNT(*) FILTER (WHERE username=$2) AS by_name FROM auth_attempts \
+             WHERE successful=false AND created_at >= (now() - interval '15 minutes') AND (ip_address=$1 OR username=$2)",
             &[ip.as_str().into(), username_raw.as_str().into()],
         )
         .await;
-    if recent.and_then(|r| r.i("n")).unwrap_or(0) >= 8 {
+    if recent.as_ref().and_then(|r| r.i("by_ip")).unwrap_or(0) >= 8 {
         return Err(Reply::err(429, "Too many failed login attempts. Try again later."));
+    }
+    let by_name = recent.and_then(|r| r.i("by_name")).unwrap_or(0);
+    if by_name >= 8 {
+        tokio::time::sleep(std::time::Duration::from_millis(((by_name - 7) * 500).min(4000) as u64)).await;
     }
     let username = normalize_username(&username_raw);
     let row = app.db.opt("SELECT id, password_hash FROM users WHERE LOWER(username)=$1", &[username.into()]).await;
@@ -213,8 +221,14 @@ pub async fn verify_totp_or_recovery(req: &Req, user_id: i64, code: &str) -> boo
     let db = &req.app.db;
     let Some(row) = db.opt("SELECT totp_secret, totp_enabled_at, totp_recovery_codes FROM users WHERE id=$1", &[user_id.into()]).await else { return false };
     let (Some(secret), false) = (row.s("totp_secret"), row["totp_enabled_at"].is_null()) else { return false };
-    if crate::totp::verify_code(&secret, code, crate::util::now()) {
-        return true;
+    if let Some(step) = crate::totp::matching_step(&secret, code, crate::util::now()) {
+        // One use per code: the step must be newer than the last one used.
+        // (Before the sync schema there is no column: the update fails and
+        // the code is accepted as before.)
+        return match db.exec("UPDATE users SET totp_last_step=$2 WHERE id=$1 AND (totp_last_step IS NULL OR totp_last_step < $2)", &[user_id.into(), step.into()]).await {
+            Ok(n) => n > 0,
+            Err(_) => true,
+        };
     }
     let mut codes: Vec<String> = row.s("totp_recovery_codes").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let stripped = code.trim().to_string();
@@ -244,6 +258,10 @@ pub async fn verify_2fa(req: Req) -> R<Reply> {
 }
 
 pub async fn logout(req: Req) -> R<Reply> {
+    // The device's session ends on the server too, not only its cookie.
+    if let (Some(h), Some(id)) = (crate::sync::sessions::current(&req), req.session_id()) {
+        crate::sync::sessions::revoke(&req.app, id, &h).await;
+    }
     Ok(Reply::ok(json!({ "ok": true })).cookie(req.app.session_cookie("", Some(0))))
 }
 
@@ -396,7 +414,8 @@ pub async fn change_password(req: Req) -> R<Reply> {
     }
     let h = auth::password_hash_async(new).await;
     let _ = req.app.db.exec("UPDATE users SET password_hash=$1 WHERE id=$2", &[h.into(), id.into()]).await;
-    Ok(Reply::ok(json!({ "ok": true })))
+    // A new password signs every other device out (this one gets a new token).
+    Ok(crate::sync::sessions::keep_only_this(&req, id, json!({ "ok": true })).await)
 }
 
 pub async fn export_account(req: Req) -> R<Reply> {
@@ -561,7 +580,7 @@ pub async fn totp_confirm(req: Req) -> R<Reply> {
     }
     let _ = req.app.db.exec("UPDATE users SET totp_enabled_at=now(), totp_recovery_codes=$1 WHERE id=$2", &[json!(hashed).to_string().into(), id.into()]).await;
     req.app.invalidate_user(id);
-    Ok(Reply::ok(json!({ "enabled": true, "recovery_codes": codes })))
+    Ok(crate::sync::sessions::keep_only_this(&req, uid(&user), json!({ "enabled": true, "recovery_codes": codes })).await)
 }
 
 pub async fn totp_disable(req: Req) -> R<Reply> {
@@ -579,7 +598,7 @@ pub async fn totp_disable(req: Req) -> R<Reply> {
     }
     let _ = req.app.db.exec("UPDATE users SET totp_secret=NULL, totp_enabled_at=NULL, totp_recovery_codes=NULL WHERE id=$1", &[id.into()]).await;
     req.app.invalidate_user(id);
-    Ok(Reply::ok(json!({ "enabled": false })))
+    Ok(crate::sync::sessions::keep_only_this(&req, uid(&user), json!({ "enabled": false })).await)
 }
 
 // ---- API keys --------------------------------------------------------------------------------------

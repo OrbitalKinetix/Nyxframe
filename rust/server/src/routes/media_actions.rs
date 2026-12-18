@@ -29,7 +29,9 @@ pub async fn save_watch_progress(req: Req) -> R<Reply> {
     let id = mid(&req)?;
     let Some(pos) = vnum(req.json.get("position_seconds")).filter(|p| *p >= 0.0 && p.is_finite()) else { return Err(Reply::err(400, "position_seconds is required.")) };
     let dur = vnum(req.json.get("duration_seconds")).filter(|d| d.is_finite());
-    Ok(Reply::ok(crate::watch::progress::save(&req.app, user, profile.id, id, pos, dur).await))
+    // `at`: when an offline device recorded it (clamped to now; newest wins).
+    let at = req.ji("at").map(|t| t.min(crate::util::now()));
+    Ok(Reply::ok(crate::watch::progress::save_at(&req.app, user, profile.id, id, pos, dur, at).await))
 }
 
 pub async fn watch_progress(req: Req) -> R<Reply> {

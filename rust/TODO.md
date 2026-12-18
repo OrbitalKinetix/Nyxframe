@@ -1,5 +1,15 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-18 — owner plan: 95 features (sync, profiles, social, downloads, player, looks) + "Nyx Origin" ladder
+Plan: profiles 15, social 15, downloads 15, account sync 15, player 15, website looks 20, guardrails, speed,
+storage at the same quality; the original is the top quality ("Nyx Origin", untouched at any size), ffmpeg makes
+only 720p / 360p / 144p. One release per section; owner approved all.
+- [x] Section 4 — account sync (server `server/src/sync/`, web `web/src/sync.rs` + `devices.rs`, core `core/src/sync.rs`,
+      Swift `Services/SyncService.swift`, `Views/Settings/DevicesView.swift`). Schema `scripts/pg_add_sync.sql` (run at start).
+      `guard.rs`: the one "may this person see this post" check for every new feature.
+- [ ] Section 1 — profiles · [ ] 2 — social · [ ] 3 — downloads · [ ] 5 — player · [ ] 6 — looks · [ ] ladder + storage
+- Public wasm budget (gzip): 356,098 B before → 362,280 B after section 4 (+1.7%; plan cap +5% overall).
+
 ## 2026-12-17 — YouTube imports failing ("Requested format is not available")
 - [x] Cause: yt-dlp nightly (2026.12.14) needs Node >= 22 for the n-challenge; the Alpine 3.20 image has Node 20.15
       ("JS runtimes: node-20.15.1 (unsupported)"), so YouTube handed back storyboard images only.

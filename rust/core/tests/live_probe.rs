@@ -7,6 +7,10 @@ struct Mem(Mutex<Option<String>>);
 impl PlatformStore for Mem {
     fn load_token(&self) -> Option<String> { self.0.lock().unwrap().clone() }
     fn save_token(&self, t: Option<String>) { *self.0.lock().unwrap() = t; }
+    fn load_value(&self, _: String) -> Option<String> {
+        None
+    }
+    fn save_value(&self, _: String, _: Option<String>) {}
 }
 
 #[test]

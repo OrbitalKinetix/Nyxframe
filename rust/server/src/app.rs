@@ -102,8 +102,12 @@ impl App {
         }
     }
 
+    /// A new device session: a token with its own `sid`, recorded in
+    /// `user_sessions` so it shows in Settings > Devices and can be ended.
     pub fn issue_session(&self, user: &Value) -> String {
-        auth::issue_session(self.secret(), user, self.settings.api_token_ttl_seconds)
+        let sid = crate::sync::sessions::new_sid();
+        crate::sync::sessions::record_issue(self, uid(user), &sid);
+        auth::issue_session(self.secret(), user, self.settings.api_token_ttl_seconds, &sid)
     }
 
     /// Session reply headers: the token in the cookie too.
@@ -244,8 +248,9 @@ impl Req {
     }
 
     /// Verified session payload {id, username, display_name, exp}.
+    /// Revoked devices and tokens from before "sign out everywhere" are refused.
     pub fn session(&self) -> Option<Value> {
-        auth::verify_token(self.app.secret(), &self.token()?)
+        auth::verify_token(self.app.secret(), &self.token()?).filter(crate::sync::sessions::allowed)
     }
 
     pub(crate) fn session_id(&self) -> Option<i64> {
@@ -273,13 +278,19 @@ impl Req {
             return Err(Reply::err(403, user.s("ban_reason").unwrap_or_else(|| "Your account has been suspended.".into())));
         }
         self.app.touch_last_seen(id).await;
+        crate::sync::sessions::touch(self, id);
         Ok(user)
     }
 
     /// auth_optional(): the viewer's user id, if any (session or `?key=`).
     pub async fn viewer(&self) -> Option<i64> {
         if let Some(id) = self.session_id() {
+            // A suspended account reads like a visitor (cached 5 s).
+            if self.app.get_user_ban(id).await.is_none_or(|(_, banned)| banned) {
+                return None;
+            }
             self.app.touch_last_seen(id).await;
+            crate::sync::sessions::touch(self, id);
             return Some(id);
         }
         let id = self.app.resolve_api_key(&self.q("key")?).await?;

@@ -1,5 +1,13 @@
 # Nyxframe iOS / tvOS — to do
 
+## 2026-12-18 — account sync (section 4)
+- [x] `Services/SyncService.swift` (shared): forwards core sync events (`.nyxSyncChanged`), handoff, remote sign-out;
+      widgets reload on progress/queue; iPhone offline list synced with the account.
+- [x] iPhone: Settings > Devices & accounts (`DevicesView.swift`), "Continue on another device…" (`HandoffSheet`).
+- [x] Apple TV: handed-over videos play at the same second (`TVLinkTarget.play`).
+- [x] `KeychainTokenStore` implements `loadValue` / `saveValue` (saved accounts).
+- [ ] Device check: handoff phone → TV and TV → phone; switching accounts on iPhone.
+
 ## 2026-12-17 — upload tools (core `uploads.rs`, thin Swift)
 - [x] Upload form: Edit card (trim start/end for videos, turn for videos and pictures), "Keep camera info and
       location", storage line for the picked files, "Already posted" question (exact-copy check before sending).

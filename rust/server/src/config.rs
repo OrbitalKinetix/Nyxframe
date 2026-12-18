@@ -149,7 +149,7 @@ impl Settings {
             ai_training_examples_limit: env_i("GALLERY_AI_TRAINING_EXAMPLES_LIMIT", 300).clamp(0, 1000),
             telemetry_enabled: env_b("GALLERY_TELEMETRY_ENABLED", true),
             telemetry_retention_days: env_i("GALLERY_TELEMETRY_RETENTION_DAYS", 14).max(1),
-            deleted_media_retention_days: env_i("GALLERY_DELETED_MEDIA_RETENTION_DAYS", 10).max(1),
+            deleted_media_retention_days: env_i("GALLERY_DELETED_MEDIA_RETENTION_DAYS", 30).max(1),
             deleted_media_purge_enabled: env_b("GALLERY_ENABLE_DELETED_MEDIA_PURGE", true),
             cache_orphan_sweep_enabled: env_b("GALLERY_ENABLE_CACHE_ORPHAN_SWEEP", true),
             media_expiry_sweep_enabled: env_b("GALLERY_ENABLE_MEDIA_EXPIRY_SWEEP", true),

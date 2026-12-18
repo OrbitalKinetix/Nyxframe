@@ -57,6 +57,9 @@ mod select;
 mod settings;
 mod site;
 mod stream;
+mod sync;
+#[cfg(feature = "members")]
+mod devices;
 #[cfg(feature = "members")]
 mod studio;
 mod ui;
@@ -86,6 +89,7 @@ pub fn boot() {
     } else {
         // Pages swap in without reloads from here on (nav.rs).
         nav::start();
+        sync::start();
         wire();
     }
     // Marks the page as wired ("full" or "public" module): the end-to-end
@@ -106,6 +110,7 @@ fn wire() {
     party::start();
     passkey::start();
     browsex::start();
+    sync::wire();
 }
 
 /// After a soft navigation swapped in a new page (nav.rs).

@@ -105,6 +105,7 @@ pub async fn settings(req: Req) -> R<Reply> {
         ("channel-look", "Channel look"),
         ("account", "Account"),
         ("security", "Security"),
+        ("devices", "Devices & sync"),
         ("privacy", "Privacy"),
         ("alerts", "Notifications"),
         ("playback", "Playback"),
@@ -320,6 +321,20 @@ pub async fn settings(req: Req) -> R<Reply> {
                             }
                             p.dim data-passkey-missing hidden { "This browser can't make passkeys (it needs a secure connection and passkey support)." }
                         }
+                    }))
+                    (card("devices", "devices", "Devices & sync", "Where you're signed in, what each device keeps offline, and how they stay in step.", html! {
+                        div #devices data-devices {
+                            p.dim { "Loading your devices…" }
+                        }
+                        div.btn-row {
+                            button.btn #devices-others { "Sign out all other devices" }
+                            button.btn.danger #devices-all { "Sign out everywhere" }
+                        }
+                        h3.sub { "Offline videos on your devices" }
+                        div #device-downloads { p.dim { "Nothing saved for offline yet." } }
+                        h3.sub { "Player settings" }
+                        label.check { input type="checkbox" #player-own; " Use this device's own player settings (speed, captions, volume, keys) instead of the synced ones" }
+                        p.dim { "Progress, your queue, notes, hidden posts and settings update on every device the moment they change. When two devices disagree, the newest change wins and a finished video stays finished." }
                     }))
                     (card("security", "shield", "Two-factor sign-in", "Ask for a code from an authenticator app when you sign in.", html! {
                         div #totp data-enabled=(tobool(totp.get("enabled"))) {

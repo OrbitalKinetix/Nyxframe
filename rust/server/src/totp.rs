@@ -31,6 +31,17 @@ pub fn verify_code(secret: &str, code: &str, at: i64) -> bool {
     (-1..=1).any(|o| hotp(&key, counter + o) == digits)
 }
 
+/// The 30 s step the code matched (for one-time use), or None.
+pub fn matching_step(secret: &str, code: &str, at: i64) -> Option<i64> {
+    let digits: String = code.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() != DIGITS as usize {
+        return None;
+    }
+    let key = decode_secret(secret)?;
+    let counter = at.div_euclid(PERIOD);
+    (-1..=1).map(|o| counter + o).find(|c| hotp(&key, *c) == digits)
+}
+
 pub fn generate_secret() -> String {
     let raw: [u8; 20] = rand::random();
     base32::encode(ALPHABET, &raw)
@@ -56,5 +67,6 @@ mod tests {
         let secret = base32::encode(super::ALPHABET, b"12345678901234567890");
         assert!(super::verify_code(&secret, "287082", 59));
         assert!(!super::verify_code(&secret, "000000", 59));
+        assert_eq!(super::matching_step(&secret, "287082", 59), Some(1));
     }
 }

@@ -1,5 +1,11 @@
 # rust/core — to do
 
+## 2026-12-18 — account sync (section 4)
+- [x] `sync.rs`: sessions, revoke, sign out others/everywhere, handoff send/take, `report_downloads`, live stream
+      (`start_sync` / `stop_sync`, SSE parse, cursor catch-up), saved accounts via `PlatformStore.load_value/save_value`.
+- [x] `offline.rs`: `sync_with_account` (report + delete what another device asked).
+- [x] `X-Nyx-Client: ios|tvos` on every request (device labels).
+
 ## 2026-12-17 — upload tools for the apps (`uploads.rs`)
 - [x] `upload_quota`, `upload_quota_line`, `upload_jobs`, `retry_upload_job`, `upload_precheck` (SHA-256 of the
       file in Rust, files up to 2 GB), `upload_edits` (trim/turn checked; `nyxframe_forms::parse_clock`).

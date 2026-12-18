@@ -479,6 +479,34 @@ impl OfflineLibrary {
         })
         .await
     }
+
+    /// Tells the account which videos this device keeps (Settings > Devices
+    /// on any device) and deletes the ones another device asked to remove.
+    /// Returns how many were removed. Network trouble changes nothing.
+    pub async fn sync_with_account(self: Arc<Self>) -> u32 {
+        let me = self.clone();
+        crate::on_rt(async move {
+            let list: Vec<crate::sync::DownloadReport> = me
+                .index
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .items
+                .iter()
+                .filter(|i| i.state == OfflineState::Ready)
+                .map(|i| crate::sync::DownloadReport { media_id: i.media_id, quality: i.quality.clone(), bytes: i.bytes as i64 })
+                .collect();
+            let body = serde_json::json!({ "items": list });
+            let Ok(bytes) = me.core.exchange_json("PUT", "/api/me/downloads", &HashMap::new(), Some(body.to_string().into_bytes())).await else { return 0 };
+            let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            let mut n = 0;
+            for id in v["remove"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
+                me.remove(id);
+                n += 1;
+            }
+            n
+        })
+        .await
+    }
 }
 
 /// The offline quality choices, best last.
@@ -497,6 +525,10 @@ mod tests {
             None
         }
         fn save_token(&self, _token: Option<String>) {}
+        fn load_value(&self, _: String) -> Option<String> {
+            None
+        }
+        fn save_value(&self, _: String, _: Option<String>) {}
     }
 
     fn lib(dir: &Path) -> Arc<OfflineLibrary> {

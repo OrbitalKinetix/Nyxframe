@@ -198,9 +198,23 @@ struct RootView: View {
     private var colorScheme: ColorScheme? { .dark }
 
     private func updatePolling() {
-        if session.currentUser != nil {
+        if let user = session.currentUser {
             unreadCounts.startPolling()
+            // Live sync: other devices' changes, handoffs, remote sign-out.
+            NyxCoreBridge.shared.rememberAccount(userId: Int64(user.id), username: user.username, displayName: user.displayName ?? "")
+            SyncService.shared.onHandoff = { h in
+                QuickActionRouter.shared.open(url: URL(string: "nyxframe://media/\(h.mediaId)?t=\(Int(h.t))")!)
+            }
+            SyncService.shared.onSignedOut = { Task { await session.logout() } }
+            SyncService.shared.start()
+            Task { await OfflineStore.shared.syncWithAccount() }
+            Task {
+                if let h = try? await NyxCoreBridge.shared.handoffTake() {
+                    QuickActionRouter.shared.open(url: URL(string: "nyxframe://media/\(h.mediaId)?t=\(Int(h.t))")!)
+                }
+            }
         } else {
+            SyncService.shared.stop()
             unreadCounts.stopPolling()
             unreadCounts.reset()
         }

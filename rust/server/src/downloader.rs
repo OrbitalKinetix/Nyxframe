@@ -93,6 +93,13 @@ pub fn private_ip(ip: IpAddr) -> bool {
 
 /// Every address the host resolves to is public.
 async fn public_host(u: &reqwest::Url) -> Result<(), String> {
+    checked_addr(u).await.map(|_| ())
+}
+
+/// The public address a link's host resolved to (checked), so the request
+/// can be pinned to exactly that address: a second DNS answer pointing into
+/// the LAN (DNS rebinding) never gets used.
+async fn checked_addr(u: &reqwest::Url) -> Result<std::net::SocketAddr, String> {
     let host = u.host_str().ok_or("That link has no host.")?.trim_matches(['[', ']']).to_string();
     if host.eq_ignore_ascii_case("localhost") || host.ends_with(".local") || host.ends_with(".internal") || host.ends_with(".lan") {
         return Err("Links into this network aren't allowed.".into());
@@ -110,10 +117,10 @@ async fn public_host(u: &reqwest::Url) -> Result<(), String> {
     if addrs.is_empty() {
         return Err("That site's address doesn't exist.".into());
     }
-    if addrs.into_iter().any(private_ip) {
+    if addrs.iter().copied().any(private_ip) {
         return Err("Links into this network aren't allowed.".into());
     }
-    Ok(())
+    Ok(std::net::SocketAddr::new(addrs[0], port))
 }
 
 fn is_youtube(u: &reqwest::Url) -> bool {
@@ -293,8 +300,23 @@ fn client() -> reqwest::Client {
 async fn get_public(url: &str, range: Option<&str>) -> Result<reqwest::Response, String> {
     let mut u = reqwest::Url::parse(url).map_err(|_| "That isn't a link.".to_string())?;
     for _ in 0..6 {
-        public_host(&u).await?;
-        let mut rq = client().get(u.clone());
+        let addr = checked_addr(&u).await?;
+        // A domain name: pin the connection to the address just checked.
+        let domain = u.host_str().filter(|h| h.trim_matches(['[', ']']).parse::<IpAddr>().is_err()).map(str::to_string);
+        let pinned = match domain {
+            Some(d) => Some(
+                reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(Duration::from_secs(15))
+                    .read_timeout(Duration::from_secs(60))
+                    .user_agent("Mozilla/5.0 (X11; Linux x86_64) nyxframe-downloader")
+                    .resolve(&d, addr)
+                    .build()
+                    .map_err(|e| e.to_string())?,
+            ),
+            None => None,
+        };
+        let mut rq = pinned.unwrap_or_else(client).get(u.clone());
         if let Some(r) = range {
             rq = rq.header("Range", r);
         }

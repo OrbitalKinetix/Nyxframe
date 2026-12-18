@@ -1,5 +1,12 @@
 # rust/web — to do
 
+## 2026-12-18 — account sync (section 4)
+- [x] `sync.rs` (both modules): live stream (EventSource, backoff, `nyx-sync` window event, bell stands down while live),
+      handoff sheet, account switcher, phone sign-in (QR from `/api/auth/device/start` with `web: true`).
+- [x] `devices.rs` (members): Settings > Devices & sync (sessions, offline copies per device, own player settings flag).
+- [x] `playlists.rs`: Takeout subscriptions import.
+- [ ] Website offline library (section 3) reports to `/api/me/downloads` too.
+
 ## 2026-12-17 — guardrails, fMP4, folder drop, cast without a file
 - [x] `engine.rs`: `Plan::Init` / `set_init` / `push_cmaf` (fMP4 pass-through); test on the real fixture.
 - [x] `stream.rs` / `warm.rs`: fetch init segments.
