@@ -220,8 +220,9 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
      "7C5CFF", None),
     ("nyxframe-tvos", "Nyxframe TV", "Nyxframe's gallery and cinema player on Apple TV.",
      "Nyxframe for Apple TV: the whole gallery on the big screen, driven by the Siri Remote.\n\n\
-• A new look: Home's featured Marquee (the picture lit up in its own frame, turning through this week's picks), a liner-notes video page with big numbers and notes, and a soundtrack control room in Account\n\
-• Tonight: a Home whose picture follows whatever you move to, with premieres counting down and what's on air on Channels\n\
+• Prism, the new look: slanted panels across Home where the one you pick opens wide in full colour, creators in glowing rings that open into cards, a cut-corner card style with a cyan-to-magenta edge on focus, and one clean bar along the top\n\
+• Featured creators on Home, and Explore: Browse, Trending, Channels and Night Gallery in one place\n\
+• Tonight: a Home whose backdrop follows whatever you move to, with premieres counting down and what's on air on Channels\n\
 • The Atlas: browse every category and open it into its subcategories, with one-line filters for type, length, sort and 18+\n\
 • Watch moods (Quick bites to Feature night), The Chart (Trending with how each video moved since you last looked) and Your Shelf (continue watching, queue, notes, profiles)\n\
 • Search (including search by what a picture shows), with your library and profile\n\

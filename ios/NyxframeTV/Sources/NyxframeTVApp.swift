@@ -46,9 +46,29 @@ extension TVTab {
 }
 #endif
 
+extension TVTab {
+    /// Browse, Trending, Channels and Night Gallery share the Explore tab.
+    var isExplore: Bool { [.discover, .trending, .channels, .nightGallery].contains(self) }
+    /// The top bar's tag for this place (Explore's places share one).
+    var barTab: TVTab { isExplore ? .discover : self }
+}
+
 @MainActor
 final class TVTabRouter: ObservableObject {
-    @Published var selection: TVTab = .home
+    /// Where the app is: a tab, or one of Explore's places.
+    @Published var selection: TVTab = .home {
+        didSet { if selection.isExplore { explore = selection } }
+    }
+    /// The place Explore shows (kept when you leave the tab).
+    @Published private(set) var explore: TVTab = .discover
+
+    /// The top bar's binding: Explore's places all light the Explore tab,
+    /// and picking Explore goes back to the place last open there.
+    var bar: Binding<TVTab> {
+        Binding(get: { self.selection.barTab }, set: { new in
+            if new != self.selection.barTab { self.selection = new == .discover ? self.explore : new }
+        })
+    }
 }
 
 /// Something a link opened (Top Shelf, a party invite, "Open in app"),
@@ -99,10 +119,8 @@ struct TVRootView: View {
         Group {
             if session.isBootstrapping {
                 TVSplashView()
-            } else if #available(tvOS 18.0, *) {
-                sidebarTabs
             } else {
-                classicTabs
+                topBar
             }
         }
         // The remote's play/pause button toggles the soundtrack while
@@ -160,47 +178,20 @@ struct TVRootView: View {
         }
     }
 
-    /// tvOS 18+: a sidebar with sections, so every place (Night Gallery
-    /// too) has room without crowding a tab bar.
-    @available(tvOS 18.0, *)
-    private var sidebarTabs: some View {
-        TabView(selection: $tabs.selection) {
-            Tab("Home", systemImage: "house.fill", value: TVTab.home) { TVTabStack { TVHomeScreen() } }
-            Tab("Watch", systemImage: "play.rectangle.fill", value: TVTab.watch) { TVTabStack { TVWatchScreen() } }
-            Tab("Search", systemImage: "magnifyingglass", value: TVTab.search) { TVTabStack { SearchScreen() } }
-            TabSection("Explore") {
-                Tab("Browse", systemImage: "square.grid.2x2", value: TVTab.discover) { TVTabStack { DiscoverScreen() } }
-                Tab("Trending", systemImage: "chart.line.uptrend.xyaxis", value: TVTab.trending) { TVTabStack { TrendingScreen() } }
-                Tab("Channels", systemImage: "tv", value: TVTab.channels) { TVTabStack { ChannelsScreen() } }
-                Tab("Night Gallery", systemImage: "moon.stars.fill", value: TVTab.nightGallery) { TVTabStack { NightGalleryScreen(query: "") } }
-            }
-            TabSection("You") {
-                Tab("Library", systemImage: "rectangle.stack", value: TVTab.library) { TVTabStack { LibraryScreen() } }
-                Tab(inboxTitle, systemImage: "bell", value: TVTab.inbox) { TVTabStack { InboxScreen() } }
-                Tab(session.currentUser == nil ? "Sign In" : "Account", systemImage: "person.crop.circle", value: TVTab.account) { TVTabStack { AccountScreen() } }
-            }
-        }
-        .tabViewStyle(.sidebarAdaptable)
-    }
-
-    /// tvOS 17: the top tab bar.
-    private var classicTabs: some View {
-        TabView(selection: $tabs.selection) {
+    /// Prism (2026-12-20): one centred top bar on every tvOS version, seven
+    /// places, with Explore holding Browse, Trending, Channels and Night
+    /// Gallery behind its own slanted switch.
+    private var topBar: some View {
+        TabView(selection: tabs.bar) {
             TVTabStack { TVHomeScreen() }
                 .tabItem { Label("Home", systemImage: "house.fill") }
                 .tag(TVTab.home)
             TVTabStack { TVWatchScreen() }
                 .tabItem { Label("Watch", systemImage: "play.rectangle.fill") }
                 .tag(TVTab.watch)
-            TVTabStack { DiscoverScreen() }
-                .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
+            TVTabStack { TVExploreScreen() }
+                .tabItem { Label("Explore", systemImage: "sparkles") }
                 .tag(TVTab.discover)
-            TVTabStack { TrendingScreen() }
-                .tabItem { Label("Trending", systemImage: "chart.line.uptrend.xyaxis") }
-                .tag(TVTab.trending)
-            TVTabStack { ChannelsScreen() }
-                .tabItem { Label("Channels", systemImage: "tv") }
-                .tag(TVTab.channels)
             TVTabStack { SearchScreen() }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(TVTab.search)
@@ -211,7 +202,7 @@ struct TVRootView: View {
                 .tabItem { Label(inboxTitle, systemImage: "bell") }
                 .tag(TVTab.inbox)
             TVTabStack { AccountScreen() }
-                .tabItem { Label(session.currentUser == nil ? "Sign In" : "Account", systemImage: "person.crop.circle") }
+                .tabItem { Label(session.currentUser == nil ? "Sign In" : "My Page", systemImage: "person.crop.circle") }
                 .tag(TVTab.account)
         }
     }
@@ -304,13 +295,7 @@ struct TVSplashView: View {
 
     var body: some View {
         VStack(spacing: 36) {
-            HStack(spacing: 24) {
-                RoundedRectangle(cornerRadius: 28)
-                    .fill(TVTheme.accent)
-                    .frame(width: 120, height: 120)
-                    .overlay(Text("N").font(.system(size: 72, weight: .heavy)).foregroundStyle(.black.opacity(0.85)))
-                Text("Nyxframe").font(.system(size: 96, weight: .heavy))
-            }
+            TVWordmark(size: 110)
             ProgressView()
             if let title = music.currentTitle {
                 Label(title, systemImage: "music.note").foregroundStyle(.secondary)

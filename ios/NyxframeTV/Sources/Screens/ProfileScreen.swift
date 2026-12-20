@@ -42,18 +42,35 @@ struct ProfileScreen: View {
         let accent = Color(hex: user.profileColor ?? Appearance.defaultAccentHex)
         return ScrollView {
             VStack(alignment: .leading, spacing: 48) {
+                // Prism banner: their latest picture on a slant, grey but for
+                // a violet wash, so the ringed avatar in front reads first.
+                if let cover = viewModel.media.first(where: { $0.locked != true && $0.requiresAdultBlur != true })?.thumbUrl.flatMap(URL.init(string:)) {
+                    Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 260)
+                    .overlay {
+                        CachedAsyncImage(url: cover) { phase in
+                            if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
+                        }
+                        .saturation(0.35)
+                    }
+                    .overlay(LinearGradient(colors: [TVTheme.violet.opacity(0.35), TVTheme.skyTop.opacity(0.85)], startPoint: .topTrailing, endPoint: .bottomLeading))
+                    .clipShape(TVSlant(lean: 90))
+                    .overlay(TVSlant(lean: 90).stroke(accent.opacity(0.6), lineWidth: 2))
+                    .padding(.bottom, -170)
+                    .accessibilityHidden(true)
+                }
                 HStack(alignment: .center, spacing: 48) {
-                    TVAvatar(urlString: user.avatarUrl, name: user.displayName ?? user.username, size: 220)
-                        .overlay(Circle().stroke(accent, lineWidth: 6))
+                    TVRingAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 250, fill: 0.78, lit: true)
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 16) {
-                            Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 56, weight: .heavy))
+                            Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 60, weight: .black)).italic().foregroundStyle(TVTheme.cyan)
                             if user.discordVerifiedAt != nil {
                                 Image(systemName: "checkmark.seal.fill").foregroundStyle(accent).font(.title2)
                             }
                         }
                         Text("@\(user.username)" + (user.profileHeadline?.nilIfEmpty.map { " · \($0)" } ?? ""))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(TVTheme.mist)
                         HStack(spacing: 12) {
                             Circle().fill(user.isOnline == true ? Color.green : Color.gray).frame(width: 14, height: 14)
                             Text(user.isOnline == true ? "Online" : "Inactive").font(.caption).foregroundStyle(.secondary)
@@ -81,22 +98,26 @@ struct ProfileScreen: View {
                         } label: {
                             Label(user.followedByMe == true ? "Following" : "Follow", systemImage: user.followedByMe == true ? "checkmark" : "plus")
                         }
+                        .tvChip(selected: user.followedByMe == true, prominent: true)
                         Button {
                             Task { await viewModel.sendFriendRequest() }
                         } label: {
                             Label(friendLabel(user.friendStatus), systemImage: "person.2")
                         }
+                        .tvChip()
                         .disabled(["friends", "pending_out", "self"].contains(user.friendStatus ?? ""))
                         Button {
                             navigator.push(.directMessages(userId: user.id, name: user.displayName ?? user.username))
                         } label: {
                             Label("Message", systemImage: "message")
                         }
+                        .tvChip()
                         Button(role: .destructive) {
                             confirmingBlock = true
                         } label: {
                             Label("Mute or Block", systemImage: "hand.raised")
                         }
+                        .tvChip()
                     }
                     .focusSection()
                 }
@@ -106,8 +127,7 @@ struct ProfileScreen: View {
                 } else {
                     VStack(alignment: .leading, spacing: 20) {
                         HStack {
-                            Text("Posts").font(.title3.bold())
-                            Spacer()
+                            TVSectionHeader(title: "Posts")
                             let stills = viewModel.media.filter { !$0.isVideo && $0.locked != true }
                             if !stills.isEmpty {
                                 Button {
@@ -115,6 +135,7 @@ struct ProfileScreen: View {
                                 } label: {
                                     Label("Slideshow", systemImage: "play.rectangle.on.rectangle")
                                 }
+                                .tvChip()
                             }
                         }
                         .focusSection()
@@ -124,7 +145,7 @@ struct ProfileScreen: View {
 
                 if !viewModel.collections.isEmpty {
                     VStack(alignment: .leading, spacing: 20) {
-                        Text("Collections").font(.title3.bold())
+                        TVSectionHeader(title: "Collections")
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 32) {
                                 ForEach(viewModel.collections) { collection in
@@ -140,7 +161,7 @@ struct ProfileScreen: View {
 
                 if !viewModel.friends.isEmpty {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Friends").font(.title3.bold())
+                        TVSectionHeader(title: "Friends")
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 24)], alignment: .leading, spacing: 16) {
                             ForEach(viewModel.friends) { friend in
                                 TVUserChip(username: friend.username, displayName: friend.displayName, avatarUrl: friend.avatarUrl)
@@ -206,6 +227,6 @@ struct TVCollectionCard: View {
             }
             .frame(width: width)
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVPrismCardStyle())
     }
 }

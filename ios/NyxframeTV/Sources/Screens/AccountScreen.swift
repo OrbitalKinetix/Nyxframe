@@ -17,6 +17,9 @@ struct AccountScreen: View {
                 PlaybackSettings()
                 AboutSection()
             }
+            // Prism: every plain button here is a slanted chip (cards keep
+            // their own style).
+            .tvChip()
             .padding(.horizontal, 80)
             .padding(.vertical, 40)
         }
@@ -165,7 +168,7 @@ private struct TVCodeSignIn: View {
                     .overlay(ProgressView())
             }
             VStack(alignment: .leading, spacing: 22) {
-                Text("SIGN IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+                Text("SIGN IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
                 Text("Use your phone").font(.system(size: 64, weight: .heavy))
                 Text("Scan the code with your phone's camera and confirm, or open the page below on any device where you're signed in to Nyxframe and enter the code.")
                     .foregroundStyle(TVTheme.mist)
@@ -244,12 +247,11 @@ private struct AccountSummary: View {
             ZStack {
                 Circle().fill(RadialGradient(colors: [TVTheme.violet.opacity(0.55), .clear], center: .center, startRadius: 40, endRadius: 170))
                     .frame(width: 300, height: 300)
-                TVAvatar(urlString: user.avatarUrl, name: user.displayName ?? user.username, size: 190)
-                    .overlay(Circle().strokeBorder(AngularGradient(colors: [TVTheme.ember, TVTheme.violet, TVTheme.cyan, TVTheme.ember], center: .center), lineWidth: 5))
+                TVRingAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 220, fill: 0.85, lit: true)
             }
             VStack(alignment: .leading, spacing: 14) {
-                Text("SIGNED IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
-                Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 64, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.6)
+                Text("SIGNED IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
+                Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 64, weight: .black)).italic().foregroundStyle(TVTheme.cyan).lineLimit(1).minimumScaleFactor(0.6)
                 Text("@\(user.username)").font(.system(size: 28, weight: .semibold, design: .monospaced)).foregroundStyle(TVTheme.mist)
                 if user.ageVerifiedAt == nil {
                     Label("Age not verified -- 18+ posts stay hidden. Verify on the website.", systemImage: "lock")
@@ -366,8 +368,8 @@ private struct TVMusicDeck: View {
             Spacer(minLength: 0)
         }
         .padding(36)
-        .background(TVTheme.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 36, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .background(TVTheme.panel.opacity(0.8), in: TVNotch(cut: 40))
+        .overlay(TVNotch(cut: 40).stroke(Color.white.opacity(0.1), lineWidth: 1))
         .focusSection()
     }
 
@@ -457,7 +459,7 @@ private struct TVMusicStations: View {
             .frame(width: 330, height: 180, alignment: .topLeading)
             .background(LinearGradient(colors: [tint.opacity(on ? 0.45 : 0.18), TVTheme.panel], startPoint: .topLeading, endPoint: .bottomTrailing))
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVPrismCardStyle())
     }
 }
 

@@ -18,7 +18,8 @@ struct TVCommunityCard: View {
                 }
                 .frame(width: 150, height: 150)
                 .background(blurple)
-                .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
+                .clipShape(Circle())
+                .overlay(Circle().stroke(TVPrism.aurora, lineWidth: 4))
                 VStack(alignment: .leading, spacing: 12) {
                     Text("OUR DISCORD SERVER").font(TVTheme.kicker).tracking(4).foregroundStyle(blurple)
                     Text(info.name).font(.system(size: 48, weight: .heavy)).lineLimit(2)
@@ -36,9 +37,9 @@ struct TVCommunityCard: View {
                 TVQRCodeView(text: info.inviteUrl, size: 230)
             }
             .padding(40)
-            .background(LinearGradient(colors: [blurple.opacity(0.35), TVTheme.base.opacity(0.6)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+            .background(LinearGradient(colors: [blurple.opacity(0.35), TVTheme.base.opacity(0.6)], startPoint: .leading, endPoint: .trailing), in: TVNotch(cut: 40))
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVPrismCardStyle())
         .task { info = await communityRefresh() }
         .accessibilityLabel("\(info.name). \(info.onlineLabel). Scan the code with your phone to join the Discord server.")
     }

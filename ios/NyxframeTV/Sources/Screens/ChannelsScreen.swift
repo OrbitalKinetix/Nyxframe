@@ -28,15 +28,19 @@ struct ChannelsScreen: View {
                                 Text("LIVE").font(.caption.weight(.heavy)).padding(.horizontal, 10).padding(.vertical, 4)
                                     .background(Color.red, in: RoundedRectangle(cornerRadius: 6)).foregroundStyle(.white).padding(14)
                             }
-                            Text(ch.title).font(.title3.weight(.bold))
-                            Text("Now: \(ch.current.title)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                            if let next = ch.next.first {
-                                Text("Next: \(next.title)").font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(ch.title.uppercased()).font(.title3.weight(.black)).tracking(2).foregroundStyle(TVTheme.cyan)
+                                Text("Now: \(ch.current.title)").font(.callout).lineLimit(1)
+                                if let next = ch.next.first {
+                                    Text("Next: \(next.title)").font(.caption).foregroundStyle(TVTheme.mist).lineLimit(1)
+                                }
                             }
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 18)
                         }
                         .frame(width: 520, alignment: .leading)
                     }
-                    .buttonStyle(.card)
+                    .buttonStyle(TVPrismCardStyle())
                 }
             }
             .padding(60)

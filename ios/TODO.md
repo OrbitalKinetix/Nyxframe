@@ -273,6 +273,13 @@ Swift stays the view layer; the work is in the Rust core.
 - [x] Screen tour: `NyxframeTVUITests/ScreenTourTests.swift` signs in with the `NYX_TV_UI_TOKEN` secret (Debug-only
       `NYX_UI_TOKEN` / `NYX_UI_TAB` launch hook in `NyxframeTVApp.swift`) and screenshots every tab, a post, the player
       and a channel; the `tvos-ui-check` artifact holds them (used for the redesign before/after).
-- [ ] Redesign every TV screen after the owner's ArtStation concept (slanted hero panels, ringed creator avatars,
-      centred top bar, angled focus card), in Nyxframe's own night palette.
+- [x] Prism redesign of every TV screen after the owner's ArtStation concept, in Nyxframe's own palette:
+      `Components/TVPrism.swift` (TVSlant / TVNotch shapes, TVPrismCardStyle replaces `.card`, TVPrismChipStyle via
+      `.tvChip()`, TVRingAvatar, TVMarquee, TVCreatorRow, TVWordmark), Home rebuilt (wordmark, slanted marquee, ringed
+      feature, featured creators), one top bar for every tvOS (7 places; Explore = Browse/Trending/Channels/Night Gallery
+      via `TVTabRouter.explore`), Profile banner + ring, restyled Post, Inbox, Library, Trending, Search, Account.
+      Picks come from the core (`rust/core/src/tv_prism.rs`: tonight_marquee, featured_creators, compact_count).
+- [ ] Prism: check the after screenshots from `tvos-ui-check` (Home marquee widths, creator tile focus, Explore switch);
+      tune spacing from them.
+- [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 

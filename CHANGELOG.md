@@ -16,6 +16,8 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- [tvOS] Featured creators on Home: creators in glowing rings that open into a card with their best picture and numbers.
+- [tvOS] Explore: Browse, Trending, Channels and Night Gallery together under one tab.
 - Comment shower: in full screen, the post's comments (and the ones from YouTube) drift across the video, see-through; a comment that names a moment ("2:14") flies by at that moment. Switch it off in the player's settings menu.
 - [tvOS] Comment shower over the video in the player (Account > Playback to switch it off).
 - [tvOS] The YouTube comments of a video, under its own comments.
@@ -148,6 +150,8 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- [tvOS] Prism, a new look for every screen: Home opens with slanted panels where the one you pick spreads out in full colour, cards get a cut corner and a cyan-to-magenta edge when picked, buttons are slanted chips, and creators sit in glowing rings.
+- [tvOS] One bar along the top on every Apple TV (no more side bar), with seven places: Home, Watch, Explore, Search, Library, Inbox and My Page.
 - Your online status and last-seen time are now private: only friends see them, and only if you turn on presence (Settings > Social).
 - Deleted posts stay in Studio's Trash for 30 days (was 10) so you can restore them.
 - When two devices disagree about where you are in a video, the newest change wins, and a video you finished stays finished even if an offline device reports an older spot later.

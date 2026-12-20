@@ -1,25 +1,27 @@
 import SwiftUI
 
-/// Home on Apple TV, redesigned as "Tonight" (2026-12-08). The top of the
-/// screen is a spotlight that follows focus: move along any row and the
-/// backdrop, title and details become that post's, so the whole screen
-/// previews what you're about to pick. Above the rows, a line written for
-/// the time of day and what's waiting (from the Rust core), then premieres
-/// counting down and what's on air on Nyx Channels right now, then the
-/// shelves -- continue watching, your queue, pinned searches, trending...
+/// Home on Apple TV -- "Prism" (2026-12-20, after "Tonight"). The wordmark
+/// and tonight's line at the top, then a marquee of slanted panels: the one
+/// in focus opens wide in full colour, the rest wait narrow and grey. Under
+/// it the picked post's creator in a ring, its title and actions; then the
+/// featured creators (ringed avatars that open into cards), premieres, what's
+/// on air, and the shelves. The backdrop follows focus anywhere on the page.
+/// Which panels and creators show is the Rust core's call (`tv_prism.rs`).
 struct TVHomeScreen: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
     @EnvironmentObject private var tabs: TVTabRouter
-    @State private var hero: MediaItem?
     @State private var shelves: [TVHomeShelf] = []
+    @State private var marquee: [MarqueePanel] = []
+    @State private var creators: [FeaturedCreator] = []
+    @State private var picked = 0
     @State private var premieres: [TonightPremiere] = []
     @State private var onAir: [ChannelNow] = []
     @State private var loaded = false
     @State private var errorMessage: String?
     @State private var joiningParty = false
-    /// What focus is on (set at once), and what the spotlight shows (a
-    /// beat later, so sweeping along a row doesn't load every backdrop).
+    /// What focus is on in the shelves (set at once), and what the backdrop
+    /// shows (a beat later, so sweeping along a row doesn't load every one).
     @State private var focused: MediaItem?
     @State private var shown: MediaItem?
     @State private var tuned: ChannelsScreen.Tuned?
@@ -29,11 +31,16 @@ struct TVHomeScreen: View {
         ZStack(alignment: .top) {
             backdrop
             ScrollView {
-                VStack(alignment: .leading, spacing: 46) {
-                    spotlight
+                VStack(alignment: .leading, spacing: 50) {
+                    masthead
+                    if !marquee.isEmpty {
+                        TVMarquee(panels: marquee, selected: $picked) { open($0) }
+                        feature
+                    }
                     if let errorMessage, shelves.isEmpty {
                         TVMessageView(systemImage: "wifi.exclamationmark", title: "Couldn't load Nyxframe", message: errorMessage) { Task { await load() } }
                     }
+                    TVCreatorRow(title: "Featured creators", creators: creators) { navigator.push(.user($0.username)) }
                     if !premieres.isEmpty { premiereRow }
                     if !onAir.isEmpty { onAirRow }
                     ForEach(Array(shelves.enumerated()), id: \.element.key) { n, shelf in
@@ -55,10 +62,15 @@ struct TVHomeScreen: View {
             await load()
         }
         .task(id: focused?.id) {
-            // Settle before swapping the spotlight.
+            // Settle before swapping the backdrop.
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled, let focused else { return }
             withAnimation(.easeInOut(duration: 0.35)) { shown = focused }
+        }
+        .onChange(of: picked) { _, _ in
+            // Back on the marquee: the backdrop is the panel again.
+            focused = nil
+            withAnimation(.easeInOut(duration: 0.35)) { shown = nil }
         }
         .task {
             // Countdowns tick once a minute.
@@ -76,26 +88,32 @@ struct TVHomeScreen: View {
         }
     }
 
-    // MARK: Spotlight
+    // MARK: Top
 
-    private var spot: MediaItem? { shown ?? hero }
+    private var panel: MarqueePanel? { marquee.indices.contains(picked) ? marquee[picked] : marquee.first }
 
-    /// The spotlit post, full width behind the top of the screen.
+    private var backdropURL: URL? {
+        if let shown, shown.locked != true, shown.requiresAdultBlur != true { return shown.thumbUrl.flatMap(URL.init(string:)) }
+        return panel.flatMap { URL(string: $0.thumbUrl) }
+    }
+
+    /// The picked picture, blurred far back behind the top of the screen.
     private var backdrop: some View {
         ZStack {
-            if let url = spot?.thumbUrl.flatMap(URL.init(string:)), spot?.locked != true {
+            if let url = backdropURL {
                 CachedAsyncImage(url: url) { phase in
                     if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
                 }
                 .id(url)
+                .blur(radius: 40)
+                .opacity(0.55)
                 .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 760)
+        .frame(height: 900)
         .clipped()
-        .overlay(LinearGradient(colors: [TVTheme.skyTop.opacity(0.2), TVTheme.skyTop.opacity(0.75), TVTheme.skyTop], startPoint: .top, endPoint: .bottom))
-        .overlay(LinearGradient(colors: [TVTheme.skyTop.opacity(0.85), .clear], startPoint: .leading, endPoint: .center))
+        .overlay(LinearGradient(colors: [TVTheme.skyTop.opacity(0.35), TVTheme.skyTop.opacity(0.8), TVTheme.skyTop], startPoint: .top, endPoint: .bottom))
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
@@ -108,41 +126,50 @@ struct TVHomeScreen: View {
         return tonightLine(hour: hour, name: name, resumeCount: count("resume"), queueCount: count("queue"), premieresToday: today)
     }
 
-    private var spotlight: some View {
+    /// Wordmark left (level with the tab bar), tonight's line under it.
+    private var masthead: some View {
         let l = line
-        return VStack(alignment: .leading, spacing: 18) {
-            Text(l.title.uppercased()).font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
-            Text(l.subtitle).font(.title3).foregroundStyle(TVTheme.mist)
-            Spacer(minLength: 40)
-            if let item = spot {
-                Text(kicker(item).uppercased()).font(.caption.weight(.heavy)).tracking(3).foregroundStyle(TVTheme.cyan)
-                Text(item.title?.nilIfEmpty ?? "Untitled")
-                    .font(.system(size: 66, weight: .heavy))
-                    .lineLimit(2)
-                    .frame(maxWidth: 1300, alignment: .leading)
-                if let d = item.description?.nilIfEmpty {
-                    Text(d).font(.callout).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
-                }
-                HStack(spacing: 24) {
-                    Button { open(item, in: shelfOf(item)) } label: { Label(item.isVideo ? "Play" : "Open", systemImage: item.isVideo ? "play.fill" : "photo") }
-                    if let user = item.username {
-                        Button { navigator.push(.user(user)) } label: { Label(item.displayName ?? user, systemImage: "person.crop.circle") }
-                    }
-                    Button { joiningParty = true } label: { Label("Join a party", systemImage: "person.3.fill") }
-                    Button { tabs.selection = .channels } label: { Label("Channels", systemImage: "tv") }
-                }
-                .padding(.top, 8)
-                .focusSection()
-            } else {
-                Text("Nyxframe").font(.system(size: 66, weight: .heavy))
+        return VStack(alignment: .leading, spacing: 14) {
+            TVWordmark(size: 44)
+            HStack(spacing: 16) {
+                Text(l.title.uppercased()).font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
+                Text(l.subtitle).font(.callout).foregroundStyle(TVTheme.mist).lineLimit(1)
             }
         }
-        .frame(height: 640, alignment: .bottomLeading)
-        .padding(.top, 70)
+        .padding(.top, 54)
     }
 
-    private func kicker(_ item: MediaItem) -> String {
-        [item.categoryName, item.displayName ?? item.username, item.views.map { "\($0.compactString) views" }].compactMap { $0?.nilIfEmpty }.joined(separator: " · ")
+    /// The picked panel's creator in a ring, its title and actions.
+    @ViewBuilder
+    private var feature: some View {
+        if let p = panel {
+            HStack(alignment: .center, spacing: 34) {
+                TVRingAvatar(url: p.avatarUrl, name: p.creator, size: 132, fill: 0.72, lit: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(p.creator).font(.system(size: 30, weight: .heavy)).foregroundStyle(TVTheme.cyan).lineLimit(1)
+                    Text(p.title).font(.system(size: 58, weight: .black)).italic().lineLimit(1)
+                        .frame(maxWidth: 1350, alignment: .leading)
+                    if !p.kicker.isEmpty {
+                        Text(p.kicker.uppercased()).font(TVTheme.kicker).tracking(2).foregroundStyle(TVTheme.mist).lineLimit(1)
+                    }
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: p.id)
+            HStack(spacing: 26) {
+                Button { open(p) } label: { Label(p.isVideo ? "Watch" : "Open", systemImage: p.isVideo ? "play.fill" : "photo") }
+                    .tvChip(prominent: true)
+                if let user = p.username {
+                    Button { navigator.push(.user(user)) } label: { Label("Creator", systemImage: "person.crop.circle") }.tvChip()
+                }
+                Button { joiningParty = true } label: { Label("Join a party", systemImage: "person.3.fill") }.tvChip()
+                Button { tabs.selection = .channels } label: { Label("Channels", systemImage: "tv") }.tvChip()
+            }
+            .focusSection()
+        }
+    }
+
+    private func open(_ p: MarqueePanel) {
+        navigator.push(.media(id: Int(p.id), siblings: marquee.map { Int($0.id) }))
     }
 
     // MARK: Premieres + on air
@@ -171,7 +198,7 @@ struct TVHomeScreen: View {
                             }
                             .frame(width: 420, height: 236)
                         }
-                        .buttonStyle(.card)
+                        .buttonStyle(TVPrismCardStyle())
                     }
                 }
                 .padding(.vertical, 24)
@@ -206,7 +233,7 @@ struct TVHomeScreen: View {
                             }
                             .frame(width: 340)
                         }
-                        .buttonStyle(.card)
+                        .buttonStyle(TVPrismCardStyle())
                     }
                 }
                 .padding(.vertical, 24)
@@ -225,10 +252,6 @@ struct TVHomeScreen: View {
 
     // MARK: Data
 
-    private func shelfOf(_ item: MediaItem) -> [MediaItem] {
-        shelves.first { $0.media.contains { $0.id == item.id } }?.media ?? [item]
-    }
-
     private func open(_ item: MediaItem, in list: [MediaItem]) {
         navigator.openMedia(item, in: list)
     }
@@ -242,10 +265,13 @@ struct TVHomeScreen: View {
         do {
             let data = try await NyxCoreBridge.shared.tvHome()
             let bundle = try TVHomeBundle.decoder.decode(TVHomeBundle.self, from: data)
-            hero = bundle.hero ?? bundle.shelves.first?.media.first
+            let origin = LiveConfigService.shared.currentOrigin
             shelves = bundle.shelves
-            premieres = tonightPremieres(homeJson: data, baseUrl: LiveConfigService.shared.currentOrigin)
-            if let hero { await TVPlaybackPlans.shared.prefetch(hero) }
+            marquee = tonightMarquee(homeJson: data, baseUrl: origin, count: 5)
+            creators = featuredCreators(homeJson: data, baseUrl: origin, limit: 12)
+            picked = min(picked, max(0, marquee.count - 1))
+            premieres = tonightPremieres(homeJson: data, baseUrl: origin)
+            if let hero = bundle.hero { await TVPlaybackPlans.shared.prefetch(hero) }
         } catch {
             errorMessage = error.coreMessage
         }

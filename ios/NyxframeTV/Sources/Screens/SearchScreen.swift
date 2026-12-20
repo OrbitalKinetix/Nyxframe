@@ -36,14 +36,14 @@ struct SearchScreen: View {
                                             navigator.push(.user(user.username))
                                         } label: {
                                             VStack(spacing: 12) {
-                                                TVAvatar(urlString: user.avatarUrl, name: user.displayName ?? user.username, size: 110)
+                                                TVRingAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 130, fill: 0.7)
                                                 Text(user.displayName ?? user.username).font(.callout.bold()).lineLimit(1)
                                                 Text("@\(user.username)").font(.caption2).foregroundStyle(.secondary)
                                             }
                                             .frame(width: 220)
                                             .padding(.vertical, 16)
                                         }
-                                        .buttonStyle(.card)
+                                        .buttonStyle(TVPrismCardStyle())
                                     }
                                 }
                                 .padding(.vertical, 24)
@@ -98,13 +98,13 @@ struct SearchScreen: View {
 
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Text("Popular tags").font(.title3.bold())
+            TVSectionHeader(title: "Popular tags")
             if tags.isEmpty {
                 Text("Start typing to search the whole gallery.").foregroundStyle(.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 24)], alignment: .leading, spacing: 24) {
                     ForEach(tags, id: \.self) { tag in
-                        Button("#\(tag)") { query = tag }
+                        Button("#\(tag)") { query = tag }.tvChip()
                     }
                 }
                 .focusSection()

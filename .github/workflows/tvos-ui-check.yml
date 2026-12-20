@@ -11,6 +11,7 @@ on:
     paths:
       - 'ios/NyxframeTVUITests/**'
       - 'ios/NyxframeTV/**'
+      - 'ios/project.yml'
       - '.github/workflows/tvos-ui-check.yml'
 
 jobs:

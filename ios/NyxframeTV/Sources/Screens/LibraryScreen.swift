@@ -66,17 +66,18 @@ struct LibraryScreen: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("YOUR SHELF").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+            Text("YOUR SHELF").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
             Text("Library").font(.system(size: 52, weight: .heavy)).padding(.bottom, 12)
             ForEach(entries, id: \.section) { e in
                 Button { section = e.section } label: {
                     HStack(spacing: 16) {
+                        TVSlant(lean: 6).fill(section == e.section ? AnyShapeStyle(TVPrism.aurora) : AnyShapeStyle(Color.clear)).frame(width: 14, height: 36)
                         Image(systemName: e.symbol).frame(width: 36)
                         Text(e.title).font(.headline).lineLimit(1)
                         Spacer()
                         if e.needsSignIn, session.currentUser == nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
                     }
-                    .foregroundStyle(section == e.section ? TVTheme.ember : .primary)
+                    .foregroundStyle(section == e.section ? TVTheme.cyan : .primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
@@ -90,11 +91,12 @@ struct LibraryScreen: View {
                             Text(p.avatar.isEmpty ? String(p.name.prefix(1)).uppercased() : p.avatar)
                                 .font(.headline.weight(.heavy))
                                 .frame(width: 52, height: 52)
-                                .background(Color(hex: p.color), in: RoundedRectangle(cornerRadius: 12))
+                                .background(Color(hex: p.color), in: Circle())
+                                .overlay(Circle().stroke(p.current ? AnyShapeStyle(TVPrism.aurora) : AnyShapeStyle(Color.white.opacity(0.2)), lineWidth: 3))
                             Text(p.name).font(.callout).lineLimit(1)
                             if p.rating == "kids" { Text("Kids").font(.caption2.bold()).foregroundStyle(.secondary) } else if p.rating == "teen" { Text("Teen").font(.caption2.bold()).foregroundStyle(.secondary) }
                             Spacer()
-                            if p.current { Image(systemName: "checkmark").foregroundStyle(TVTheme.ember) }
+                            if p.current { Image(systemName: "checkmark").foregroundStyle(TVTheme.cyan) }
                         }
                     }
                     .buttonStyle(.plain)
@@ -184,7 +186,7 @@ struct LibraryScreen: View {
                         }
                         .padding(14)
                     }
-                    .buttonStyle(.card)
+                    .buttonStyle(TVPrismCardStyle())
                 }
             }
             .focusSection()

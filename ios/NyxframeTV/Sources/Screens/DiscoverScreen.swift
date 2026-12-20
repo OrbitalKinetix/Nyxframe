@@ -229,6 +229,7 @@ struct DiscoverScreen: View {
             .disabled(model.items.allSatisfy { $0.isVideo || $0.locked == true })
             NavigationLink(value: TVRoute.nightGallery(query: "")) { Image(systemName: "moon.stars").accessibilityLabel("Night Gallery") }
         }
+        .tvChip()
         .focusSection()
     }
 
@@ -306,7 +307,7 @@ struct DiscoverScreen: View {
                             }
                             .frame(width: 330, height: 186)
                         }
-                        .buttonStyle(.card)
+                        .buttonStyle(TVPrismCardStyle())
                     }
                 }
                 .padding(.vertical, 24)

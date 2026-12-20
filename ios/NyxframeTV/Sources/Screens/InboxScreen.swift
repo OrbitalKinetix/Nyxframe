@@ -70,6 +70,7 @@ private struct NotificationsList: View {
                 } label: {
                     Label("Mark all as read", systemImage: "checkmark.circle")
                 }
+                .tvChip()
             }
             if viewModel.isLoading && viewModel.items.isEmpty {
                 TVLoadingView()
@@ -85,18 +86,20 @@ private struct NotificationsList: View {
                     open(item)
                 } label: {
                     HStack(spacing: 24) {
-                        TVAvatar(urlString: item.actorAvatarUrl, name: item.actorDisplayName ?? item.actorUsername ?? "N", size: 64)
+                        TVRingAvatar(url: item.actorAvatarUrl, name: item.actorDisplayName ?? item.actorUsername ?? "N", size: 80, fill: item.readAt == nil ? 1 : 0.3)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(viewModel.text(for: item)).font(.callout.weight(item.readAt == nil ? .bold : .regular))
                             Text(DateFormatting.relative(item.createdAt)).font(.caption2).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         if item.readAt == nil {
-                            Circle().fill(TVTheme.accent).frame(width: 14, height: 14)
+                            Circle().fill(TVTheme.cyan).frame(width: 14, height: 14)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 22)
                 }
+                .buttonStyle(TVPrismCardStyle(cut: 20))
             }
         }
         .focusSection()
@@ -140,6 +143,7 @@ private struct ConversationsList: View {
                 } label: {
                     row(avatar: nil, name: name, preview: thread.lastMessage ?? "\(thread.members?.count ?? 0) members", when: thread.lastMessageAt, unread: 0, group: true)
                 }
+                .buttonStyle(TVPrismCardStyle(cut: 20))
             }
             ForEach(viewModel.directThreads) { thread in
                 let name = thread.displayName ?? thread.username ?? "Conversation"
@@ -148,6 +152,7 @@ private struct ConversationsList: View {
                 } label: {
                     row(avatar: thread.avatarUrl, name: name, preview: thread.lastMessage ?? "", when: thread.lastMessageAt, unread: thread.unreadCount ?? 0, group: false)
                 }
+                .buttonStyle(TVPrismCardStyle(cut: 20))
             }
         }
         .focusSection()
@@ -157,21 +162,23 @@ private struct ConversationsList: View {
     private func row(avatar: String?, name: String, preview: String, when: String?, unread: Int, group: Bool) -> some View {
         HStack(spacing: 24) {
             if group {
-                Image(systemName: "person.3.fill").font(.title3).frame(width: 64, height: 64).background(TVTheme.accent.opacity(0.3), in: Circle())
+                Image(systemName: "person.3.fill").font(.title3).frame(width: 80, height: 80).background(TVTheme.violet.opacity(0.35), in: Circle())
+                    .overlay(Circle().stroke(TVPrism.aurora, lineWidth: 3))
             } else {
-                TVAvatar(urlString: avatar, name: name, size: 64)
+                TVRingAvatar(url: avatar, name: name, size: 80, fill: unread > 0 ? 1 : 0.3)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.callout.bold())
+                Text(name).font(.callout.bold()).foregroundStyle(TVTheme.cyan)
                 Text(preview).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             if unread > 0 {
-                Text("\(unread)").font(.caption.bold()).padding(.horizontal, 12).padding(.vertical, 4).background(TVTheme.accent, in: Capsule())
+                Text("\(unread)").font(.caption.bold()).padding(.horizontal, 12).padding(.vertical, 4).foregroundStyle(.black).background(TVTheme.cyan, in: Capsule())
             }
             Text(DateFormatting.relative(when)).font(.caption2).foregroundStyle(.secondary)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 22)
     }
 }
 
@@ -198,6 +205,7 @@ private struct FriendRequestsList: View {
                         Button("Decline") { Task { await viewModel.respond(request, action: "decline") } }
                             .disabled(viewModel.busyId == request.id)
                     }
+                    .tvChip()
                     .focusSection()
                 }
             }
@@ -210,6 +218,7 @@ private struct FriendRequestsList: View {
                         Button("Cancel Request") { Task { await viewModel.respond(request, action: "cancel") } }
                             .disabled(viewModel.busyId == request.id)
                     }
+                    .tvChip()
                     .focusSection()
                 }
             }
@@ -315,6 +324,7 @@ private struct TVChatView: View {
                 } label: {
                     Label(isSending ? "Sending…" : "Send", systemImage: "paperplane.fill")
                 }
+                .tvChip(prominent: true)
                 .disabled(isSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .focusSection()

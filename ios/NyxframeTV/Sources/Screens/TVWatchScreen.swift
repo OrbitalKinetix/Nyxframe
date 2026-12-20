@@ -90,7 +90,7 @@ struct TVWatchScreen: View {
                                     Text(item.displayTitle).font(.caption.weight(.semibold)).lineLimit(1).padding(10)
                                 }
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(TVPrismCardStyle())
                             .onFocusChange { isFocused in if isFocused { focused = item } }
                         }
                     }
@@ -136,8 +136,7 @@ struct TVWatchScreen: View {
                         }
                         .padding(.horizontal, 6)
                     }
-                    .tint(m.key == moodKey ? TVTheme.accent : nil)
-                    .buttonStyle(.bordered)
+                    .tvChip(selected: m.key == moodKey)
                 }
             }
             .padding(.vertical, 10)

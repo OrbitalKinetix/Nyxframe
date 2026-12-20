@@ -49,7 +49,7 @@ struct TrendingScreen: View {
     private var header: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("THE CHART").font(TVTheme.kicker).tracking(5).foregroundStyle(TVTheme.ember)
+                Text("THE CHART").font(TVTheme.kicker).tracking(5).foregroundStyle(TVTheme.cyan)
                 Text("Trending").font(.system(size: 64, weight: .heavy))
                 TVNowPlayingBadge()
             }
@@ -86,13 +86,14 @@ struct TrendingScreen: View {
             HStack(spacing: 24) {
                 Text("\(rank)")
                     .font(.system(size: rank <= 3 ? 64 : 48, weight: .black, design: .rounded))
-                    .foregroundStyle(rank <= 3 ? TVTheme.ember : TVTheme.mist)
+                    .italic()
+                    .foregroundStyle(rank <= 3 ? TVTheme.cyan : TVTheme.mist)
                     .frame(width: 96, alignment: .trailing)
                 CachedAsyncImage(url: item.thumbUrl.flatMap(URL.init(string:))) { phase in
                     if case .success(let image) = phase, item.locked != true { image.resizable().scaledToFill() } else { TVTheme.panel }
                 }
                 .frame(width: 176, height: 99)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(TVSlant(lean: 18))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.title?.nilIfEmpty ?? "Untitled").font(.headline).lineLimit(1)
                     Text(item.displayName ?? item.username ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -109,7 +110,7 @@ struct TrendingScreen: View {
             .padding(.vertical, 6)
             .background { TVFocusProbe { focused = item } }
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVPrismCardStyle())
     }
 
     private func color(_ d: ChartDirection) -> Color {
@@ -130,7 +131,8 @@ struct TrendingScreen: View {
                 }
                 .frame(height: 400)
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .clipShape(TVSlant(lean: 70))
+                .overlay(TVSlant(lean: 70).stroke(TVPrism.aurora, lineWidth: 3))
                 .id(item.id)
                 .transition(.opacity)
                 Text(item.title?.nilIfEmpty ?? "Untitled").font(.title2.bold()).lineLimit(2)
@@ -164,19 +166,19 @@ struct TrendingScreen: View {
                     let e = leaders[i]
                     Button { navigator.push(.user(e.username)) } label: {
                         VStack(spacing: 12) {
-                            TVAvatar(urlString: e.userAvatarUrl, name: e.displayName ?? e.username, size: i == 0 ? 160 : 120)
+                            TVRingAvatar(url: e.userAvatarUrl, name: e.displayName ?? e.username, size: i == 0 ? 180 : 140, fill: [1, 0.7, 0.45][i])
                             Text(e.displayName ?? e.username).font(.headline).lineLimit(1)
                             Text("\(e.totalViews.compactString) views · \(e.totalLikes.compactString) likes").font(.caption2).foregroundStyle(.secondary)
                             Text("\(i + 1)")
                                 .font(.system(size: 54, weight: .black, design: .rounded))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: [150, 110, 80][i])
-                                .background(LinearGradient(colors: [TVTheme.violet, TVTheme.ember.opacity(0.7)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 14))
+                                .background(LinearGradient(colors: [TVTheme.cyan.opacity(0.8), TVTheme.violet, TVTheme.ember.opacity(0.7)], startPoint: .top, endPoint: .bottom), in: TVSlant(lean: 20))
                         }
                         .frame(width: 300)
                         .padding(16)
                     }
-                    .buttonStyle(.card)
+                    .buttonStyle(TVPrismCardStyle())
                 }
                 if leaders.count > 3 {
                     VStack(alignment: .leading, spacing: 14) {
@@ -190,7 +192,7 @@ struct TrendingScreen: View {
                                 .frame(width: 420, alignment: .leading)
                                 .padding(8)
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(TVPrismCardStyle())
                         }
                     }
                 }

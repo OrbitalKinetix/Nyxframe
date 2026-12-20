@@ -137,20 +137,25 @@ extension View {
     func tvScreenBackground() -> some View { modifier(TVScreenBackground()) }
 }
 
-/// An editorial section head: a neon index number, a big title, a hairline.
+/// A Prism section head: a slanted cyan tag with the index, the title in
+/// spaced capitals, and a hairline that fades out to the right.
 struct TVSectionHeader: View {
     var index: Int?
     let title: String
 
     var body: some View {
-        HStack(alignment: .center, spacing: 18) {
-            if let index {
-                Text(TVTheme.index(index))
-                    .font(TVTheme.kicker)
-                    .foregroundStyle(TVTheme.ember)
-            }
-            Text(title).font(.system(size: 38, weight: .heavy))
-            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1).frame(maxWidth: .infinity)
+        HStack(alignment: .center, spacing: 20) {
+            TVSlant(lean: 10)
+                .fill(TVPrism.aurora)
+                .frame(width: index == nil ? 34 : 64, height: 30)
+                .overlay {
+                    if let index {
+                        Text(TVTheme.index(index)).font(.system(size: 18, weight: .black, design: .monospaced)).foregroundStyle(.black.opacity(0.85))
+                    }
+                }
+            Text(title.uppercased()).font(.system(size: 30, weight: .heavy)).tracking(5).lineLimit(1)
+            LinearGradient(colors: [TVTheme.cyan.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(height: 2).frame(maxWidth: .infinity)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -200,40 +205,46 @@ struct TVMediaCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                // A 16:9 frame the thumbnail fills and is cropped to, so an
-                // image of any shape can never push the card out of its
-                // column or spill over its neighbours.
-                Color.clear
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { TVMediaThumbnail(item: item) }
-                    .overlay(alignment: .bottomLeading) {
-                        if let progress, progress > 0 {
-                            GeometryReader { g in
-                                Rectangle().fill(TVTheme.ember).frame(width: g.size.width * min(1, progress), height: 6)
-                                    .frame(maxHeight: .infinity, alignment: .bottom)
-                            }
-                        }
-                    }
-                    .clipped()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title?.nilIfEmpty ?? "Untitled")
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                    Text(item.displayName ?? item.username ?? "Nyxframe")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: width)
-            .modifier(TVFocusGlow())
-            .background { if let onFocus { TVFocusProbe(onFocus: onFocus) } }
+            // Prism card: a 16:9 picture (cropped, so no image can push the
+            // card out of its column) with the title on a dark fade at the
+            // bottom and the cut corner top right.
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay { TVMediaThumbnail(item: item) }
+                .overlay(alignment: .bottomLeading) { TVCardCaption(title: item.title?.nilIfEmpty ?? "Untitled", subtitle: item.displayName ?? item.username ?? "Nyxframe", progress: progress) }
+                .clipped()
+                .frame(width: width)
+                .background { if let onFocus { TVFocusProbe(onFocus: onFocus) } }
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVPrismCardStyle())
+    }
+}
+
+/// The title block on a Prism card: a fade, the title, who made it, and the
+/// watched bar along the bottom in the aurora colours.
+struct TVCardCaption: View {
+    let title: String
+    let subtitle: String
+    var progress: Double? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.callout.weight(.bold)).lineLimit(1)
+            Text(subtitle.uppercased()).font(.caption2.weight(.semibold)).tracking(1.5).foregroundStyle(TVTheme.cyan.opacity(0.9)).lineLimit(1)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 34)
+        .padding(.bottom, progress.map { $0 > 0 } == true ? 20 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [.clear, TVTheme.skyTop.opacity(0.92)], startPoint: .top, endPoint: .bottom))
+        .overlay(alignment: .bottomLeading) {
+            if let progress, progress > 0 {
+                GeometryReader { g in
+                    Rectangle().fill(TVPrism.aurora).frame(width: g.size.width * min(1, progress), height: 6)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+        }
     }
 }
 
@@ -254,8 +265,8 @@ struct TVFocusGlow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(TVTheme.ember.opacity(focused ? 0.8 : 0), lineWidth: 3))
-            .shadow(color: TVTheme.ember.opacity(focused ? 0.45 : 0), radius: focused ? 24 : 0)
+            .overlay(TVNotch().stroke(TVPrism.aurora, lineWidth: 4).opacity(focused ? 1 : 0))
+            .shadow(color: TVTheme.cyan.opacity(focused ? 0.3 : 0), radius: focused ? 24 : 0)
     }
 }
 
@@ -402,14 +413,17 @@ struct TVUserChip: View {
     var body: some View {
         NavigationLink(value: TVRoute.user(username)) {
             HStack(spacing: 20) {
-                TVAvatar(urlString: avatarUrl, name: displayName ?? username, size: 64)
+                TVRingAvatar(url: avatarUrl, name: displayName ?? username, size: 86, fill: 0.7)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(displayName ?? username).font(.headline)
-                    Text(subtitle ?? "@\(username)").font(.caption).foregroundStyle(.secondary)
+                    Text(displayName ?? username).font(.headline).foregroundStyle(TVTheme.cyan)
+                    Text(subtitle ?? "@\(username)").font(.caption).foregroundStyle(TVTheme.mist)
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 18)
         }
+        .buttonStyle(TVPrismCardStyle(cut: 20))
     }
 }
 
@@ -438,7 +452,7 @@ struct TVMessageView: View {
             Text(title).font(.title3.bold())
             if let message { Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center) }
             if let retry {
-                Button("Try Again", action: retry)
+                Button("Try Again", action: retry).tvChip(prominent: true)
             }
         }
         .frame(maxWidth: 900, minHeight: 400)
@@ -453,10 +467,10 @@ struct TVSignInPrompt: View {
 
     var body: some View {
         VStack(spacing: 28) {
-            Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 72)).foregroundStyle(TVTheme.accent)
+            Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 72)).foregroundStyle(TVTheme.cyan)
             Text("Sign in to Nyxframe").font(.title2.bold())
             Text(reason).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button("Go to Sign In") { tabs.selection = .account }
+            Button("Go to Sign In") { tabs.selection = .account }.tvChip(prominent: true)
         }
         .frame(maxWidth: 900, minHeight: 500)
         .frame(maxWidth: .infinity)
@@ -471,13 +485,8 @@ struct TVPill: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.callout.weight(isSelected ? .bold : .regular))
-                .padding(.horizontal, 8)
-        }
-        .tint(isSelected ? TVTheme.accent : nil)
-        .buttonStyle(.bordered)
+        Button(action: action) { Text(title) }
+            .tvChip(selected: isSelected)
     }
 }
 
@@ -505,29 +514,20 @@ struct TVFeedCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                Color.clear
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay {
-                        CachedAsyncImage(url: item.posterURL ?? item.thumbUrl.flatMap(URL.init(string:))) { phase in
-                            switch phase {
-                            case .success(let image): image.resizable().scaledToFill()
-                            default: Color.white.opacity(0.06)
-                            }
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    CachedAsyncImage(url: item.posterURL ?? item.thumbUrl.flatMap(URL.init(string:))) { phase in
+                        switch phase {
+                        case .success(let image): image.resizable().scaledToFill()
+                        default: Color.white.opacity(0.06)
                         }
                     }
-                    .clipped()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.displayTitle).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(item.creator).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: width)
-            .modifier(TVFocusGlow())
+                .overlay(alignment: .bottomLeading) { TVCardCaption(title: item.displayTitle, subtitle: item.creator) }
+                .clipped()
+                .frame(width: width)
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVPrismCardStyle())
     }
 }

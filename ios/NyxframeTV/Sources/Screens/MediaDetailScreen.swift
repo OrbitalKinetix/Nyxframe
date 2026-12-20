@@ -144,7 +144,7 @@ private struct MediaDetailContent: View {
     @ViewBuilder
     private func stage(_ media: MediaItem) -> some View {
         if media.locked == true {
-            RoundedRectangle(cornerRadius: 28)
+            TVNotch(cut: 40)
                 .fill(Color.white.opacity(0.06))
                 .overlay(
                     VStack(spacing: 16) {
@@ -175,12 +175,13 @@ private struct MediaDetailContent: View {
                     HStack(spacing: 14) {
                         Image(systemName: media.isVideo ? "play.fill" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(.black)
                             .frame(width: 74, height: 74)
-                            .background(TVTheme.accent, in: Circle())
+                            .background(TVTheme.cyan, in: Circle())
                         if let p = media.watchProgress, p > 0.02, p < 0.97 {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("RESUME").font(TVTheme.kicker).tracking(3)
-                                ProgressView(value: p).tint(TVTheme.ember).frame(width: 260)
+                                ProgressView(value: p).tint(TVTheme.cyan).frame(width: 260)
                             }
                         } else {
                             Text(media.isVideo ? "PLAY" : "VIEW").font(TVTheme.kicker).tracking(3)
@@ -190,7 +191,7 @@ private struct MediaDetailContent: View {
                     .padding(28)
                 }
             }
-            .buttonStyle(.card)
+            .buttonStyle(TVPrismCardStyle())
             .accessibilityLabel(media.isVideo ? "Play video" : "View full screen")
         }
     }
@@ -199,14 +200,15 @@ private struct MediaDetailContent: View {
     private func header(_ media: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 12) {
-                if let c = media.categoryName { Text(c.uppercased()).foregroundStyle(TVTheme.ember) }
+                if let c = media.categoryName { Text(c.uppercased()).foregroundStyle(TVTheme.cyan) }
                 if let when = media.createdAt { Text("·  \(DateFormatting.relative(when).uppercased())").foregroundStyle(TVTheme.mist) }
             }
             .font(TVTheme.kicker)
             .tracking(3)
             .lineLimit(1)
             Text(media.title?.nilIfEmpty ?? "Untitled")
-                .font(.system(size: 52, weight: .heavy))
+                .font(.system(size: 54, weight: .black))
+                .italic()
                 .lineLimit(4)
                 .minimumScaleFactor(0.65)
                 .fixedSize(horizontal: false, vertical: true)
@@ -245,8 +247,7 @@ private struct MediaDetailContent: View {
                     }
                 }
             }
-            .labelStyle(.titleAndIcon)
-            .lineLimit(1)
+            .tvChip()
             .fixedSize()
             if let partyError {
                 Text(partyError).font(.caption).foregroundStyle(.orange)
@@ -265,7 +266,7 @@ private struct MediaDetailContent: View {
                 } label: {
                     Label("Save on my iPhone", systemImage: "iphone.and.arrow.forward")
                 }
-                .labelStyle(.titleAndIcon)
+                .tvChip()
                 .fixedSize()
                 if let phoneNote {
                     Text(phoneNote).font(.caption).foregroundStyle(.secondary)
@@ -280,7 +281,7 @@ private struct MediaDetailContent: View {
                         Button { onNavigate(nextId) } label: { Label("Next", systemImage: "chevron.right") }
                     }
                 }
-                .font(.callout)
+                .tvChip()
                 .fixedSize()
             }
         }
@@ -299,8 +300,8 @@ private struct MediaDetailContent: View {
         }
         .padding(.vertical, 26)
         .padding(.horizontal, 40)
-        .background(TVTheme.panel.opacity(0.75), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .background(TVTheme.panel.opacity(0.75), in: TVNotch(cut: 40))
+        .overlay(TVNotch(cut: 40).stroke(Color.white.opacity(0.1), lineWidth: 1))
     }
 
     private func figure(_ value: String, _ label: String) -> some View {
@@ -319,7 +320,7 @@ private struct MediaDetailContent: View {
         let tags = Array((media.tags ?? []).prefix(10))
         if own != nil || yt != nil || !folders.isEmpty || !tags.isEmpty || media.sourceUrl?.nilIfEmpty != nil {
             VStack(alignment: .leading, spacing: 20) {
-                Text("NOTES").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.ember)
+                TVSectionHeader(title: "Notes")
                 if let text = own ?? yt {
                     if yt != nil {
                         Label("From the YouTube video", systemImage: "play.rectangle").font(.caption.weight(.semibold)).foregroundStyle(TVTheme.mist)
