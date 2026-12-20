@@ -47,6 +47,9 @@ jobs:
         id: test
         working-directory: ios
         continue-on-error: true
+        env:
+          # A preview-account session so the tour sees signed-in screens.
+          TEST_RUNNER_NYX_UI_TOKEN: ${{ secrets.NYX_TV_UI_TOKEN }}
         run: |
           set -o pipefail
           SIM=$(xcrun simctl list devices available | grep -oE 'Apple TV( 4K)?( \([^)]*\))?' | head -1)

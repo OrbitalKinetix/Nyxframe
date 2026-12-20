@@ -34,6 +34,18 @@ enum TVTab: Hashable {
     case home, watch, channels, discover, trending, search, nightGallery, library, inbox, account
 }
 
+#if DEBUG
+extension TVTab {
+    /// The UI checks' names for the tabs.
+    init?(uiName: String) {
+        let all: [String: TVTab] = ["home": .home, "watch": .watch, "channels": .channels, "discover": .discover, "trending": .trending,
+                                    "search": .search, "nightGallery": .nightGallery, "library": .library, "inbox": .inbox, "account": .account]
+        guard let t = all[uiName] else { return nil }
+        self = t
+    }
+}
+#endif
+
 @MainActor
 final class TVTabRouter: ObservableObject {
     @Published var selection: TVTab = .home
@@ -99,6 +111,14 @@ struct TVRootView: View {
         .onPlayPauseCommand { music.toggle() }
         .tint(Color(hex: session.currentUser?.userSettings?.accentColor ?? Appearance.defaultAccentHex))
         .task {
+            #if DEBUG
+            // Simulator UI checks (.github/workflows/tvos-ui-check.yml): a
+            // session and the tab to open come in the launch environment.
+            // Debug builds only; release builds never read these.
+            let env = ProcessInfo.processInfo.environment
+            if let token = env["NYX_UI_TOKEN"], !token.isEmpty { GalleryAPIClient.shared.authToken = token }
+            if let tab = env["NYX_UI_TAB"].flatMap(TVTab.init(uiName:)) { tabs.selection = tab }
+            #endif
             music.start()
             await session.bootstrap()
             updatePolling()

@@ -270,4 +270,9 @@ Swift stays the view layer; the work is in the Rust core.
 - [x] Comment shower over the TV player (core `CommentShower`, Account > Playback switch).
 - [x] Telemetry: app diagnostics now carry `client` (ios / tvos) from X-Nyx-Client, so TV reports can be told apart.
 - [ ] TV has no crash reporting of its own (no MetricKit); add MXDiagnostic upload so crashes reach the server.
+- [x] Screen tour: `NyxframeTVUITests/ScreenTourTests.swift` signs in with the `NYX_TV_UI_TOKEN` secret (Debug-only
+      `NYX_UI_TOKEN` / `NYX_UI_TAB` launch hook in `NyxframeTVApp.swift`) and screenshots every tab, a post, the player
+      and a channel; the `tvos-ui-check` artifact holds them (used for the redesign before/after).
+- [ ] Redesign every TV screen after the owner's ArtStation concept (slanted hero panels, ringed creator avatars,
+      centred top bar, angled focus card), in Nyxframe's own night palette.
 
