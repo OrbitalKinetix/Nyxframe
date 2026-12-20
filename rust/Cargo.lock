@@ -2463,6 +2463,7 @@ dependencies = [
  "brotli",
  "bytes",
  "chrono",
+ "crc32fast",
  "deadpool-postgres",
  "flate2",
  "futures-util",

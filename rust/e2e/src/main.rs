@@ -17,7 +17,10 @@
 //! # optional: NYX_E2E_USER / NYX_E2E_PASS (an account without 2FA),
 //! #           NYX_E2E_VIDEO (a public video id), CHROME (browser binary),
 //! #           NYX_E2E_ONLY=http (skip the browser checks)
+//! #           NYX_E2E_SHOTS=<folder> (screenshots of each look instead of checks)
 //! ```
+
+mod shots;
 
 use chromiumoxide::Page;
 use chromiumoxide::browser::{Browser, BrowserConfig};
@@ -50,6 +53,21 @@ async fn main() {
     let mut ctx = Ctx { base, http, video: env("NYX_E2E_VIDEO").and_then(|v| v.parse().ok()), user: env("NYX_E2E_USER").zip(env("NYX_E2E_PASS")) };
     if ctx.video.is_none() {
         ctx.video = first_public_video(&ctx).await;
+    }
+    // Screenshot mode: pictures of each look, then stop (no checks).
+    if let Some(dir) = env("NYX_E2E_SHOTS") {
+        let (browser, handler) = launch().await.unwrap_or_else(|e| {
+            eprintln!("launch Chromium: {e}");
+            std::process::exit(2);
+        });
+        let (files, problems) = shots::run(&browser, &ctx, std::path::Path::new(&dir)).await;
+        drop(browser);
+        handler.abort();
+        println!("{} screenshots in {dir}", files.len());
+        for p in &problems {
+            println!("  problem: {p}");
+        }
+        std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     let mut results: Vec<(&str, Check)> = Vec::new();
     let t0 = Instant::now();

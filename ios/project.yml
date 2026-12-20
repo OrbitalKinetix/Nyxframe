@@ -197,8 +197,28 @@ targets:
           - NyxframeTV
       runAction:
         config: Debug
+      testAction:
+        config: Debug
+        targets:
+          - NyxframeTVUITests
       archiveAction:
         config: Release
+
+  # Siri Remote UI checks in the tvOS simulator (.github/workflows/tvos-ui-check.yml).
+  NyxframeTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: NyxframeTVUITests
+    dependencies:
+      - target: NyxframeTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.imagegallery.tvos.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: NyxframeTV
+        TARGETED_DEVICE_FAMILY: "3"
 
   # Top Shelf extension: shows the snapshot the app's Rust core writes into
   # the App Group (rust/core/src/tv.rs `refreshTopShelf`). Reads a JSON file

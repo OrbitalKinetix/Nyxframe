@@ -262,7 +262,16 @@ final class VideoPlayerController: ObservableObject {
               abs(lastKnownTime - lastServerSave) >= 1 else { return }
         lastServerSave = lastKnownTime
         let (id, position, duration) = (mediaId, lastKnownTime, lastKnownDuration)
-        Task { try? await NyxCoreBridge.shared.saveProgress(id: Int64(id), positionSeconds: position, durationSeconds: duration) }
+        Task {
+            do {
+                try await NyxCoreBridge.shared.saveProgress(id: Int64(id), positionSeconds: position, durationSeconds: duration)
+            } catch {
+                #if os(iOS)
+                // Offline: kept and sent once the server is reachable.
+                await OfflineStore.shared.recordProgress(Int64(id), position: position, duration: duration)
+                #endif
+            }
+        }
     }
 
     private func startPlayback(autoplay: Bool) {
@@ -404,6 +413,10 @@ final class VideoPlayerController: ObservableObject {
     private func attachPlayer(headers: [String: String], autoplay: Bool) {
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
+        // Low Power Mode: 720p at most (the web player's low-power setting).
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            item.preferredMaximumResolution = CGSize(width: 1280, height: 720)
+        }
         // The same reasoning as the web player's raised hls.js
         // `maxBufferLength`: a cold rendition is often being encoded
         // barely ahead of playback, so the default (AVPlayer picks its

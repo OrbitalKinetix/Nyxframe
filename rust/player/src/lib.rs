@@ -34,6 +34,7 @@ pub mod music;
 pub mod party;
 pub mod policy;
 pub mod scenes;
+pub mod shower;
 pub mod text;
 pub mod transmux;
 pub mod ts;

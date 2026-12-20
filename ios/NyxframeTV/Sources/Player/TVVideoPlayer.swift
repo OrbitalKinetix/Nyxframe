@@ -146,6 +146,11 @@ private struct TVPlayerSession: View {
     @StateObject private var clock = TVPlaybackClock()
     @State private var upNext: UpNext?
     @State private var countdown: Int?
+    /// "Still watching?" instead of a countdown (after several autoplays in a row).
+    @State private var askingStillWatching = false
+    /// Comment shower (schedule: the Rust core's `CommentShower`).
+    @State private var shower: CommentShower?
+    @State private var flights: [TVShowerFlight] = []
     @State private var partyController: WatchPartyController?
     /// Skips, smart speed, even volume (decisions: rust/core watching.rs).
     @State private var watch: WatchSession?
@@ -167,12 +172,16 @@ private struct TVPlayerSession: View {
                 // The see-through Nyxframe mark, top centre (as on the site and
                 // iPhone), inside the TV's safe area.
                 NyxPlayerMark(scale: 1.8)
+                if !flights.isEmpty { TVCommentShowerLayer(flights: flights) }
                 TVPlayerErrorOverlay(controller: controller)
                 if let partyController {
                     TVPartyOverlay(party: partyController)
                 }
-                if let countdown, let upNext {
-                    TVUpNextCard(next: upNext, seconds: countdown, play: { playNext() }, cancel: { self.countdown = nil })
+                if let upNext, countdown != nil || askingStillWatching {
+                    TVUpNextCard(next: upNext, seconds: askingStillWatching ? nil : countdown, play: { playNext(automatically: false) }, cancel: {
+                        self.countdown = nil
+                        self.askingStillWatching = false
+                    })
                 }
             } else if TVVideoURLs.playback(media, quality: quality) == nil {
                 TVMessageView(systemImage: "film", title: "This video can't be played", message: "Its stream address is missing.")
@@ -196,15 +205,15 @@ private struct TVPlayerSession: View {
             if let controller, TVPictureInPicture.shared.owns(controller) { dismiss() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nyxframeVideoReachedEnd)) { note in
-            guard (note.userInfo?["mediaId"] as? Int) == media.id, upNext != nil, partyController == nil else { return }
-            countdown = Int(upNextCountdownSeconds())
+            guard (note.userInfo?["mediaId"] as? Int) == media.id, let upNext, partyController == nil else { return }
+            if upNext.askStillWatching { askingStillWatching = true } else { countdown = Int(upNextCountdownSeconds()) }
         }
         .task(id: countdown) {
             // The "Up next" countdown: one second per step, then play.
             guard let value = countdown else { return }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled, countdown == value else { return }
-            if value <= 1 { playNext() } else { countdown = value - 1 }
+            if value <= 1 { playNext(automatically: true) } else { countdown = value - 1 }
         }
         .task {
             let access = MediaItem.accessQuery(media)
@@ -218,6 +227,17 @@ private struct TVPlayerSession: View {
             if (startAt ?? 0) <= 0, party == nil, restored == nil, plan.startAt > 0 {
                 controller?.applyServerResume(plan.startAt)
             }
+        }
+        .task(id: media.id) {
+            // The comments (the post's own, then YouTube's) for the shower.
+            shower = nil
+            flights = []
+            guard WatchingPreferences.commentShower, party == nil,
+                  let d = try? await GalleryAPIClient.shared.mediaDetail(id: media.id) else { return }
+            var list = (d.comments ?? []).map { ShowerComment(text: $0.body, author: $0.displayName ?? $0.username ?? "") }
+            list += (d.externalComments?.comments ?? []).map { ShowerComment(text: $0.body, author: $0.author ?? "") }
+            let s = CommentShower(comments: list)
+            if !s.isEmpty() { shower = s }
         }
         .task(id: media.id) {
             guard party == nil else { return }
@@ -283,6 +303,13 @@ private struct TVPlayerSession: View {
     // MARK: Ticks (one a second, from the player's own clock)
 
     private func onTick(_ tick: TVPlaybackClock.Tick) {
+        if let shower, partyController == nil {
+            let now = Date()
+            flights.removeAll { now.timeIntervalSince($0.start) > showerFlightSeconds() + 0.5 }
+            for f in shower.tick(position: tick.position, playing: tick.playing) {
+                flights.append(TVShowerFlight(text: f.text, author: f.author, lane: Int(f.lane), start: now))
+            }
+        }
         heat?.tick(position: tick.position, duration: tick.duration, playing: tick.playing)
         if let a = clock.repeatA, let b = clock.repeatB, let jump = playerAbJump(position: tick.position, a: a, b: b) {
             controller?.player?.seek(to: CMTime(seconds: jump, preferredTimescale: 600))
@@ -311,9 +338,11 @@ private struct TVPlayerSession: View {
 
     // MARK: Up next
 
-    private func playNext() {
+    private func playNext(automatically: Bool) {
         guard let upNext else { return }
         countdown = nil
+        askingStillWatching = false
+        upNextStarted(automatically: automatically)
         Task {
             guard let next = try? await GalleryAPIClient.shared.mediaDetail(id: Int(upNext.id)).media else { return }
             onNext(next)
@@ -355,7 +384,7 @@ private struct TVPlayerSession: View {
         if let skipLabel, partyController == nil {
             actions.append(TVContextualAction(id: "wx-\(skipLabel)", title: skipLabel, systemImage: "forward.fill") { pressSkip() })
         } else if t.duration > 0, let upNext, partyController == nil, t.position >= t.duration - upNextOfferSeconds(duration: t.duration) {
-            actions.append(TVContextualAction(id: "next-\(upNext.id)", title: "Up Next: \(upNext.title)", systemImage: "forward.end.fill") { playNext() })
+            actions.append(TVContextualAction(id: "next-\(upNext.id)", title: "Up Next: \(upNext.title)", systemImage: "forward.end.fill") { playNext(automatically: false) })
         } else if !chapters.isEmpty, let index = chapterIndexAt(chapters: chapters, time: t.position).map(Int.init),
                   t.position - chapters[index].start < 12, let next = chapterNextStart(chapters: chapters, time: t.position) {
             let title = chapters.indices.contains(index + 1) ? chapters[index + 1].title : "next chapter"
@@ -492,9 +521,49 @@ private struct TVPlayerErrorOverlay: View {
 }
 
 /// The end card: what plays next, counting down.
+struct TVShowerFlight: Identifiable {
+    let id = UUID()
+    let text: String
+    let author: String
+    let lane: Int
+    let start: Date
+}
+
+/// Comments drifting right to left across the picture, see-through, on
+/// rows over the top two thirds (never under the transport bar).
+private struct TVCommentShowerLayer: View {
+    let flights: [TVShowerFlight]
+
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation) { timeline in
+                ZStack(alignment: .topLeading) {
+                    ForEach(flights) { f in
+                        let p = min(1, max(0, timeline.date.timeIntervalSince(f.start) / showerFlightSeconds()))
+                        HStack(spacing: 14) {
+                            if !f.author.isEmpty { Text(f.author).font(.system(size: 24, weight: .heavy)).foregroundStyle(TVTheme.ember.opacity(0.8)) }
+                            Text(f.text).font(.system(size: 32, weight: .semibold)).foregroundStyle(.white.opacity(0.78))
+                        }
+                        .lineLimit(1)
+                        .shadow(color: .black.opacity(0.75), radius: 3, y: 1)
+                        .fixedSize()
+                        .alignmentGuide(.leading) { d in -(geo.size.width - (geo.size.width + d.width + 40) * p) }
+                        .alignmentGuide(.top) { _ in -(geo.size.height * (0.07 + 0.1 * Double(f.lane))) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .ignoresSafeArea()
+    }
+}
+
 private struct TVUpNextCard: View {
     let next: UpNext
-    let seconds: Int
+    /// nil: "Still watching?" (waits for the remote).
+    let seconds: Int?
     let play: () -> Void
     let cancel: () -> Void
 
@@ -511,12 +580,12 @@ private struct TVUpNextCard: View {
                 .frame(width: 480, height: 270)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("UP NEXT · \(seconds)").font(.caption.weight(.heavy)).tracking(3).foregroundStyle(TVTheme.ember)
+                    Text(seconds.map { "UP NEXT · \($0)" } ?? "STILL WATCHING?").font(.caption.weight(.heavy)).tracking(3).foregroundStyle(TVTheme.ember)
                     Text(next.title).font(.system(size: 44, weight: .bold)).lineLimit(2)
                     if !next.creator.isEmpty { Text(next.creator).foregroundStyle(.secondary) }
                     HStack(spacing: 24) {
-                        Button(action: play) { Label("Play Now", systemImage: "play.fill") }
-                        Button("Cancel", action: cancel)
+                        Button(action: play) { Label(seconds == nil ? "Continue" : "Play Now", systemImage: "play.fill") }
+                        Button(seconds == nil ? "Stop" : "Cancel", action: cancel)
                     }
                     .padding(.top, 8)
                 }

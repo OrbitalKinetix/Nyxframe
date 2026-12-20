@@ -131,7 +131,7 @@ pub async fn write_atomic(path: &str, bytes: &[u8]) -> bool {
 
 // ---- streaming ------------------------------------------------------------------------------------
 /// (status, start, end) for a Range header against `total` bytes.
-fn parse_range(h: Option<&str>, total: u64) -> (u16, u64, u64) {
+pub(crate) fn parse_range(h: Option<&str>, total: u64) -> (u16, u64, u64) {
     let full = (200, 0, total.saturating_sub(1));
     let Some(r) = h.and_then(|r| r.strip_prefix("bytes=")) else { return full };
     let Some((s, e)) = r.split_once('-') else { return full };
@@ -167,7 +167,7 @@ fn ram_reply(data: bytes::Bytes, ctype: &str, headers: &[(&str, String)]) -> Rep
 }
 
 /// Count a body's bytes toward `uplink` (when `on`) as they are sent.
-fn meter<S>(s: S, on: bool) -> impl futures_util::Stream<Item = std::io::Result<bytes::Bytes>>
+pub(crate) fn meter<S>(s: S, on: bool) -> impl futures_util::Stream<Item = std::io::Result<bytes::Bytes>>
 where
     S: futures_util::Stream<Item = std::io::Result<bytes::Bytes>>,
 {
@@ -455,7 +455,7 @@ pub async fn preview(req: Req) -> R<Reply> {
 }
 
 // ---- originals / downloads -----------------------------------------------------------------------
-fn attachment(name: &str) -> String {
+pub(crate) fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{}\"", name.replace('"', ""))
 }
 
@@ -475,6 +475,10 @@ async fn file_response(req: Req, id: i64, download: bool, quality: Option<String
         let name = item.s("original_filename").unwrap_or_else(|| "download".into());
         let wanted = quality.as_deref().map(|q| video::normalize_quality(Some(q))).filter(|q| q != "original");
         if let Some(q) = wanted.filter(|_| item.s("media_kind").as_deref() == Some("video")) {
+            // A finished CMAF rung goes out as its own segments: no MP4 copy kept.
+            if let Some(r) = crate::dl::stitched(&req, id, &item, &q).await {
+                return r;
+            }
             if let Some(t) = video::ensure_quality_cache(&app, id, &item, &q, &src).await {
                 let stem = name.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| name.clone());
                 return file_reply(&req, &t, "video/mp4", &[("Content-Disposition", attachment(&format!("{stem}-{q}.mp4"))), ("Cache-Control", "private, max-age=0, no-cache".into()), ("X-Video-Quality", q)], true).await;
@@ -507,6 +511,9 @@ async fn check_access_private_first(req: &Req, item: &Value, viewer: Option<i64>
     }
     if download && !tobool(item.get("downloads_enabled")) && !owner {
         return Err(Reply::err(403, "Downloads are disabled for this post."));
+    }
+    if download && !owner {
+        crate::dl::who_ok(req, item, viewer).await?;
     }
     if tobool(item.get("is_adult")) && !token_ok(req, id) && !req.app.viewer_adult_allowed(viewer).await {
         return Err(Reply::err(403, "Age verification required for this 18+ post."));
@@ -651,6 +658,9 @@ pub async fn download_batch(req: Req) -> R<Reply> {
             items.push(it);
         }
     }
+    if let Some(r) = crate::dl::zip_posts(&req, &items, viewer, "gallery-selection.zip").await {
+        return r;
+    }
     let zip = build_zip(&req.app, &items, viewer).await.map_err(zip_err)?;
     zip_reply(&req, zip, "gallery-selection.zip").await
 }
@@ -669,11 +679,14 @@ pub async fn download_collection(req: Req) -> R<Reply> {
             raw.push(r);
         }
     }
-    let zip = build_zip(&req.app, &raw, viewer).await.map_err(zip_err)?;
     let name = vstr(detail["collection"].get("name")).unwrap_or_else(|| "collection".into());
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_ ".contains(*c)).collect();
     let safe = crate::util::cut(&safe.split_whitespace().collect::<Vec<_>>().join("-"), 60);
     let safe = if safe.is_empty() { "collection".to_string() } else { safe };
+    if let Some(r) = crate::dl::zip_posts(&req, &raw, viewer, &format!("{safe}.zip")).await {
+        return r;
+    }
+    let zip = build_zip(&req.app, &raw, viewer).await.map_err(zip_err)?;
     zip_reply(&req, zip, &format!("{safe}.zip")).await
 }
 

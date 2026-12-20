@@ -111,6 +111,9 @@ pub struct UpNext {
     pub title: String,
     pub creator: String,
     pub poster_url: Option<String>,
+    /// Several videos played on their own in a row: ask "Still watching?"
+    /// instead of counting down.
+    pub ask_still_watching: bool,
 }
 
 fn up_next_of(item: &FeedItem) -> UpNext {
@@ -119,7 +122,78 @@ fn up_next_of(item: &FeedItem) -> UpNext {
         title: item.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Untitled".into()),
         creator: item.display_name.clone().or(item.username.clone()).unwrap_or_default(),
         poster_url: item.poster_url.clone(),
+        ask_still_watching: autoplay::should_ask(),
     }
+}
+
+/// Autoplay memory for this run of the app: what already played (so "Up
+/// next" never bounces between two videos that are each other's closest
+/// match) and how many videos started on their own in a row.
+mod autoplay {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    /// Videos played this session that "Up next" won't offer again.
+    const REMEMBER: usize = 40;
+    /// Videos that may start on their own in a row before asking.
+    pub const ASK_AFTER: u32 = 3;
+    /// An autoplay chain older than this starts over.
+    const CHAIN_SECONDS: u64 = 3 * 3600;
+
+    struct State {
+        played: VecDeque<i64>,
+        run: u32,
+        last_auto: u64,
+    }
+    static ST: Mutex<State> = Mutex::new(State { played: VecDeque::new(), run: 0, last_auto: 0 });
+
+    fn now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+    fn st() -> std::sync::MutexGuard<'static, State> {
+        ST.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn played(id: i64) {
+        let mut s = st();
+        s.played.retain(|p| *p != id);
+        s.played.push_back(id);
+        while s.played.len() > REMEMBER {
+            s.played.pop_front();
+        }
+    }
+    pub fn seen(id: i64) -> bool {
+        st().played.contains(&id)
+    }
+    pub fn should_ask() -> bool {
+        let s = st();
+        s.run >= ASK_AFTER && now().saturating_sub(s.last_auto) < CHAIN_SECONDS
+    }
+    /// `auto`: the countdown ran out; otherwise someone chose to play.
+    pub fn started(auto: bool) {
+        let mut s = st();
+        let t = now();
+        if !auto || t.saturating_sub(s.last_auto) >= CHAIN_SECONDS {
+            s.run = 0;
+        }
+        if auto {
+            s.run += 1;
+            s.last_auto = t;
+        }
+    }
+    #[cfg(test)]
+    pub fn reset() {
+        let mut s = st();
+        s.played.clear();
+        s.run = 0;
+        s.last_auto = 0;
+    }
+}
+
+/// The next video started: `automatically` when the "Up next" countdown ran
+/// out, false when someone pressed Play Now or "Still watching? Continue".
+#[uniffi::export]
+pub fn up_next_started(automatically: bool) {
+    autoplay::started(automatically);
 }
 
 /// The access query ("access=…") of a post's file URL, if any.
@@ -219,12 +293,13 @@ impl NyxCore {
 
     /// The video that plays after `media_id`: the next video in the list it
     /// was opened from, else the first of its "more like this", else one
-    /// trending now.
-    /// Locked and image posts are skipped.
+    /// trending now. Locked and image posts are skipped, and so is anything
+    /// already played this session.
     pub async fn up_next(&self, media_id: i64, sibling_ids: Vec<i64>) -> Option<UpNext> {
         let i = self.inner.clone();
+        autoplay::played(media_id);
         on_rt(async move {
-            let after: Vec<i64> = sibling_ids.iter().skip_while(|id| **id != media_id).skip(1).take(8).copied().collect();
+            let after: Vec<i64> = sibling_ids.iter().skip_while(|id| **id != media_id).skip(1).filter(|id| !autoplay::seen(**id)).take(8).copied().collect();
             for id in after {
                 if let Ok(v) = i.send(reqwest::Method::GET, &format!("/api/media/{id}"), None).await {
                     if let Ok(item) = item_of(&v["media"]) {
@@ -234,7 +309,9 @@ impl NyxCore {
                     }
                 }
             }
-            let pick = |list: Vec<FeedItem>| list.into_iter().find(|f| f.is_video && !f.locked && f.id != media_id);
+            // Never back to something this session already played (two videos
+            // that are each other's closest match would bounce forever).
+            let pick = |list: Vec<FeedItem>| list.into_iter().find(|f| f.is_video && !f.locked && f.id != media_id && !autoplay::seen(f.id));
             // "More like this" from the post itself.
             if let Ok(v) = i.send(reqwest::Method::GET, &format!("/api/media/{media_id}"), None).await {
                 let list: Vec<FeedItem> = serde_json::from_value::<Vec<FeedItem>>(v["similar"].clone()).unwrap_or_default().into_iter().map(FeedItem::finish).collect();
@@ -339,6 +416,27 @@ impl NyxCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autoplay_remembers_and_asks() {
+        autoplay::reset();
+        autoplay::played(8069);
+        autoplay::played(8066);
+        assert!(autoplay::seen(8069) && autoplay::seen(8066) && !autoplay::seen(1));
+        for _ in 0..autoplay::ASK_AFTER - 1 {
+            up_next_started(true);
+        }
+        assert!(!autoplay::should_ask());
+        up_next_started(true);
+        assert!(autoplay::should_ask());
+        up_next_started(false);
+        assert!(!autoplay::should_ask());
+        for id in 0..100 {
+            autoplay::played(id);
+        }
+        assert!(!autoplay::seen(8069), "only the last 40 are remembered");
+        autoplay::reset();
+    }
 
     #[test]
     fn qr_codes_are_square() {

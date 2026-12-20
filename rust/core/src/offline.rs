@@ -12,7 +12,7 @@
 //! (poster), `<dir>/offline.json` (the index). The directory is the app's
 //! Application Support (not Documents: offline copies stay inside the app).
 
-use crate::{Inner, NyxCore, RT};
+use crate::{CoreError, Inner, NyxCore, RT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -64,6 +64,16 @@ struct Index {
     limit_bytes: u64,
     #[serde(default)]
     default_quality: String,
+    /// Smart downloads: delete a video once watched, then top up from Up next.
+    #[serde(default)]
+    smart: bool,
+    /// Download only when the app says the conditions are right (Wi-Fi, charging).
+    #[serde(default)]
+    wifi_only: bool,
+    /// Progress watched offline, sent when the server is reachable again:
+    /// (media id, seconds, duration, when).
+    #[serde(default)]
+    pending_progress: Vec<(i64, f64, f64, i64)>,
 }
 
 #[derive(uniffi::Object)]
@@ -74,6 +84,8 @@ pub struct OfflineLibrary {
     listener: RwLock<Option<Arc<dyn OfflineListener>>>,
     worker: AtomicBool,
     limit: AtomicU64,
+    /// False while the app reports no Wi-Fi / not charging (with wifi_only on).
+    conditions_ok: AtomicBool,
 }
 
 fn now() -> i64 {
@@ -81,7 +93,8 @@ fn now() -> i64 {
 }
 
 /// Qualities offered (the server's H.264 MP4 rungs; "original" = the file).
-pub const OFFLINE_QUALITIES: [&str; 4] = ["480p", "720p", "1080p", "original"];
+/// "720p-hevc" is the same picture in about 40% less space (HEVC; every Apple device since 2017 plays it).
+pub const OFFLINE_QUALITIES: [&str; 5] = ["480p", "720p-hevc", "720p", "1080p", "original"];
 
 impl OfflineLibrary {
     fn video_path(&self, id: i64) -> PathBuf {
@@ -163,7 +176,7 @@ impl OfflineLibrary {
 
     /// Starts the download worker unless it is already running.
     fn kick(self: &Arc<Self>) {
-        if self.worker.swap(true, Ordering::SeqCst) {
+        if !self.allowed_now() || self.worker.swap(true, Ordering::SeqCst) {
             return;
         }
         let me = self.clone();
@@ -174,6 +187,9 @@ impl OfflineLibrary {
                     ix.items.iter().find(|i| matches!(i.state, OfflineState::Queued | OfflineState::Downloading)).map(|i| (i.media_id, i.quality.clone()))
                 };
                 let Some((id, quality)) = next else { break };
+                if !me.allowed_now() {
+                    break;
+                }
                 match me.download(id, &quality).await {
                     Ok(true) => {
                         me.enforce_limit();
@@ -229,7 +245,8 @@ impl OfflineLibrary {
         let url = core.url(&format!("/api/media/{id}/download"), &query).map_err(|e| e.to_string())?;
         let part = self.part_path(id);
         let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        let mut req = core.http.get(&url);
+        // The creator's "in the app only" rule is checked on this header.
+        let mut req = core.http.get(&url).header("X-Nyx-Client", crate::sync::client_tag());
         if let Some(t) = core.bearer_for(&url) {
             req = req.bearer_auth(t);
         }
@@ -322,7 +339,7 @@ impl OfflineLibrary {
         // A Ready item whose file vanished (iOS cleared it, a restore): drop it.
         index.items.retain(|i| i.state != OfflineState::Ready || Path::new(&dir).join(format!("{}.mp4", i.media_id)).exists());
         let limit = index.limit_bytes;
-        let me = Arc::new(Self { core: core.inner.clone(), dir, index: Mutex::new(index), listener: RwLock::new(None), worker: AtomicBool::new(false), limit: AtomicU64::new(limit) });
+        let me = Arc::new(Self { core: core.inner.clone(), dir, index: Mutex::new(index), listener: RwLock::new(None), worker: AtomicBool::new(false), limit: AtomicU64::new(limit), conditions_ok: AtomicBool::new(true) });
         me
     }
 
@@ -464,7 +481,7 @@ impl OfflineLibrary {
                     q.insert("access".to_string(), a);
                 }
                 let Ok(url) = me.core.url(&format!("/api/media/{id}/download"), &q) else { continue };
-                let mut req = me.core.http.get(&url).header("Range", "bytes=0-0");
+                let mut req = me.core.http.get(&url).header("Range", "bytes=0-0").header("X-Nyx-Client", crate::sync::client_tag());
                 if let Some(t) = me.core.bearer_for(&url) {
                     req = req.bearer_auth(t);
                 }
@@ -506,6 +523,147 @@ impl OfflineLibrary {
             n
         })
         .await
+    }
+}
+
+impl OfflineLibrary {
+    fn allowed_now(&self) -> bool {
+        let wifi_only = self.index.lock().unwrap_or_else(|e| e.into_inner()).wifi_only;
+        !wifi_only || self.conditions_ok.load(Ordering::Relaxed)
+    }
+
+    fn with_index<T>(&self, f: impl FnOnce(&mut Index) -> T) -> T {
+        let mut ix = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        let out = f(&mut ix);
+        self.save_index(&ix);
+        out
+    }
+}
+
+#[uniffi::export]
+impl OfflineLibrary {
+    pub fn smart(&self) -> bool {
+        self.index.lock().unwrap_or_else(|e| e.into_inner()).smart
+    }
+
+    /// Smart downloads: watched videos go, the next ones from Up next come.
+    pub fn set_smart(&self, on: bool) {
+        self.with_index(|ix| ix.smart = on);
+    }
+
+    pub fn wifi_only(&self) -> bool {
+        self.index.lock().unwrap_or_else(|e| e.into_inner()).wifi_only
+    }
+
+    pub fn set_wifi_only(self: Arc<Self>, on: bool) {
+        self.with_index(|ix| ix.wifi_only = on);
+        self.kick();
+    }
+
+    /// The app reports Wi-Fi (and charging, when it wants that too); downloads wait while false.
+    pub fn set_conditions_ok(self: Arc<Self>, ok: bool) {
+        self.conditions_ok.store(ok, Ordering::Relaxed);
+        if ok {
+            self.kick();
+        }
+    }
+
+    /// Where a saved video was left, kept until the server hears it.
+    pub fn record_progress(&self, media_id: i64, position_seconds: f64, duration_seconds: f64) {
+        self.with_index(|ix| {
+            ix.pending_progress.retain(|p| p.0 != media_id);
+            ix.pending_progress.push((media_id, position_seconds, duration_seconds, now()));
+            if ix.pending_progress.len() > 500 {
+                ix.pending_progress.remove(0);
+            }
+            if let Some(i) = ix.items.iter_mut().find(|i| i.media_id == media_id) {
+                i.last_played_at = now();
+            }
+        });
+    }
+
+    /// Sends progress watched offline; returns how many went through.
+    pub async fn flush_progress(self: Arc<Self>) -> u32 {
+        let me = self.clone();
+        crate::on_rt(async move {
+            let list = me.index.lock().unwrap_or_else(|e| e.into_inner()).pending_progress.clone();
+            let mut sent = Vec::new();
+            for (id, pos, dur, _) in list {
+                let body = serde_json::json!({ "position_seconds": pos, "duration_seconds": dur });
+                match me.core.exchange_json("POST", &format!("/api/media/{id}/watch-progress"), &HashMap::new(), Some(body.to_string().into_bytes())).await {
+                    Ok(_) => sent.push(id),
+                    // Gone or no longer allowed: drop it too.
+                    Err(CoreError::Server { status_code: 403 | 404 | 410, .. }) => sent.push(id),
+                    Err(_) => break,
+                }
+            }
+            let n = sent.len() as u32;
+            me.with_index(|ix| ix.pending_progress.retain(|p| !sent.contains(&p.0)));
+            n
+        })
+        .await
+    }
+
+    /// A saved video played to the end: with smart downloads on it's
+    /// deleted and the next unsaved videos from Up next (up to 3) are saved.
+    pub async fn finished_watching(self: Arc<Self>, media_id: i64) -> u32 {
+        if !self.smart() {
+            return 0;
+        }
+        self.remove(media_id);
+        let me = self.clone();
+        crate::on_rt(async move {
+            let Ok(b) = me.core.exchange_json("GET", "/api/me/queue", &HashMap::new(), None).await else { return 0 };
+            let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+            let mut n = 0;
+            for m in v["media"].as_array().into_iter().flatten() {
+                if n >= 3 {
+                    break;
+                }
+                let Some(id) = m["id"].as_i64() else { continue };
+                if id == media_id || me.item(id).is_some() || m["media_kind"].as_str() != Some("video") {
+                    continue;
+                }
+                let q = me.default_quality();
+                me.clone().save(id, q, m["title"].as_str().unwrap_or("").into(), m["username"].as_str().unwrap_or("").into(), m["duration_seconds"].as_f64().unwrap_or(0.0));
+                n += 1;
+            }
+            n
+        })
+        .await
+    }
+
+    /// Videos queued for this phone (from the TV or the website's "Save on my
+    /// iPhone"): starts saving them and clears them from the queue.
+    pub async fn pull_queue(self: Arc<Self>) -> u32 {
+        let me = self.clone();
+        crate::on_rt(async move {
+            let Ok(b) = me.core.exchange_json("GET", "/api/me/offline-queue", &HashMap::new(), None).await else { return 0 };
+            let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+            let mut n = 0;
+            for q in v["items"].as_array().into_iter().flatten() {
+                let Some(id) = q["media_id"].as_i64() else { continue };
+                if me.item(id).is_none() {
+                    let detail: Value = me.core.exchange_json("GET", &format!("/api/media/{id}"), &HashMap::new(), None).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+                    let m = &detail["media"];
+                    let quality = q["quality"].as_str().filter(|q| OFFLINE_QUALITIES.contains(q)).map(str::to_string).unwrap_or_else(|| me.default_quality());
+                    me.clone().save(id, quality, m["title"].as_str().unwrap_or("").into(), m["username"].as_str().unwrap_or("").into(), m["duration_seconds"].as_f64().unwrap_or(0.0));
+                    n += 1;
+                }
+                let _ = me.core.exchange_json("DELETE", &format!("/api/me/offline-queue/{id}"), &HashMap::new(), None).await;
+            }
+            n
+        })
+        .await
+    }
+}
+
+/// Queue a video for this account's phone (the Apple TV's "Save on my iPhone").
+#[uniffi::export]
+impl NyxCore {
+    pub async fn queue_for_phone(&self, media_id: i64) -> Result<(), CoreError> {
+        let i = self.inner.clone();
+        crate::on_rt(async move { i.send(reqwest::Method::POST, "/api/me/offline-queue", Some(serde_json::json!({ "media_id": media_id }))).await.map(|_| ()) }).await
     }
 }
 

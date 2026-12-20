@@ -26,15 +26,17 @@ struct OfflineView: View {
             .nyxRow()
             Section {
                 Picker("Quality for new saves", selection: Binding(get: { store.defaultQuality }, set: { store.defaultQuality = $0 })) {
-                    ForEach(offlineQualities(), id: \.self) { q in Text(q == "original" ? "Original" : q).tag(q) }
+                    ForEach(offlineQualities(), id: \.self) { q in Text(q == "original" ? "Nyx Origin" : q == "720p-hevc" ? "720p HEVC (smaller)" : q).tag(q) }
                 }
                 Picker("Storage limit", selection: Binding(get: { store.limitBytes }, set: { store.limitBytes = $0 })) {
                     ForEach(limits, id: \.1) { l in Text(l.0).tag(l.1) }
                 }
+                Toggle("Smart downloads", isOn: Binding(get: { store.smart }, set: { store.smart = $0 }))
+                Toggle("Only on Wi-Fi", isOn: Binding(get: { store.wifiOnly }, set: { store.wifiOnly = $0 }))
             } header: {
                 Text("USING \(ByteCountFormatter.string(fromByteCount: Int64(store.usageBytes), countStyle: .file))").font(Nyx.eyebrow).tracking(1.8).foregroundStyle(Nyx.mist)
             } footer: {
-                Text("Over the limit, the videos you haven't watched for longest make room. Saved videos the owner later removes or makes private disappear here too.")
+                Text("Over the limit, the videos you haven't watched for longest make room. Smart downloads delete a video once you've watched it and save the next ones from Up next. Saved videos the owner later removes or makes private disappear here too.")
             }
             .nyxRow()
         }
@@ -42,7 +44,7 @@ struct OfflineView: View {
         .navigationTitle("Offline")
         .task { await store.revalidate() }
         .fullScreenCover(item: $playing) { item in
-            OfflinePlayer(url: store.localURL(Int(item.mediaId)))
+            OfflinePlayer(url: store.localURL(Int(item.mediaId)), mediaId: item.mediaId)
         }
     }
 
@@ -87,6 +89,7 @@ struct OfflineView: View {
 /// Full-screen system player for a saved file.
 private struct OfflinePlayer: View {
     let url: URL?
+    let mediaId: Int64
     @Environment(\.dismiss) private var dismiss
     @State private var player = AVPlayer()
 
@@ -102,6 +105,17 @@ private struct OfflinePlayer: View {
         .onAppear {
             if let url { player.replaceCurrentItem(with: AVPlayerItem(url: url)); player.play() }
         }
-        .onDisappear { player.pause() }
+        .onDisappear {
+            player.pause()
+            // Progress watched here reaches the account once online; played
+            // to the end, smart downloads make room for the next one.
+            let t = player.currentTime().seconds, d = player.currentItem?.duration.seconds ?? 0
+            guard t.isFinite, d.isFinite, d > 0 else { return }
+            OfflineStore.shared.recordProgress(mediaId, position: t, duration: d)
+            Task {
+                await OfflineStore.shared.catchUp()
+                if t >= d * 0.92 { await OfflineStore.shared.finishedWatching(mediaId) }
+            }
+        }
     }
 }

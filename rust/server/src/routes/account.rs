@@ -306,6 +306,13 @@ pub async fn update_settings(req: Req) -> R<Reply> {
     let filtered: serde_json::Map<String, Value> = req.json.as_object().map(|o| o.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
     let cleaned = crate::user_settings::clean_user_settings(&filtered, &user["user_settings"]).map_err(|e| Reply::err(400, e))?;
     let id = uid(&user);
+    // A wallpaper is one of the person's own pictures.
+    if let Some(w) = filtered.get("wallpaper_media_id").and_then(|v| crate::util::vint(Some(v))).filter(|w| *w > 0) {
+        let mine = req.app.db.opt("SELECT 1 AS x FROM media_items WHERE id=$1 AND user_id=$2 AND media_kind='image' AND deleted_at IS NULL", &[w.into(), id.into()]).await.is_some();
+        if !mine {
+            return Err(Reply::err(400, "Pick one of your own pictures for the wallpaper."));
+        }
+    }
     let _ = req.app.db.exec("UPDATE users SET user_settings=$1 WHERE id=$2", &[cleaned.to_string().into(), id.into()]).await;
     refreshed(&req, id).await
 }

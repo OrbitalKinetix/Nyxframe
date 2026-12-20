@@ -34,7 +34,7 @@ pub fn format_time(seconds: f64) -> String {
 }
 
 /// Playback speeds the speed menu and the < / > keys step through.
-pub const SPEEDS: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+pub const SPEEDS: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0];
 
 /// The speed one step up (`dir` > 0) or down from `current`. A speed not
 /// on the list snaps to the nearest step in that direction.
@@ -47,6 +47,13 @@ pub fn step_speed(current: f64, dir: i32) -> f64 {
     } else {
         cur
     }
+}
+
+/// A fine speed step (0.05×) within 0.25-4×, rounded to two places.
+pub fn fine_speed(current: f64, dir: i32) -> f64 {
+    let cur = if current.is_finite() && current > 0.0 { current } else { 1.0 };
+    let next = cur + 0.05 * dir.signum() as f64;
+    ((next.clamp(0.25, 4.0)) * 100.0).round() / 100.0
 }
 
 /// Speed while a key or finger is held down on the video.
@@ -206,7 +213,7 @@ mod tests {
         assert!(!should_save(20.0, 15.0, true));
         assert_eq!(step_speed(1.0, 1), 1.25);
         assert_eq!(step_speed(1.0, -1), 0.75);
-        assert_eq!(step_speed(3.0, 1), 3.0);
+        assert_eq!(step_speed(4.0, 1), 4.0);
         assert_eq!(step_speed(0.25, -1), 0.25);
         assert_eq!(step_speed(1.1, 1), 1.25);
         assert_eq!(step_speed(1.1, -1), 1.0);
@@ -219,5 +226,16 @@ mod tests {
         assert_eq!(ab_jump(10.0, 2.0, 2.2), None);
         assert_eq!(skip_amount(0), 10.0);
         assert_eq!(skip_amount(9), 60.0);
+    }
+}
+
+#[cfg(test)]
+mod fine_tests {
+    #[test]
+    fn fine_steps_stay_in_range() {
+        assert_eq!(super::fine_speed(1.0, 1), 1.05);
+        assert_eq!(super::fine_speed(0.25, -1), 0.25);
+        assert_eq!(super::fine_speed(4.0, 1), 4.0);
+        assert_eq!(super::step_speed(3.0, 1), 4.0);
     }
 }

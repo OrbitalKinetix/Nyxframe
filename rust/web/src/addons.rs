@@ -1,10 +1,11 @@
 //! The player's Nocturne add-ons: replay heatmap (records this session and
 //! draws the site-wide map), comment moments on the seek bar, the scene
-//! strip, clip links (looping a range) and the clip maker. `ui.rs` attaches
-//! them and hands over the playback extras.
+//! strip, clip links (looping a range), the clip maker and the comment
+//! shower (comments drifting across the video in full screen). `ui.rs`
+//! attaches them and hands over the playback extras.
 
 use crate::dom::*;
-use nyxframe_player::{clip, endcards, heat, policy};
+use nyxframe_player::{clip, endcards, heat, policy, shower};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -52,6 +53,8 @@ struct Inner {
     cards: Vec<endcards::EndCard>,
     cards_up: Vec<usize>,
     cards_closed: bool,
+    /// Built from the page's comments the first time full screen is on.
+    shower: Option<shower::Shower>,
 }
 
 pub(crate) struct State {
@@ -71,6 +74,50 @@ thread_local! {
 /// Soft navigation: the player add-ons belong to the old page.
 pub(crate) fn reset() {
     CURRENT.with(|c| c.borrow_mut().take());
+}
+
+/// The comment shower is on unless switched off in the player's menu.
+fn shower_on() -> bool {
+    store_get("nyx.player.shower").as_deref() != Some("false")
+}
+
+/// The page's comments (yours and the ones from YouTube), as shown below the video.
+fn page_comments() -> Vec<(String, String)> {
+    qall(".comment:not(.held) > .grow")
+        .iter()
+        .filter_map(|g| {
+            let body = qin(g, ":scope > p")?.text_content()?;
+            let who = qin(g, ":scope > b").and_then(|b| b.text_content()).unwrap_or_default();
+            Some((body, who))
+        })
+        .collect()
+}
+
+/// Starts the comments due now flying across the full-screen player.
+fn shower_tick(s: &Rc<State>, i: &mut Inner, t: f64, playing: bool) {
+    let root: &Element = s.root.as_ref();
+    // Calm mode and reduced motion: nothing drifts.
+    let still = doc().document_element().is_some_and(|h| h.has_attribute("data-calm") || h.get_attribute("data-motion").as_deref() == Some("reduce"))
+        || win().match_media("(prefers-reduced-motion: reduce)").ok().flatten().is_some_and(|m| m.matches());
+    if !has_class(root, "full") || !shower_on() || still {
+        return;
+    }
+    let sh = i.shower.get_or_insert_with(|| shower::Shower::new(page_comments()));
+    if sh.is_empty() {
+        return;
+    }
+    let Some(layer) = qin(root, ".nyxp-shower") else { return };
+    for f in sh.tick(t, playing) {
+        let el = make("span", "");
+        let _ = el.set_attribute("style", &format!("--lane:{};--fly:{}s", f.lane, shower::FLIGHT_SECONDS));
+        el.set_inner_html("<b></b><i></i>");
+        if let (Some(b), Some(t)) = (qin(&el, "b"), qin(&el, "i")) {
+            text(&b, &f.author);
+            text(&t, &f.text);
+        }
+        let _ = layer.append_child(&el);
+        after((shower::FLIGHT_SECONDS * 1000.0) as i32 + 300, move || el.remove());
+    }
 }
 
 fn pops_on() -> bool {
@@ -98,7 +145,7 @@ pub fn attach(root: &HtmlElement, video: &HtmlVideoElement, cfg: &Value) -> Rc<S
         let st = s.clone();
         on(&bar, "pointermove", move |e| hover(&st, &e));
     }
-    let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-pops" aria-live="polite"></div><div class="nyxp-clipper" hidden></div>"#);
+    let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-shower" aria-hidden="true"></div><div class="nyxp-pops" aria-live="polite"></div><div class="nyxp-clipper" hidden></div>"#);
     let _ = root_el.insert_adjacent_html("beforeend", r#"<div class="nyxp-endcards" hidden></div>"#);
     let st = s.clone();
     on(&s.video, "timeupdate", move |_| tick(&st));
@@ -186,6 +233,7 @@ pub fn extras(s: &Rc<State>, x: &Value) {
 pub fn menu_html(s: &State) -> String {
     let moments = !s.inner.borrow().moments.is_empty();
     let mut h = String::from(r#"<div class="nyxp-mhead">Share</div><button data-t="noct-clip"><span>Make a clip…</span></button>"#);
+    h.push_str(&format!(r#"<button data-t="noct-shower" class="nyxp-tog {}"><span>Comment shower in full screen</span><i></i></button>"#, if shower_on() { "on" } else { "" }));
     if moments {
         h.push_str(&format!(r#"<button data-t="noct-pops" class="nyxp-tog {}"><span>Show comment moments</span><i></i></button>"#, if pops_on() { "on" } else { "" }));
     }
@@ -195,6 +243,17 @@ pub fn menu_html(s: &State) -> String {
 /// A menu entry was picked; true if it was one of ours.
 pub fn menu_action(s: &Rc<State>, name: &str) -> bool {
     match name {
+        "noct-shower" => {
+            let on = !shower_on();
+            store_set("nyx.player.shower", if on { "true" } else { "false" });
+            if !on {
+                if let Some(l) = qin(s.root.as_ref(), ".nyxp-shower") {
+                    l.set_inner_html("");
+                }
+            }
+            pop(s, if on { "Comment shower on (full screen)" } else { "Comment shower off" }, "");
+            true
+        }
         "noct-pops" => {
             let on = !pops_on();
             store_set("nyx.player.pops", if on { "true" } else { "false" });
@@ -409,6 +468,7 @@ fn tick(s: &Rc<State>) {
             v.set_current_time(back);
         }
     }
+    shower_tick(s, &mut i, t, playing);
     let mut pops = Vec::new();
     if playing && dt > 0.0 && dt < 1.5 && pops_on() {
         for m in &i.moments {

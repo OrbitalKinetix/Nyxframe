@@ -32,9 +32,24 @@ pub fn choices(key: &str) -> Option<&'static [&'static str]> {
         "card_hover_effect" => &["lift", "zoom", "reveal", "glow", "none"],
         "card_aspect_ratio" => &["16:9", "4:3", "1:1", "3:4", "free"],
         "media_border_style" => &["none", "soft", "crisp", "glow", "neon"],
-        "gallery_font" => &["system", "serif", "mono", "rounded"],
+        "gallery_font" => &["system", "serif", "mono", "rounded", "readable"],
         "card_info_display" => &["overlay", "below", "hidden", "minimal"],
         "column_gap" => &["tight", "normal", "wide", "none"],
+        // Website look, part 2 (2026-12-18, plan section 6).
+        "theme_schedule" => &["off", "night"],
+        "surface_material" => &["standard", "glass", "solid", "oled"],
+        "text_size" => &["90", "100", "110", "120", "130"],
+        "line_spacing" => &["normal", "relaxed", "airy"],
+        "reading_width" => &["narrow", "normal", "wide"],
+        "focus_ring" => &["normal", "strong"],
+        "ambient_layer" => &["none", "snow", "stars", "fireflies"],
+        "vision_palette" => &["normal", "protan", "deutan", "tritan"],
+        "card_radius" => &["sharp", "soft", "round"],
+        "card_title_lines" => &["1", "2", "3"],
+        "player_skin" => &["classic", "minimal", "floating"],
+        "player_bar_size" => &["thin", "normal", "thick"],
+        "logo_style" => &["classic", "outline", "glow", "pulse"],
+        "start_page" => &["home", "following", "library", "browse"],
         _ => return None,
     })
 }
@@ -142,7 +157,109 @@ pub fn site(get: &dyn Fn(&str) -> Option<String>) -> Look {
         l.attrs.push(("data-tint", "1".into()));
         l.vars.push(("--tint", t));
     }
+    // Section 6: each one an attribute the stylesheet keys on, or a variable.
+    for (name, key) in [
+        ("data-material", "surface_material"),
+        ("data-text", "text_size"),
+        ("data-lines", "line_spacing"),
+        ("data-read", "reading_width"),
+        ("data-focus", "focus_ring"),
+        ("data-ambient", "ambient_layer"),
+        ("data-vision", "vision_palette"),
+        ("data-radius", "card_radius"),
+        ("data-tlines", "card_title_lines"),
+        ("data-pskin", "player_skin"),
+        ("data-pbar", "player_bar_size"),
+        ("data-logo", "logo_style"),
+    ] {
+        if let Some(v) = choice(get, key) {
+            l.attrs.push((name, v));
+        }
+    }
+    if flag(get, "calm_mode") {
+        l.attrs.push(("data-calm", "1".into()));
+    }
+    if let Some(c) = get("player_bar_color").and_then(|v| hex(&v)) {
+        l.vars.push(("--pbar", c));
+    }
+    // Theme studio: own colours, used only when the text stays readable.
+    if let Some((kind, t)) = studio(get) {
+        l.attrs.push(("data-studio", kind.into()));
+        l.vars.extend(t);
+    }
+    if let Some(id) = get("wallpaper_media_id").and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0) {
+        l.attrs.push(("data-wall", "1".into()));
+        l.vars.push(("--wall", format!("url(/api/media/{id}/thumb.webp?w=1440)")));
+        let dim = get("wallpaper_dim").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.55).clamp(0.2, 0.9);
+        l.vars.push(("--wall-dim", format!("{dim:.2}")));
+    }
     l
+}
+
+/// Relative luminance of a `#rrggbb` (WCAG 2).
+pub fn luminance(hex_: &str) -> Option<f64> {
+    let h = hex(hex_)?;
+    let ch = |i: usize| {
+        let c = u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    Some(0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5))
+}
+
+/// WCAG contrast ratio of two colours (1 to 21).
+pub fn contrast(a: &str, b: &str) -> Option<f64> {
+    let (x, y) = (luminance(a)?, luminance(b)?);
+    let (hi, lo) = if x > y { (x, y) } else { (y, x) };
+    Some((hi + 0.05) / (lo + 0.05))
+}
+
+/// A video's dominant colour turned into a usable accent: mixed towards
+/// white or black until its luminance sits between 0.2 and 0.6, so buttons
+/// and links stay readable on both the dark and the light theme.
+pub fn video_accent(hex_: &str) -> Option<String> {
+    let h = hex(hex_)?;
+    let rgb: Vec<f64> = (0..3).map(|i| u8::from_str_radix(&h[1 + i * 2..3 + i * 2], 16).unwrap_or(0) as f64).collect();
+    let at = |t: f64, to: f64| -> String {
+        let c: Vec<u8> = rgb.iter().map(|v| (v + (to - v) * t).round().clamp(0.0, 255.0) as u8).collect();
+        format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+    };
+    let l = luminance(&h)?;
+    let to = if l < 0.2 { 255.0 } else if l > 0.6 { 0.0 } else { return Some(h) };
+    (1..=20).map(|i| at(i as f64 / 20.0, to)).find(|c| luminance(c).is_some_and(|l| (0.2..=0.6).contains(&l)))
+}
+
+/// Text on background and on panels must reach 4.5:1 (WCAG AA).
+pub const MIN_CONTRAST: f64 = 4.5;
+
+/// The theme studio's colours as variables (`--s-*`, mapped onto the theme
+/// tokens by the stylesheet so they also beat the light-theme rules), plus
+/// whether the result is a light or a dark surface; None when unset or unreadable.
+fn studio(get: &dyn Fn(&str) -> Option<String>) -> Option<(&'static str, Vec<(&'static str, String)>)> {
+    let bg = get("theme_bg").and_then(|v| hex(&v))?;
+    let text = get("theme_text").and_then(|v| hex(&v))?;
+    let panel = get("theme_panel").and_then(|v| hex(&v)).unwrap_or_else(|| bg.clone());
+    if contrast(&text, &bg)? < MIN_CONTRAST || contrast(&text, &panel)? < MIN_CONTRAST {
+        return None;
+    }
+    let rgb = |h: &str| (0..3).map(|i| u8::from_str_radix(&h[1 + i * 2..3 + i * 2], 16).unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");
+    let kind = if luminance(&bg)? > 0.4 { "light" } else { "dark" };
+    Some((
+        kind,
+        vec![
+            ("--s-bg", bg.clone()),
+            ("--s-bg-rgb", rgb(&bg)),
+            ("--s-panel-rgb", rgb(&panel)),
+            ("--s-fg-rgb", rgb(&text)),
+            ("--s-bg2", format!("color-mix(in srgb, {bg} 88%, {text})")),
+            ("--s-panel", panel),
+            ("--s-text", text.clone()),
+            ("--s-text2", format!("color-mix(in srgb, {text} 85%, {bg})")),
+            ("--s-muted", format!("color-mix(in srgb, {text} 62%, {bg})")),
+            ("--s-dim", format!("color-mix(in srgb, {text} 48%, {bg})")),
+            ("--s-line", format!("color-mix(in srgb, {text} 16%, {bg})")),
+            ("--s-line2", format!("color-mix(in srgb, {text} 28%, {bg})")),
+        ],
+    ))
 }
 
 /// A channel page's look, from the channel owner's settings (goes on the
@@ -188,6 +305,17 @@ pub fn channel(get: &dyn Fn(&str) -> Option<String>) -> Look {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn video_accent_is_readable() {
+        for c in ["#000000", "#ffffff", "#0a0a30", "#ff0000", "#7a5cff"] {
+            let a = super::video_accent(c).unwrap();
+            let l = super::luminance(&a).unwrap();
+            assert!((0.2..=0.6).contains(&l), "{c} -> {a} ({l})");
+        }
+        assert_eq!(super::video_accent("#888888").as_deref(), Some("#888888"));
+        assert!(super::video_accent("red").is_none());
+    }
+
     use super::*;
 
     fn from<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
@@ -202,6 +330,30 @@ mod tests {
         assert!(!l.attrs.iter().any(|(k, _)| *k == "data-density"));
         assert!(l.attrs.contains(&("data-motion", "reduce".into())));
         assert_eq!(l.declarations(), "--accent:#abcdef");
+    }
+
+    #[test]
+    fn studio_needs_readable_text() {
+        let ok = site(&from(&[("theme_bg", "#101820"), ("theme_text", "#f2f2f2"), ("theme_panel", "#1a2430")]));
+        assert!(ok.attrs.contains(&("data-studio", "dark".into())));
+        assert!(ok.declarations().contains("--s-bg:#101820"));
+        assert!(ok.declarations().contains("--s-bg-rgb:16,24,32"));
+        let light = site(&from(&[("theme_bg", "#fdf6e3"), ("theme_text", "#2b2b2b")]));
+        assert!(light.attrs.contains(&("data-studio", "light".into())));
+        let bad = site(&from(&[("theme_bg", "#777777"), ("theme_text", "#888888")]));
+        assert!(!bad.attrs.iter().any(|(k, _)| *k == "data-studio"));
+        assert!((contrast("#000000", "#ffffff").unwrap() - 21.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn section_six_options() {
+        let l = site(&from(&[("ambient_layer", "snow"), ("text_size", "120"), ("text_size_bad", "x"), ("calm_mode", "true"), ("wallpaper_media_id", "42"), ("wallpaper_dim", "5"), ("logo_style", "neon")]));
+        assert!(l.attrs.contains(&("data-ambient", "snow".into())));
+        assert!(l.attrs.contains(&("data-text", "120".into())));
+        assert!(l.attrs.contains(&("data-calm", "1".into())));
+        assert!(!l.attrs.iter().any(|(k, _)| *k == "data-logo"));
+        assert!(l.declarations().contains("--wall:url(/api/media/42/thumb.webp?w=1440)"));
+        assert!(l.declarations().contains("--wall-dim:0.90"));
     }
 
     #[test]

@@ -107,3 +107,19 @@ All of `site.js` (511 lines), `app.js` (1679) and `player/nyx-player.js` (1263) 
       (nested names, `lines:` lists, `name[]` checkbox lists, `data-tz`), so new social features are server markup.
 - [x] `messages.rs`: reply-to bar, quick reactions, "Seen", folded muted messages, video-moment cards, redraw on
       reaction/receipt changes (hash of the page).
+
+## 2026-12-18 — section 3 (downloads)
+- [x] Download page is server-drawn (`/media/{id}/download`); radios in `form[data-api-form]`.
+- [x] Downloader: several links at once, "Post privately".
+- [ ] Web offline viewing (OPFS + MSE): blocked on needing a JS service worker (see server/src/dl/TODO.md).
+
+## 2026-12-18 — section 5 (player)
+- [x] `ui.rs`: KEYMAP (account `player_keys`, from the page's player config), LOW_POWER (720p cap, no glow, no
+      sprites), `[`/`]` fine speed; `watchx::cap_quality`.
+- [ ] Chapter side panel with sprite pictures; caption drag; HEVC via MSE (engine: hvc1 in MSE where supported).
+
+## 2026-12-20 — section 6 (website look)
+- [x] `settings.rs`: SITE_ATTRS covers the 15 new look attributes; hidden `data-tz` fields send the viewer's UTC offset.
+- [x] `util.rs`: card view counts in `span.vc` (calm mode hides them).
+- [ ] Nav style, per-page density and UI sounds would need browser code: keep them in the members module (public budget).
+

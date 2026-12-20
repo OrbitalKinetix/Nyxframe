@@ -911,6 +911,37 @@ pub async fn file(req: Req) -> R<Reply> {
     crate::serve::file_reply(&req, &path.to_string_lossy(), ctype, &[("Content-Disposition", disp), ("Cache-Control", "private, no-store".into())], true).await
 }
 
+/// POST /api/downloader/jobs/{job_id}/post: keeps the finished file as a
+/// private post on the account (processed like any upload, in the background).
+pub async fn save_as_post(req: Req) -> R<Reply> {
+    let user = gate(&req).await?;
+    let me = user.i("id").unwrap_or(0);
+    let j = own_job(&req, me)?;
+    let name = j.file.clone().filter(|_| j.status == "done").ok_or_else(|| Reply::err(404, "Not ready yet."))?;
+    req.app.rate_check(&format!("upload:{me}"), req.app.settings.upload_rate_limit_per_hour, 3600).await?;
+    let src = job_dir(j.user, &j.id).join(&name);
+    let size = tokio::fs::metadata(&src).await.map(|m| m.len()).map_err(|_| Reply::err(404, "The file is gone. Download it again."))?;
+    crate::upload::room_check(&req.app, &user, size).await?;
+    let dir = crate::serve::staging_dir(&req.app);
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let temp = format!("{dir}/_upload_direct_{}.part", crate::upload::rid());
+    // A hard link when both are on one drive; a copy otherwise. The job keeps its own file.
+    if tokio::fs::hard_link(&src, &temp).await.is_err() {
+        tokio::fs::copy(&src, &temp).await.map_err(|_| Reply::err(507, "Couldn't copy the file for posting."))?;
+    }
+    let video = !name.ends_with(".m4a") && !name.ends_with(".mp3") && !name.ends_with(".opus");
+    let mut form = crate::upload::Form::new();
+    form.insert("title".into(), crate::util::cut(j.title.trim(), 200));
+    form.insert("visibility".into(), "private".into());
+    form.insert("category_name".into(), "Saved".into());
+    form.insert("category_kind".into(), if video { "video".into() } else { "image".into() });
+    form.insert("source_url".into(), j.url.clone());
+    form.insert("notify".into(), "false".into());
+    form.insert("auto_ai".into(), "false".into());
+    let filename = crate::sniff::clean_filename(&name, "download");
+    crate::upload::start_job(&req, &user, temp, size, &filename, form).await
+}
+
 /// DELETE /api/downloader/jobs/{job_id}: stops it if running and deletes it.
 pub async fn remove(req: Req) -> R<Reply> {
     let user = gate(&req).await?;

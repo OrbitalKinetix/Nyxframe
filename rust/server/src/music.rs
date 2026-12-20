@@ -352,7 +352,14 @@ pub async fn event(req: Req) -> R<Reply> {
     let id = req.pi("track_id").ok_or_else(|| Reply::err(404, "Track not found."))?;
     req.app.rate_check(&format!("music-ev:{}", req.client_ip), 600, 3600).await?;
     let col = match req.js("kind").as_deref() {
-        Some("play") => "plays",
+        Some("play") => {
+            // One play per listener and track a minute: a player that keeps
+            // restarting a track doesn't inflate its count.
+            if req.app.rate_check(&format!("music-play:{}:{id}", req.client_ip), 1, 60).await.is_err() {
+                return Ok(Reply::ok(json!({ "ok": true, "counted": false })));
+            }
+            "plays"
+        }
         Some("skip") => "skips",
         Some("complete") => "completes",
         _ => return Err(Reply::err(400, "kind must be play, skip or complete")),

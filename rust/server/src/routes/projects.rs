@@ -192,7 +192,8 @@ WATCH\n\
 • Replay heatmap and crowd moments show the parts everyone rewatches\n\
 • Clip any moment and share it, or start a watch party that plays in sync with friends\n\
 • End cards from the original YouTube video at the end of a video: tap one to open it here if it's on Nyxframe\n\
-• Save videos for offline viewing in the quality you choose\n\n\
+• Save videos for offline in the quality you choose: Nyx Origin untouched, or 720p HEVC in about 40% less space\n\
+• Smart downloads delete what you've watched and save what's next, Wi-Fi only if you like, and progress watched offline catches up once you're back online\n\n\
 SMARTER WATCHING\n\
 • Skip intro, recap and credits on series, and sponsor segments skipped for you (with Undo)\n\
 • Play next and a personal queue from any video's long-press menu; Not interested and mute a creator from the same menu\n\
@@ -232,6 +233,8 @@ Tonight's issue on Home: a cover story, the top-10 chart and new arrivals, refre
 • End cards from the original YouTube video as on-screen buttons near the end\n\
 • Long and older videos play as normal videos (no more Live mode)\n\
 • Watch parties: start one on any video or join with a code, with reactions on screen\n\
+• Save on my iPhone: pick a video on the TV and the iPhone app keeps it for offline\n\
+• Comment shower: the video's comments, and its YouTube comments, drift across the picture (switch it off in Account)\n\
 • Top Shelf: Continue Watching, Trending and New Videos on the Apple TV Home screen\n\
 • Night Gallery: the collection as an ambient picture frame, with the clock and moon phase\n\
 • Slideshow mode for photos and art\n\

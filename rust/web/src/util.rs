@@ -316,7 +316,7 @@ pub fn card(m: &Value) -> String {
     let who = m["display_name"].as_str().or(m["username"].as_str()).unwrap_or("");
     let locked = truthy(&m["locked"]);
     format!(
-        r#"<a class="card" href="/media/{}" data-id="{}"{}><div class="poster{}"{}>{}{}{}</div><div class="t">{}</div><div class="s">{} · {} views</div></a>"#,
+        r#"<a class="card" href="/media/{}" data-id="{}"{}><div class="poster{}"{}>{}{}{}</div><div class="t">{}</div><div class="s">{}<span class="vc"> · {} views</span></div></a>"#,
         id(m, "id"),
         id(m, "id"),
         if s(m, "media_kind") == "video" && !locked { r#" data-video="1""# } else { "" },

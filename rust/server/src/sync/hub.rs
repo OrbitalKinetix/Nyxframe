@@ -128,6 +128,7 @@ pub fn kind_for(path: &str) -> Option<&'static str> {
     Some(match seg.as_slice() {
         ["", "api", "media", _, "watch-progress" | "watched"] => "progress",
         ["", "api", "me", "queue", ..] => "queue",
+        ["", "api", "me", "offline-queue", ..] => "offline_queue",
         ["", "api", "media", _, "notes"] | ["", "api", "notes", ..] => "notes",
         ["", "api", "me", "settings" | "profile" | "creator-prefs", ..] => "settings",
         ["", "api", "me", "profiles", ..] => "profiles",

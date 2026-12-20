@@ -28,6 +28,7 @@ final class SyncService: SyncListener, @unchecked Sendable {
             #if os(iOS)
             // Another device asked this iPhone to delete an offline video.
             if kind == "downloads" || kind == "all" { Task { @MainActor in await OfflineStore.shared.syncWithAccount() } }
+            if kind == "offline_queue" { Task { @MainActor in await OfflineStore.shared.catchUp() } }
             #endif
         }
     }

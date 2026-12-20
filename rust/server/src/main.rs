@@ -19,6 +19,7 @@ mod endcards;
 mod config;
 mod db;
 mod discord;
+mod dl;
 mod downloader;
 mod extras;
 mod http;
@@ -250,6 +251,12 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/media/{media_id}/preview.webp", get(serve::preview))
         .route("/api/media/{media_id}/file", get(serve::file))
         .route("/api/media/{media_id}/download", get(serve::download))
+        .route("/api/media/{media_id}/download/options", get(dl::options))
+        .route("/api/media/{media_id}/download/audio.m4a", get(dl::audio))
+        .route("/api/media/{media_id}/download/extras.zip", get(dl::extras))
+        .route("/api/media/{media_id}/download-who", axum::routing::put(dl::set_who))
+        .route("/api/me/offline-queue", get(dl::queue_list).post(dl::queue_add))
+        .route("/api/me/offline-queue/{media_id}", axum::routing::delete(dl::queue_remove))
         .route("/api/media/{media_id}/hls/master.m3u8", get(serve::hls_master))
         .route("/api/media/{media_id}/hls/audio/playlist.m3u8", get(watch::audio::hls_playlist))
         .route("/api/media/{media_id}/hls/audio/{segment}", get(watch::audio::hls_segment))
@@ -398,6 +405,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/sitemap.xml", get(feeds::sitemap))
         .route("/", get(pages::home_c))
         .route("/media/{media_id}", get(pages::watch))
+        .route("/media/{media_id}/download", get(dl::page::page))
         .route("/media/{media_id}/image", get(pages::media_image))
         .route("/browse", get(pages::browse_c))
         .route("/category/{category_id}", get(pages::category_c))
@@ -422,6 +430,7 @@ fn api_routes() -> Router<app::AppRef> {
         .route("/api/downloader/jobs", get(downloader::list))
         .route("/api/downloader/jobs/{job_id}", axum::routing::delete(downloader::remove))
         .route("/api/downloader/jobs/{job_id}/file", get(downloader::file))
+        .route("/api/downloader/jobs/{job_id}/post", post(downloader::save_as_post))
         .route("/site/a/{name}", get(pages::assets::serve))
         .route("/site/site.css", get(pages::assets::serve))
         .route("/following", get(pages::feeds::following))
@@ -508,6 +517,7 @@ async fn serve_main() -> anyhow::Result<()> {
     sync::start(&app).await;
     channel::start(&app).await;
     talk::start(&app).await;
+    dl::start(&app).await;
     upload::configure(&app).await;
     let parties = nocturne::party::restore(&format!("{}/_parties.json", app.settings.uploads_dir));
     if parties > 0 {

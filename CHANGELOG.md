@@ -16,6 +16,34 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- Comment shower: in full screen, the post's comments (and the ones from YouTube) drift across the video, see-through; a comment that names a moment ("2:14") flies by at that moment. Switch it off in the player's settings menu.
+- [tvOS] Comment shower over the video in the player (Account > Playback to switch it off).
+- [tvOS] The YouTube comments of a video, under its own comments.
+- [tvOS] "Still watching?" after three videos in a row played on their own.
+- Appearance: a theme studio for your own background, text and panel colours (kept only when the text stays readable), and a theme that's light by day and dark at night on your own clock.
+- Appearance: glass, solid or true-black OLED surfaces; text size from 90% to 130%; relaxed or airy line spacing; and a narrower or full width for long text.
+- Appearance: a strong keyboard focus outline, colour palettes for red-, green- or blue-weak vision, and a Readable font.
+- Appearance: sharp, soft or round corners, and card titles on up to 3 lines.
+- Appearance: one of your own pictures as the wallpaper behind every page, dimmed as much as you like, and a quiet snow, stars or fireflies layer (still with reduced motion).
+- Appearance: calm mode hides view counts and hover previews and stops anything moving.
+- Appearance: the accent can follow the colour of the video you're watching.
+- Player look: classic, minimal or floating controls, and a thin, normal or thick progress bar in a colour of your choice.
+- Logo styles (outline, glow, pulse) and a start page of your choice: Home, Following, My Library or Browse when you open Nyxframe.
+- Player: speeds up to 4×, and [ / ] change the speed in fine 0.05× steps.
+- Player: choose your own keys for play, skip, frame step, repeat, mute, full screen, captions and speed (Settings > Playback); they follow you to every computer you sign in on.
+- Low-power playback (Settings > Playback): 720p at most, no ambient glow and no scrub pictures.
+- [iOS] Videos play at 720p at most while the iPhone is in Low Power Mode.
+- A download page for every post: each quality with its exact size (or an estimate until it's made), "Nyx Origin" for the untouched original, sound only as M4A, and captions, chapters and transcript in one small zip.
+- Downloads of a smaller quality start right away when it's already made for streaming, and a dropped download picks up where it stopped.
+- Collection and selection zips start right away and can resume, and are no longer limited to 8 GB.
+- Creators choose who can download each post: everyone, only followers, or only inside the app to watch offline.
+- "Save on my iPhone" on a post's download page and on Apple TV: the iPhone app saves it for offline next time it opens.
+- Downloader: paste several links at once, and keep a finished download as a private post on your channel.
+- [iOS] Smart downloads: a saved video is deleted once you've watched it, and the next ones from Up next are saved.
+- [iOS] Only download on Wi-Fi.
+- [iOS] Save offline in 720p HEVC: the same picture in about 40% less space.
+- [iOS] Progress watched offline reaches your account once you're back online.
+- [tvOS] "Save on my iPhone" on a video.
 - Creators can heart comments and pin one to the top of their post.
 - Comment controls for your posts: only followers can comment, slow mode, and comments with words you choose wait for your approval (Settings > Social).
 - Restrict someone (from the ⋯ menu on their channel): their comments wait for your approval and their messages arrive quietly, without them knowing.
@@ -169,6 +197,9 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- Night Gallery no longer shows pictures that may be 18+ to anyone who isn't age-verified (it now also leaves out groups of posts where many are 18+).
+- [tvOS] Up next no longer bounces back and forth between two videos.
+- The site soundtrack no longer floods the server when a track restarts or inflates its play counts.
 - YouTube playlist and channel imports download again: every video was failing with "Requested format is not available" after YouTube's latest change.
 - Playlist notifications go out as soon as each video is posted (and the same notice updates as more arrive), so a server restart in the middle of a download pass no longer loses them.
 - A video quality that was just starting could be wrongly skipped as unplayable if its first piece was fetched mid-write; the server now waits until it is complete.

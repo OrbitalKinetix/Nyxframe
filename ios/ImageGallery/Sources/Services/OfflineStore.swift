@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// Offline videos for SwiftUI. All the work (queue, resumable downloads,
 /// storage limit, revalidation) is the Rust core's `OfflineLibrary`; this
@@ -12,6 +13,7 @@ final class OfflineStore: ObservableObject {
 
     let library: OfflineLibrary
     private let relay = Relay()
+    private let path = NWPathMonitor()
 
     private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -20,7 +22,37 @@ final class OfflineStore: ObservableObject {
         relay.store = self
         library.setListener(listener: relay)
         reload()
+        // "Only on Wi-Fi": the core waits while the connection is cellular or metered.
+        let lib = library
+        path.pathUpdateHandler = { p in lib.setConditionsOk(ok: p.status == .satisfied && !p.isExpensive && !p.isConstrained) }
+        path.start(queue: DispatchQueue(label: "nyx.offline.path"))
         library.resume()
+    }
+
+    var smart: Bool {
+        get { library.smart() }
+        set { library.setSmart(on: newValue); objectWillChange.send() }
+    }
+
+    var wifiOnly: Bool {
+        get { library.wifiOnly() }
+        set { library.setWifiOnly(on: newValue); objectWillChange.send() }
+    }
+
+    /// Where a saved video was left while offline (sent later by `flushProgress`).
+    func recordProgress(_ mediaId: Int64, position: Double, duration: Double) {
+        library.recordProgress(mediaId: mediaId, positionSeconds: position, durationSeconds: duration)
+    }
+
+    /// Played to the end: smart downloads swap it for the next from Up next.
+    func finishedWatching(_ mediaId: Int64) async {
+        if await library.finishedWatching(mediaId: mediaId) > 0 || library.smart() { reload() }
+    }
+
+    /// Videos queued from the TV or the website, and progress watched offline.
+    func catchUp() async {
+        if await library.pullQueue() > 0 { reload() }
+        _ = await library.flushProgress()
     }
 
     func reload() {
@@ -65,6 +97,7 @@ final class OfflineStore: ObservableObject {
 
     func revalidate() async {
         _ = await library.revalidate()
+        await catchUp()
         reload()
     }
 

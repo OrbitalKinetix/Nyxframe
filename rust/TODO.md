@@ -12,8 +12,24 @@ only 720p / 360p / 144p. One release per section; owner approved all.
       Schema `scripts/pg_add_channel.sql` (run at start). Open items in `server/src/channel/TODO.md`.
 - [x] Section 2 — social (server `server/src/talk/`, web `site.rs` api_actions + `messages.rs`, core `social.rs`,
       Swift repost item). Schema `scripts/pg_add_social.sql`. Open items in `server/src/talk/TODO.md`.
-- [ ] 3 — downloads · [ ] 3 — downloads · [ ] 5 — player · [ ] 6 — looks · [ ] ladder + storage
-- Public wasm budget (gzip): 356,098 B before → 362,280 B after section 4 (+1.7%), 365,462 B after section 1 (+2.6%), 367,270 B after section 2 (+3.1%; plan cap +5% overall: ~6.6 KB left,
+- [x] Section 3 — downloads (server `server/src/dl/`, download page, streamed zips, core offline queue/smart/
+      Wi-Fi/offline progress, Swift glue). Schema `scripts/pg_add_downloads.sql`. Open items in `server/src/dl/TODO.md`.
+- [x] Section 5 — player. Most of the plan's list was already in `web/src/ui.rs` / `addons.rs` (chapters on the bar,
+      A-B repeat, frame step + snapshot, scrub sprites, ambient glow, PiP/mini player, stats, heatmap with a viewer
+      minimum, comment dots, clip maker, zoom, transcript search, caption styles). Added: 4× + fine 0.05× steps,
+      synced custom keys (`player_keys`), low-power mode (`player_low_power`), iOS Low Power Mode 720p cap.
+      Open: chapter side panel with sprite pictures, caption drag, HEVC through MSE, keys/gestures in the apps.
+- [x] Section 6 — website look (`forms/src/look.rs` choices + `site()` attributes, theme studio `--s-*` vars with a
+      4.5:1 contrast check, `video_accent`; `server/src/user_settings.rs` defaults/validation; `pages/mod.rs` day/night
+      theme on the viewer's clock, start-page redirect, video accent; `static/site.css` "Website look, part 2";
+      Appearance card in `pages/settings.rs`, live preview/autosave through `web/src/settings.rs`).
+      Deferred: nav style, home layout builder, density per page, UI sounds, per-category accents, theme gallery.
+- [ ] Ladder ("Nyx Origin" + 720p/360p/144p) + storage savings at the same quality.
+- [x] 2026-12-20 owner report: Night Gallery 18+ leak closed (`nocturne/gallery.rs` RISKY_GROUPS for viewers not
+      cleared for 18+), soundtrack event loop (core `music.rs` play-event dedupe, no restart past the air slot,
+      ended-debounce; server counts one play per listener/track/minute), comment shower (`player/src/shower.rs`,
+      web `addons.rs`, core `shower.rs`). Track 35's inflated play count was left as is.
+- Public wasm budget (gzip): 356,098 B before → 362,280 B after section 4 (+1.7%), 365,462 B after section 1 (+2.6%), 367,270 B after section 2 (+3.1%), 367,351 B after section 3 (+3.2%), 368,651 B after section 5, 368,690 B after section 6 (+3.5%; plan cap +5% overall: ~5.2 KB left,
   so sections 3/5/6 keep UI server-drawn or in the members module).
 
 ## 2026-12-17 — YouTube imports failing ("Requested format is not available")

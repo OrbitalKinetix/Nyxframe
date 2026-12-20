@@ -40,6 +40,39 @@ fn icon(n: &str) -> String {
     format!(r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{d}"/></svg>"#)
 }
 
+thread_local! {
+    /// The viewer's own keys (Settings > Player): (their key, the built-in key it stands for).
+    static KEYMAP: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Low-power mode (Settings > Player): 720p at most, no glow, no scrub pictures.
+    static LOW_POWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The built-in key for an action, as the account stores it (`player_keys`).
+fn builtin_key(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "play" => "k",
+        "back" => "j",
+        "forward" => "l",
+        "frame_back" => ",",
+        "frame_forward" => ".",
+        "loop" => "r",
+        "mute" => "m",
+        "fullscreen" => "f",
+        "captions" => "c",
+        "faster" => ">",
+        "slower" => "<",
+        _ => return None,
+    })
+}
+
+fn remap(key: String) -> String {
+    KEYMAP.with(|m| m.borrow().iter().find(|(k, _)| *k == key).map(|(_, d)| d.clone())).unwrap_or(key)
+}
+
+pub(crate) fn low_power() -> bool {
+    LOW_POWER.with(|l| l.get())
+}
+
 fn pref_get(k: &str) -> Option<Value> {
     store_get(&format!("nyx.player.{k}")).and_then(|v| serde_json::from_str(&v).ok())
 }
@@ -167,6 +200,8 @@ pub fn start() {
     let Some(root) = q("#nyx-player") else { return };
     let o: Value = root.get_attribute("data-config").and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
     class(&root, "nyxp", true);
+    KEYMAP.with(|m| *m.borrow_mut() = o["keys"].as_object().into_iter().flatten().filter_map(|(a, k)| Some((k.as_str()?.to_string(), builtin_key(a)?.to_string()))).collect());
+    LOW_POWER.with(|l| l.set(o["lowPower"].as_bool() == Some(true)));
     let poster = s(&o, "poster");
     root.set_inner_html(&format!(
         r#"
@@ -664,6 +699,11 @@ impl P {
                 q_ = cap;
             }
         }
+        if q_ == "auto" && low_power() {
+            if let Some(cap) = crate::watchx::cap_quality(&self.quality_names.borrow(), 720) {
+                q_ = cap;
+            }
+        }
         if q_ == "auto" {
             return;
         }
@@ -878,6 +918,7 @@ impl P {
             ("C", "Captions"),
             ("R", "Repeat a section (press at the start, then the end)"),
             ("< / >", "Slower / faster"),
+            ("[ / ]", "Slower / faster by 0.05×"),
             ("0–9", "Jump to 0–90%"),
             ("?", "This list"),
         ];
@@ -1218,7 +1259,7 @@ async fn load_extras(p: Rc<P>) {
     if chs.len() > 1 {
         p.set_chapters(chs);
     }
-    if s(&x["sprite"], "status") == "ready" && !s(&x["sprite"], "vtt_url").is_empty() {
+    if !low_power() && s(&x["sprite"], "status") == "ready" && !s(&x["sprite"], "vtt_url").is_empty() {
         let vtt_url = s(&x["sprite"], "vtt_url").to_string();
         if let Some(t) = crate::util::get_text(&vtt_url).await {
             let base = web_sys::Url::new_with_base(&vtt_url, &win().location().href().unwrap_or_default()).map(|u| u.href()).unwrap_or(vtt_url);
@@ -1248,7 +1289,7 @@ fn setup_ambient(p: &Rc<P>) {
     let Some(theatre) = p.root.closest(".theatre").ok().flatten() else { return };
     let existing = qin(&theatre, ".nyxp-ambient");
     stop_every(p.ambient_timer.get());
-    if !pref_bool("ambient", true) {
+    if !pref_bool("ambient", true) || low_power() {
         if let Some(c) = existing {
             c.remove();
         }
@@ -2048,7 +2089,7 @@ fn bind(p: &Rc<P>) {
             if k.meta_key() || k.ctrl_key() || k.alt_key() {
                 return;
             }
-            let key = k.key().to_lowercase();
+            let key = remap(k.key().to_lowercase());
             let v = &p2.v;
             if key == " " || key == "k" {
                 e.prevent_default();
@@ -2155,6 +2196,14 @@ fn bind(p: &Rc<P>) {
                 }
                 "<" => {
                     p2.speed(-1);
+                    true
+                }
+                // Fine steps of 0.05× (pitch stays as it is).
+                "[" | "]" => {
+                    let next = policy::fine_speed(v.playback_rate(), if key == "]" { 1 } else { -1 });
+                    v.set_playback_rate(next);
+                    pref_set("speed", json!(next));
+                    p2.flash(&format!("{next}×"));
                     true
                 }
                 "?" => {

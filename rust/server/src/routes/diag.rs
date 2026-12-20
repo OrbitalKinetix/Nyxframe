@@ -47,7 +47,8 @@ pub async fn media_playback(req: Req) -> R<Reply> {
         "media_error_code": num(&req, "media_error_code"),
         "using_hls_js": truthy(req.json.get("using_hls_js")),
         "viewer_id": viewer,
-        "client": some(field(&req, "client", 16)),
+        // The apps say which one they are in X-Nyx-Client (ios / tvos).
+        "client": some(Some(field(&req, "client", 16)).filter(|c| !c.is_empty()).or_else(|| req.header("x-nyx-client").map(|c| cut(&c.to_lowercase(), 16))).unwrap_or_default()),
         "error": some(cut(&vstr(req.json.get("error")).unwrap_or_default(), 200)),
     });
     if outcome == "error" {

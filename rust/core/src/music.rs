@@ -156,6 +156,22 @@ struct State {
     skew: f64,
     sync_at: f64,
     syncing: bool,
+    /// The last "play" reported to the server: (track id, when).
+    last_play_event: (i64, f64),
+    /// When the player last said a track ended (re-check at most every 2 s).
+    last_ended: f64,
+}
+
+/// Whether a track start counts as a new "play" (not the same track again
+/// within 30 s).
+fn play_counts(last: (i64, f64), id: i64, t: f64) -> bool {
+    last.0 != id || t - last.1 >= 30.0
+}
+
+/// Whether `live` seconds into a track's air slot of `slot` seconds is
+/// already past it (unknown lengths never are).
+fn past_air_end(live: f64, slot: f64) -> bool {
+    slot > 0.0 && live >= slot - 0.25
 }
 
 #[derive(uniffi::Object)]
@@ -321,7 +337,13 @@ impl MusicEngine {
         st.last_position = st.position;
         st.stalled_for = 0.0;
         st.crossfading_until = now() + fade;
-        self.post_event(st.tracks[i].id, "play");
+        // One "play" per track start: a player that restarts (seeks, the
+        // watchdog, a station with one track) doesn't count it again.
+        let id = st.tracks[i].id;
+        if play_counts(st.last_play_event, id, now()) {
+            st.last_play_event = (id, now());
+            self.post_event(id, "play");
+        }
         MusicCommand::Play { track: st.meta[i].clone(), start_at: st.tracks[i].start() + at.max(0.0), volume: self.volume(st, Some(i)), fade_seconds: fade }
     }
 
@@ -373,6 +395,13 @@ impl MusicEngine {
         let i = Self::index_of(st, id)?;
         let on_player = st.current.map(|c| st.tracks[c].id);
         let live = (Self::server_now(st) - started).max(0.0);
+        // Its time on the air is over (the server hasn't moved on yet): starting
+        // at `live` would seek past the end of the file, end at once and ask
+        // again in a loop. Wait for the hand-over instead.
+        if past_air_end(live, m::air_slot(&st.tracks[i])) {
+            st.sync_at = st.sync_at.min(now() + 2.0);
+            return None;
+        }
         if changed && on_player == Some(id) && now() < st.crossfading_until {
             return None; // already crossfading into it
         }
@@ -696,8 +725,13 @@ impl MusicEngine {
     pub fn track_ended(self: Arc<Self>) {
         let soon = {
             let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
-            st.sync_at = st.sync_at.min(now() + 1.0);
-            now() >= st.crossfading_until
+            let t = now();
+            // A file that ends again right away (seeked past its end) must not
+            // turn into a request loop: check in at most every 2 seconds.
+            let quick = t - st.last_ended < 2.0;
+            st.last_ended = t;
+            st.sync_at = st.sync_at.min(t + if quick { 2.0 } else { 1.0 });
+            !quick && t >= st.crossfading_until
         };
         if soon {
             self.sync();
@@ -879,6 +913,19 @@ impl MusicEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loops_dont_count_or_spin() {
+        // The same track again within 30 s is not another play.
+        assert!(play_counts((0, 0.0), 35, 100.0));
+        assert!(!play_counts((35, 100.0), 35, 110.0));
+        assert!(play_counts((35, 100.0), 35, 131.0));
+        assert!(play_counts((35, 100.0), 36, 101.0));
+        // Past the air slot: wait for the hand-over rather than seek past the end.
+        assert!(past_air_end(236.0, 235.6));
+        assert!(!past_air_end(100.0, 235.6));
+        assert!(!past_air_end(9999.0, 0.0));
+    }
 
     struct NoStore;
     impl crate::PlatformStore for NoStore {

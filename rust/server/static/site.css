@@ -974,6 +974,7 @@ details.ext-desc > div { margin-top: 8px; white-space: pre-wrap; color: var(--te
 :root[data-font=serif] { --body: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; --head: "Iowan Old Style", "Palatino Linotype", Georgia, serif; }
 :root[data-font=mono] { --body: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; --head: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace; }
 :root[data-font=rounded] { --body: ui-rounded, "SF Pro Rounded", "Nunito", "Quicksand", "Varela Round", system-ui, sans-serif; --head: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif; }
+:root[data-font=readable] { --body: "Atkinson Hyperlegible", "Atkinson Hyperlegible Next", Verdana, "Segoe UI", system-ui, sans-serif; --head: "Atkinson Hyperlegible", Verdana, system-ui, sans-serif; letter-spacing: .01em; }
 :root[data-font=mono] body { font-size: 14px; }
 
 /* ---- density + spacing ---------------------------------------------------------------------- */
@@ -1935,3 +1936,83 @@ button.nx-row:hover, .nx-row.on { border-color: var(--accent); }
 .fw-list{display:flex;gap:1rem;overflow-x:auto}
 .fw{display:flex;flex-direction:column;gap:.3rem;width:220px;flex:none;text-decoration:none;color:inherit;font-size:.85rem}
 .fw img{aspect-ratio:16/9;object-fit:cover;border-radius:10px}
+
+/* Downloads part 2 (2026-12-18): /media/{id}/download. */
+.dl-opts h2{margin:1.1rem 0 .5rem;font-size:1rem}
+.dl-opts h2:first-child{margin-top:0}
+.dl-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.5rem}
+.dl-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem}
+.dl-list li .btn{min-width:9.5rem;justify-content:flex-start}
+.dl-list li small{flex-basis:100%;margin-left:.2rem}
+label.radio{display:flex;gap:.5rem;align-items:baseline;margin:.35rem 0;cursor:pointer}
+
+/* ---- Website look, part 2 (plan section 6). Each option is one attribute on <html>. ---- */
+/* Theme studio: own colours (checked for 4.5:1 text contrast on the server). Later in the file than the light theme, so it wins. */
+:root[data-studio] { --bg: var(--s-bg); --bg2: var(--s-bg2); --panel: var(--s-panel); --text: var(--s-text); --text2: var(--s-text2); --muted: var(--s-muted); --dim: var(--s-dim); --line: var(--s-line); --line2: var(--s-line2); --bg-rgb: var(--s-bg-rgb); --panel-rgb: var(--s-panel-rgb); --fg-rgb: var(--s-fg-rgb); }
+:root[data-studio=dark] { color-scheme: dark; }
+:root[data-studio=light] { color-scheme: light; }
+/* Surface material */
+:root[data-material=glass] :is(.desc, .panel, .box, .card .poster + .t) { background: rgba(var(--panel-rgb), .55); backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3); }
+:root[data-material=glass] .top.solid { background: rgba(var(--bg-rgb), .6); backdrop-filter: blur(18px) saturate(1.4); }
+:root[data-material=solid] .top.solid, :root[data-material=solid] .desc { backdrop-filter: none; background: var(--panel); }
+:root[data-material=oled]:not([data-studio]) { --bg: #000; --bg2: #050505; --panel: #0b0b0d; --line: #1a1a1f; --bg-rgb: 0,0,0; --panel-rgb: 11,11,13; }
+/* Text size and line spacing (text only: layout stays put) */
+:root[data-text="90"] { --ts: .9; } :root[data-text="110"] { --ts: 1.1; } :root[data-text="120"] { --ts: 1.2; } :root[data-text="130"] { --ts: 1.3; }
+:root[data-text] body { font-size: calc(15px * var(--ts, 1)); }
+:root[data-text] .card .t { font-size: calc(14px * var(--ts, 1)); }
+:root[data-text] :is(.card .s, .comment span, .comment .likes) { font-size: calc(12px * var(--ts, 1)); }
+:root[data-text] .comment b { font-size: calc(13px * var(--ts, 1)); }
+:root[data-lines=relaxed] body { line-height: 1.7; } :root[data-lines=airy] body { line-height: 1.9; }
+:root[data-lines] :is(.comment p, .desc) { line-height: inherit; }
+/* Reading width: descriptions, comments and long text */
+:root[data-read=narrow] :is(.desc, .comment p, .page-head p) { max-width: 60ch; }
+:root[data-read=wide] :is(.desc, .comment p, .page-head p) { max-width: none; }
+/* Focus ring */
+:root[data-focus=strong] :focus-visible { outline: 3px solid var(--accent2) !important; outline-offset: 3px !important; box-shadow: 0 0 0 6px rgba(var(--bg-rgb), .9) !important; }
+/* Colour vision: accents and status colours from the Okabe-Ito set, which stay distinct for each type */
+:root[data-vision=protan], :root[data-vision=deutan] { --accent: #0072b2; --accent2: #e69f00; --good: #56b4e9; --good-ink: #8fd0f5; --bad-ink: #f0c060; --warn-ink: #f5e66a; }
+:root[data-vision=tritan] { --accent: #d55e00; --accent2: #cc79a7; --good: #009e73; --good-ink: #5fd0b0; --bad-ink: #ff9a7a; --info-ink: #e0a0c8; }
+/* Card corners and title lines */
+:root[data-radius=sharp] { --radius: 2px; } :root[data-radius=soft] { --radius: 10px; } :root[data-radius=round] { --radius: 20px; }
+:root[data-tlines="2"] { --title-lines: 2; } :root[data-tlines="3"] { --title-lines: 3; }
+:root[data-tlines]:not([data-tlines="1"]) .card .t { white-space: normal; display: -webkit-box; -webkit-line-clamp: var(--title-lines); -webkit-box-orient: vertical; overflow: hidden; }
+/* Player skin, bar size and bar colour */
+:root[data-pbar=thin] .nyxp-track { height: 2px; } :root[data-pbar=thin] .nyxp-bar:hover .nyxp-track { height: 4px; }
+:root[data-pbar=thick] .nyxp-track { height: 7px; } :root[data-pbar=thick] .nyxp-bar:hover .nyxp-track, :root[data-pbar=thick] .nyxp.scrubbing .nyxp-track { height: 10px; }
+:root[data-pbar=thick] .nyxp-bar { height: 24px; }
+.nyxp-played, .nyxp-knob { background: var(--pbar, var(--accent)); }
+:root[data-pskin=minimal] .nyxp-shade { height: 90px; opacity: .7; }
+:root[data-pskin=minimal] .nyxp-row button:not([data-a=play], [data-a=full]) { opacity: .6; }
+:root[data-pskin=minimal] .nyxp-mark { display: none; }
+:root[data-pskin=floating] .nyxp-shade { display: none; }
+:root[data-pskin=floating] .nyxp-ui { left: 12px; right: 12px; bottom: 12px; padding: 4px 12px 6px; border-radius: 16px; background: rgba(12,12,16,.62); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+/* Logo */
+:root[data-logo=outline] .brand { color: transparent; -webkit-text-stroke: 1px var(--text); }
+:root[data-logo=outline] .brand b { -webkit-text-stroke: 1px var(--accent); color: transparent; }
+:root[data-logo=glow] .brand b { text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 28px color-mix(in srgb, var(--accent) 40%, transparent); }
+:root[data-logo=pulse] .brand b { animation: nyx-logo-pulse 3.2s ease-in-out infinite; }
+@keyframes nyx-logo-pulse { 50% { opacity: .55; text-shadow: 0 0 16px var(--accent); } }
+/* Calm mode: no view counts, no hover previews, no heat map, nothing moving */
+:root[data-calm] :is(.card .vc, .hero .vc, .nyxp-heat, .trend-badge) { display: none !important; }
+:root[data-calm] .brand b { animation: none; }
+/* Wallpaper: one of the viewer's own images behind every page, dimmed for readability */
+:root[data-wall] body, :root[data-ambient]:not([data-ambient=none]) body { background: transparent; }
+:root[data-wall] body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(rgba(var(--bg-rgb), var(--wall-dim)), rgba(var(--bg-rgb), var(--wall-dim))), var(--wall) center / cover no-repeat; }
+/* Ambient layer: one 300px tile per effect, moved by exactly one tile per loop (compositor only, seamless) */
+:root[data-ambient]:not([data-ambient=none]):not([data-calm]):not([data-motion=reduce]) body::after { content: ""; position: fixed; inset: -300px 0 0; z-index: -1; pointer-events: none; opacity: .55; background-size: 300px 300px; animation: nyx-drift 30s linear infinite; will-change: transform; }
+:root[data-ambient=snow] body::after { background-image: radial-gradient(2px 2px at 20% 30%, #fff 60%, transparent), radial-gradient(1.5px 1.5px at 70% 10%, #fff 60%, transparent), radial-gradient(2.5px 2.5px at 45% 70%, #fff 60%, transparent), radial-gradient(1.5px 1.5px at 85% 55%, #fff 60%, transparent), radial-gradient(2px 2px at 5% 85%, #fff 60%, transparent); }
+:root[data-ambient=stars] body::after { animation-duration: 140s; background-image: radial-gradient(1px 1px at 10% 20%, #fff, transparent), radial-gradient(1px 1px at 60% 80%, #cfd8ff, transparent), radial-gradient(1.5px 1.5px at 35% 55%, #fff, transparent), radial-gradient(1px 1px at 80% 35%, #ffe9c2, transparent), radial-gradient(1px 1px at 92% 90%, #fff, transparent); }
+:root[data-ambient=fireflies] body::after { animation-duration: 70s; opacity: .7; background-image: radial-gradient(3px 3px at 25% 40%, #ffd86b, transparent 70%), radial-gradient(2.5px 2.5px at 75% 65%, #f7ff8a, transparent 70%), radial-gradient(3px 3px at 55% 15%, #ffcf5a, transparent 70%); }
+:root[data-theme=light][data-ambient=snow] body::after { filter: invert(.6); }
+@keyframes nyx-drift { to { transform: translateY(300px); } }
+@media (prefers-reduced-motion: reduce) { :root[data-ambient] body::after, :root[data-logo=pulse] .brand b { animation: none !important; } }
+
+/* ---- Comment shower: the post's comments drifting across the full-screen player, see-through ---- */
+.nyxp-shower { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; display: none; }
+.nyxp.full .nyxp-shower { display: block; }
+.nyxp-shower span { position: absolute; left: 100%; top: calc(7% + var(--lane) * 10%); white-space: nowrap; max-width: 80vw; overflow: hidden; text-overflow: ellipsis; font: 600 clamp(16px, 1.7vw, 26px)/1.3 var(--body); color: rgba(255,255,255,.78); text-shadow: 0 1px 3px rgba(0,0,0,.75), 0 0 12px rgba(0,0,0,.45); animation: nyxp-fly var(--fly, 11s) linear forwards; will-change: transform; }
+.nyxp-shower span b { font-weight: 800; color: color-mix(in srgb, var(--accent) 70%, #fff); opacity: .85; margin-right: .5em; font-size: .78em; }
+.nyxp-shower span b:empty { display: none; }
+.nyxp-shower span i { font-style: normal; }
+@keyframes nyxp-fly { to { transform: translateX(calc(-100vw - 100%)); } }
+.nyxp.idle .nyxp-shower span { color: rgba(255,255,255,.7); }

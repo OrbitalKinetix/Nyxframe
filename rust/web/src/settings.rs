@@ -15,7 +15,10 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Element, FormData};
 
-const SITE_ATTRS: [&str; 12] = ["data-theme", "data-density", "data-layout", "data-gap", "data-ratio", "data-hover", "data-info", "data-border", "data-font", "data-motion", "data-blur-video", "data-tint"];
+const SITE_ATTRS: [&str; 27] = [
+    "data-theme", "data-density", "data-layout", "data-gap", "data-ratio", "data-hover", "data-info", "data-border", "data-font", "data-motion", "data-blur-video", "data-tint",
+    "data-material", "data-text", "data-lines", "data-read", "data-focus", "data-ambient", "data-vision", "data-radius", "data-tlines", "data-pskin", "data-pbar", "data-logo", "data-calm", "data-studio", "data-wall",
+];
 const CH_ATTRS: [&str; 14] = ["data-playout", "data-banner", "data-card", "data-stats", "data-focus", "data-align", "data-avatar", "data-media", "data-surface", "data-social", "data-featured", "data-name", "data-header", "data-backdrop"];
 
 fn done(form: &Element, msg: &str) {
@@ -134,6 +137,10 @@ fn fields_of(form: &Element) -> Map<String, Value> {
             }
             Some("range") | Some("number") => {
                 body.insert(name, json!(value(&el).parse::<f64>().unwrap_or(0.0)));
+            }
+            // The viewer's own clock (minutes east of UTC), for the day/night theme.
+            _ if el.has_attribute("data-tz") => {
+                body.insert(name, json!(-(js_sys::Date::new_0().get_timezone_offset() as i64)));
             }
             _ => {
                 body.insert(name, json!(value(&el)));

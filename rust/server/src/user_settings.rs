@@ -20,7 +20,14 @@ pub fn defaults() -> Map<String, Value> {
         "card_hover_effect": "lift", "card_aspect_ratio": "free", "media_border_style": "none",
         "gallery_font": "system", "card_info_display": "below", "column_gap": "normal",
         "watermark_text": "", "discord_webhook_url": "",
-        "profile_surface_opacity": 1, "profile_surface_blur": 0, "custom_css": ""
+        "profile_surface_opacity": 1, "profile_surface_blur": 0, "custom_css": "",
+        "player_keys": {}, "player_low_power": false,
+        "theme_schedule": "off", "surface_material": "standard", "text_size": "100", "line_spacing": "normal",
+        "reading_width": "normal", "focus_ring": "normal", "ambient_layer": "none", "vision_palette": "normal",
+        "card_radius": "soft", "card_title_lines": "2", "player_skin": "classic", "player_bar_size": "normal",
+        "logo_style": "classic", "start_page": "home", "calm_mode": false, "accent_follow_video": false,
+        "player_bar_color": "", "theme_bg": "", "theme_text": "", "theme_panel": "",
+        "wallpaper_media_id": 0, "wallpaper_dim": 0.55, "tz_offset_min": 0
     });
     match v {
         Value::Object(m) => m,
@@ -118,7 +125,7 @@ pub fn clean_user_settings(payload: &Map<String, Value>, existing: &Value) -> Re
                 return Err(format!("Invalid {key}."));
             }
             json!(choice)
-        } else if matches!(key.as_str(), "accent_color" | "accent_secondary" | "gallery_bg_color" | "profile_bg_color") {
+        } else if matches!(key.as_str(), "accent_color" | "accent_secondary" | "gallery_bg_color" | "profile_bg_color" | "player_bar_color" | "theme_bg" | "theme_text" | "theme_panel") {
             if truthy(vref) && value != "" { json!(clean_color(vref)?) } else { json!("") }
         } else {
             match key.as_str() {
@@ -148,12 +155,63 @@ pub fn clean_user_settings(payload: &Map<String, Value>, existing: &Value) -> Re
                     num(n.clamp(0.0, 24.0))
                 }
                 "custom_css" => json!(crate::util::cut(&vstr(vref).unwrap_or_default(), 4000)),
+                "player_keys" => clean_keys(value)?,
+                "wallpaper_media_id" => json!(vnum(vref).unwrap_or(0.0).max(0.0) as i64),
+                "tz_offset_min" => json!((vnum(vref).unwrap_or(0.0) as i64).clamp(-14 * 60, 14 * 60)),
+                "wallpaper_dim" => json!(((vnum(vref).unwrap_or(0.55).clamp(0.2, 0.9)) * 100.0).round() / 100.0),
                 _ => json!(truthy(vref)),
             }
         };
         s.insert(key.clone(), out);
     }
+    // Theme studio: refuse colours that make text hard to read.
+    let col = |k: &str| s.get(k).and_then(|v| v.as_str()).filter(|c| !c.is_empty()).map(str::to_string);
+    if let (Some(bg), Some(text)) = (col("theme_bg"), col("theme_text")) {
+        let panel = col("theme_panel").unwrap_or_else(|| bg.clone());
+        let worst = nyxframe_forms::look::contrast(&text, &bg).unwrap_or(0.0).min(nyxframe_forms::look::contrast(&text, &panel).unwrap_or(0.0));
+        if worst < nyxframe_forms::look::MIN_CONTRAST {
+            return Err(format!("Those colours are hard to read (contrast {worst:.1}:1, needs 4.5:1). Pick a lighter text or a darker background."));
+        }
+    }
     Ok(Value::Object(s))
+}
+
+/// Player actions that can get their own key, with the built-in key.
+pub const PLAYER_KEYS: [(&str, &str, &str); 11] = [
+    ("play", "k", "Play / pause"),
+    ("back", "j", "Back 10 s"),
+    ("forward", "l", "Forward 10 s"),
+    ("frame_back", ",", "Frame back (paused)"),
+    ("frame_forward", ".", "Frame forward (paused)"),
+    ("loop", "r", "A-B repeat"),
+    ("mute", "m", "Mute"),
+    ("fullscreen", "f", "Full screen"),
+    ("captions", "c", "Captions"),
+    ("faster", ">", "Faster"),
+    ("slower", "<", "Slower"),
+];
+
+/// `{action: key}`: known actions, one short key each, no key used twice;
+/// keys equal to the built-in one are dropped.
+fn clean_keys(v: &Value) -> Result<Value, String> {
+    let mut out = Map::new();
+    let mut used = std::collections::HashSet::new();
+    for (action, key) in v.as_object().into_iter().flatten() {
+        let Some((_, default, label)) = PLAYER_KEYS.iter().find(|p| p.0 == action) else { continue };
+        let k = key.as_str().unwrap_or("").trim().to_lowercase();
+        let k = if k == "space" { " ".to_string() } else { k };
+        if k.is_empty() || k == *default {
+            continue;
+        }
+        if k.chars().count() > 12 || k.chars().any(|c| c.is_control()) {
+            return Err(format!("Pick one key for {label}."));
+        }
+        if !used.insert(k.clone()) {
+            return Err(format!("The key \"{k}\" is used twice."));
+        }
+        out.insert(action.clone(), json!(k));
+    }
+    Ok(Value::Object(out))
 }
 
 /// Whole numbers as integers (cjson prints 1, not 1.0).
@@ -204,4 +262,17 @@ pub fn clean_profile_updates(p: &Value) -> Result<ProfileUpdate, String> {
         }
     }
     Ok(u)
+}
+
+#[cfg(test)]
+mod key_tests {
+    use serde_json::json;
+
+    #[test]
+    fn player_keys_are_cleaned() {
+        let v = super::clean_keys(&json!({ "play": "P", "mute": "m", "nope": "x", "back": "" })).unwrap();
+        assert_eq!(v, json!({ "play": "p" }));
+        assert!(super::clean_keys(&json!({ "play": "x", "mute": "x" })).is_err());
+        assert_eq!(super::clean_keys(&json!({ "play": "space" })).unwrap(), json!({ "play": " " }));
+    }
 }

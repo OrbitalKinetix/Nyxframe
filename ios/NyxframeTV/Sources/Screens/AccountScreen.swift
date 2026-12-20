@@ -555,6 +555,7 @@ private struct TVMusicRecent: View {
 
 private struct PlaybackSettings: View {
     @State private var quality = PlaybackPreferences.quality
+    @State private var shower = WatchingPreferences.commentShower
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -567,6 +568,12 @@ private struct PlaybackSettings: View {
                         PlaybackPreferences.quality = option.0
                     }
                 }
+            }
+            .focusSection()
+            HStack(spacing: 16) {
+                Text("COMMENTS ON THE VIDEO").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.mist)
+                TVPill(title: "On", isSelected: shower) { shower = true; WatchingPreferences.commentShower = true }
+                TVPill(title: "Off", isSelected: !shower) { shower = false; WatchingPreferences.commentShower = false }
             }
             .focusSection()
         }

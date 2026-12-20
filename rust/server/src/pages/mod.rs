@@ -299,7 +299,15 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
     let prefs = user.map(|u| &u["user_settings"]);
     let look = prefs.map(|p| nyxframe_forms::look::site(&crate::user_settings::lookup(p))).unwrap_or_default();
     let la = |name: &str| look.attrs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone());
-    let theme = la("data-theme");
+    // Day and night: light 07:00-19:00 and dark otherwise, in the viewer's own time.
+    let theme = match prefs.and_then(|p| p["theme_schedule"].as_str()) {
+        Some("night") => {
+            let tz = prefs.and_then(|p| p["tz_offset_min"].as_i64()).unwrap_or(0);
+            let hour = (crate::util::now() + tz * 60).rem_euclid(86_400) / 3600;
+            Some(if (7..19).contains(&hour) { "light".to_string() } else { "dark".to_string() })
+        }
+        _ => la("data-theme"),
+    };
     let pref_off = |k: &str| prefs.is_some_and(|p| p[k].as_bool() == Some(false));
     // Personal CSS: only ever added to the owner's own pages.
     let own_css = prefs.and_then(|p| p["custom_css"].as_str()).map(str::trim).filter(|c| !c.is_empty()).map(|c| c.replace("</", "<\\/"));
@@ -307,7 +315,10 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
         (DOCTYPE)
         html lang="en" data-theme=[theme.clone()] data-density=[la("data-density")] data-layout=[la("data-layout")] data-gap=[la("data-gap")] data-ratio=[la("data-ratio")]
             data-hover=[la("data-hover")] data-info=[la("data-info")] data-border=[la("data-border")] data-font=[la("data-font")] data-motion=[la("data-motion")]
-            data-blur-video=[la("data-blur-video")] data-tint=[la("data-tint")] {
+            data-blur-video=[la("data-blur-video")] data-tint=[la("data-tint")]
+            data-material=[la("data-material")] data-text=[la("data-text")] data-lines=[la("data-lines")] data-read=[la("data-read")] data-focus=[la("data-focus")]
+            data-ambient=[la("data-ambient")] data-vision=[la("data-vision")] data-radius=[la("data-radius")] data-tlines=[la("data-tlines")] data-pskin=[la("data-pskin")]
+            data-pbar=[la("data-pbar")] data-logo=[la("data-logo")] data-calm=[la("data-calm")] data-studio=[la("data-studio")] data-wall=[la("data-wall")] {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
@@ -336,7 +347,7 @@ pub(crate) fn layout_with(req: &Req, user: Option<&Value>, active: &str, head: H
                 @if !look.vars.is_empty() { style #look { (maud::PreEscaped(format!(":root{{{}}}", look.declarations()))) } }
                 @if let Some(c) = &own_css { style #own-css { (maud::PreEscaped(c)) } }
             }
-            body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] data-previews=[pref_off("autoplay_previews").then_some("0")] data-muted-previews=[pref_off("muted_previews").then_some("0")] data-new-tab=[prefs.filter(|p| p["open_original_in_new_tab"].as_bool() == Some(true)).map(|_| "1")] {
+            body data-signed-in=[user.map(|_| "1")] data-user-id=[user.and_then(|u| u.i("id"))] data-previews=[(pref_off("autoplay_previews") || prefs.is_some_and(|p| p["calm_mode"].as_bool() == Some(true))).then_some("0")] data-muted-previews=[pref_off("muted_previews").then_some("0")] data-new-tab=[prefs.filter(|p| p["open_original_in_new_tab"].as_bool() == Some(true)).map(|_| "1")] {
                 header.top {
                     a.brand href="/" { "NYX" b { "FRAME" } }
                     nav.nav {
@@ -455,7 +466,7 @@ pub(crate) fn card(m: &Value, tall: bool, progress: Option<f64>) -> Markup {
                 @if let Some(p) = progress { div.bar style=(format!("width:{:.0}%", (p * 100.0).clamp(2.0, 100.0))) {} }
             }
             div.t { (title_of(m)) }
-            div.s { (who) " · " (compact(m.i("views").unwrap_or(0))) " views" }
+            div.s { (who) span.vc { " · " (compact(m.i("views").unwrap_or(0))) " views" } }
         }
     }
 }
@@ -531,6 +542,20 @@ pub(crate) async fn pinned_rows(req: &Req, v: i64) -> Vec<(String, String, Vec<V
 // ---- home ----------------------------------------------------------------------------------------
 pub async fn home(req: Req) -> R<Reply> {
     let user = signed_in(&req).await;
+    // Start page: opening the site (typed, bookmarked or the app icon) lands
+    // where the viewer chose; links inside the site and /?home still show Home.
+    if let Some(u) = &user {
+        let to = match u["user_settings"]["start_page"].as_str() {
+            Some("following") => Some("/following"),
+            Some("library") => Some("/library"),
+            Some("browse") => Some("/browse"),
+            _ => None,
+        };
+        let fresh = req.header("sec-fetch-site") == Some("none") && !req.query.contains_key("home");
+        if let (Some(to), true) = (to, fresh) {
+            return Ok(Reply::redirect(to).header("cache-control", "no-store"));
+        }
+    }
     let viewer = user.as_ref().map(uid);
     // Every row is an independent query: run them together.
     let cats_sql = format!(
@@ -586,7 +611,7 @@ pub async fn home(req: Req) -> R<Reply> {
                     h1 { (title_of(h)) }
                     div.meta {
                         span { (h.s("display_name").or(h.s("username")).unwrap_or_default()) }
-                        span { (compact(h.i("views").unwrap_or(0))) " views" }
+                        span.vc { (compact(h.i("views").unwrap_or(0))) " views" }
                         @if let Some(c) = h.s("category_name") { span { (c) } }
                     }
                     @if let Some(d) = h.s("description").filter(|d| !d.is_empty()) { p { (d) } }
@@ -793,6 +818,8 @@ pub async fn watch(req: Req) -> R<Reply> {
                         "next": if party.is_some() || clip.is_some() { None } else { next_card },
                         "clip": clip.map(|c| [c.start, c.end]), "party": party,
                         "downloads": tobool(item.get("downloads_enabled")) || (viewer.is_some() && viewer == item.i("user_id")),
+                        "keys": user.as_ref().map(|u| u["user_settings"]["player_keys"].clone()).filter(|k| k.as_object().is_some_and(|o| !o.is_empty())),
+                        "lowPower": user.as_ref().is_some_and(|u| u["user_settings"]["player_low_power"].as_bool() == Some(true)),
                     });
                     div #nyx-player data-config=(cfg.to_string()) {
                         @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; }
@@ -837,7 +864,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                             }
                         }
                     }
-                    @if tobool(item.get("downloads_enabled")) && !locked { a.btn href=(item.s("download_url").unwrap_or_default()) { (icon("download")) "Download" } }
+                    @if tobool(item.get("downloads_enabled")) && !locked { a.btn href=(format!("/media/{id}/download")) rel="nofollow" { (icon("download")) "Download" } }
                     // iPhone / iPad only (the page module shows it there): the
                     // app's nyxframe:// link, keeping a clip's ?t= / party code.
                     @let app_link = {
@@ -980,7 +1007,11 @@ pub async fn watch(req: Req) -> R<Reply> {
         }
     };
     let head = Head { title: title_of(&item), description: item.s("description").map(|d| cut(&d, 200)).or(Some(format!("Shared by @{} on Nyxframe", s(&item, "username")))), image: if locked { None } else { poster } };
-    let extra = crate::nocturne::embed::head_tags(&req.origin(), &item, embeddable && !locked);
+    let tags = crate::nocturne::embed::head_tags(&req.origin(), &item, embeddable && !locked);
+    // "Accent follows the video": the page's accent takes the video's own colour.
+    let follow = user.as_ref().is_some_and(|u| u["user_settings"]["accent_follow_video"].as_bool() == Some(true));
+    let video_accent = follow.then(|| item.s("dominant_color")).flatten().and_then(|c| nyxframe_forms::look::video_accent(&c));
+    let extra = html! { (tags) @if let Some(a) = video_accent { style #video-accent { (maud::PreEscaped(format!("html:root{{--accent:{a};--accent2:{a}}}"))) } } };
     Ok(layout_with(&req, user.as_ref(), "", head, Some(extra), body))
 }
 

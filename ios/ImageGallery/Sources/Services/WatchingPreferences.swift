@@ -19,6 +19,12 @@ enum WatchingPreferences {
         set { UserDefaults.standard.set(newValue, forKey: "watch_smart_speed") }
     }
 
+    /// Apple TV: the post's comments drift across the video, see-through.
+    static var commentShower: Bool {
+        get { flag("watch_comment_shower", true) }
+        set { UserDefaults.standard.set(newValue, forKey: "watch_comment_shower") }
+    }
+
     /// Loud videos are turned down to the same level as the rest.
     static var evenVolume: Bool {
         get { flag("watch_even_volume", true) }

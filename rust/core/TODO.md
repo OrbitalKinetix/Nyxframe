@@ -34,3 +34,9 @@
 - [x] `social.rs`: repost/unrepost, heart/pin comment, community posts + vote, social settings (with the device's
       UTC offset).
 - [ ] Comments in the core (iOS still decodes them in Swift), then show hearts / pinned / held.
+
+## 2026-12-18 — section 3 (downloads)
+- [x] offline.rs: `pull_queue`, `flush_progress`/`record_progress`, smart downloads (`finished_watching`),
+      Wi-Fi only (`set_conditions_ok` from the app's NWPathMonitor), `720p-hevc`, X-Nyx-Client on downloads.
+- [x] `queue_for_phone` (Apple TV).
+- [ ] Background downloads while the app is closed (iOS BGProcessingTask calling `resume`).

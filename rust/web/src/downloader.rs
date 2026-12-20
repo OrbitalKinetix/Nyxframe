@@ -148,6 +148,15 @@ fn lookup(d: &Rc<D>, force: bool) {
         status(d, "", false);
         return;
     }
+    // Several links at once: each is looked up and downloaded at its best quality.
+    let links: Vec<String> = url.split_whitespace().filter(|l| linkish(l)).map(str::to_string).collect();
+    if links.len() > 1 {
+        if *d.looked.borrow() != url {
+            d.looked.replace(url.clone());
+            batch(d, links);
+        }
+        return;
+    }
     if !linkish(&url) {
         status(d, "Paste a full link.", false);
         return;
@@ -181,6 +190,56 @@ fn lookup(d: &Rc<D>, force: bool) {
                 d.looked.replace(String::new());
             }
         }
+    });
+}
+
+/// Pasted links one after another (at most 20); the server runs two at a
+/// time, so a busy answer waits and tries the same link again.
+fn batch(d: &Rc<D>, mut links: Vec<String>) {
+    links.truncate(20);
+    set_hidden(&d.card, true);
+    let my = d.seq.get().wrapping_add(1);
+    d.seq.set(my);
+    let d = d.clone();
+    spawn(async move {
+        let total = links.len();
+        let mut done = 0;
+        let mut failed = 0;
+        for (i, url) in links.into_iter().enumerate() {
+            if d.seq.get() != my {
+                return;
+            }
+            status(&d, &format!("Link {} of {total}: looking it up…", i + 1), false);
+            let p = match post("/api/downloader/probe", json!({ "url": url })).await {
+                Ok(p) => p,
+                Err(_) => {
+                    failed += 1;
+                    continue;
+                }
+            };
+            loop {
+                match post("/api/downloader/download", json!({ "probe_id": s(&p, "probe_id"), "quality": "best" })).await {
+                    Ok(_) => {
+                        done += 1;
+                        refresh(&d);
+                        break;
+                    }
+                    Err(e) if e.status == 429 => {
+                        status(&d, &format!("Link {} of {total}: waiting for a download to finish…", i + 1), false);
+                        sleep(8000).await;
+                        if d.seq.get() != my {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        failed += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        let msg = if failed > 0 { format!("Started {done} of {total}; {failed} couldn't be downloaded.") } else { format!("Started all {total}.") };
+        status(&d, &msg, failed > 0);
     });
 }
 
@@ -237,6 +296,7 @@ fn job_html(j: &Value) -> String {
     h.push_str("</div><div class=\"dl-job-acts\">");
     if st == "done" {
         h.push_str(&format!("<a class=\"btn primary\" href=\"{}\" download>{}Save</a>", esc(s(j, "file_url")), small_icon("download")));
+        h.push_str(&format!("<button class=\"btn\" type=\"button\" data-dl-post=\"{id}\" title=\"Keep it on your account as a private post\">{}Post privately</button>", small_icon("plus")));
     }
     let label = if matches!(st, "queued" | "downloading" | "merging") { "Stop" } else { "Remove" };
     h.push_str(&format!("<button class=\"btn\" type=\"button\" data-dl-del=\"{id}\" title=\"{label}\">{}{label}</button></div></li>", small_icon(if label == "Stop" { "x" } else { "trash" })));
@@ -315,6 +375,20 @@ pub fn start_page() {
         });
         let d2 = d.clone();
         on(&d.jobs, "click", move |e| {
+            if let Some(b) = closest(&e, "[data-dl-post]") {
+                let Some(id) = data(&b, "dl-post") else { return };
+                set_disabled(&b, true);
+                spawn(async move {
+                    match post(&format!("/api/downloader/jobs/{}/post", enc(&id)), json!({})).await {
+                        Ok(_) => toast("Posting it privately. It shows up on your channel (only you can see it) once processed."),
+                        Err(e) => {
+                            set_disabled(&b, false);
+                            toast_kind(&e.msg, "bad");
+                        }
+                    }
+                });
+                return;
+            }
             let Some(b) = closest(&e, "[data-dl-del]") else { return };
             let Some(id) = data(&b, "dl-del") else { return };
             set_disabled(&b, true);

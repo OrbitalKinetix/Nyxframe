@@ -29,7 +29,7 @@ pub fn boot_id() -> &'static str {
     BOOT_ID.get_or_init(|| crate::auth::random_hex(8))
 }
 
-fn rid() -> String {
+pub(crate) fn rid() -> String {
     crate::auth::random_hex(16)
 }
 
@@ -838,7 +838,7 @@ async fn placement_names_error(app: &App, form: &Form) -> Option<String> {
     nyxframe_forms::placement_error(&cats, &subs)
 }
 
-async fn start_job(req: &Req, user: &Value, path: String, size: u64, filename: &str, form: Form) -> R<Reply> {
+pub(crate) async fn start_job(req: &Req, user: &Value, path: String, size: u64, filename: &str, form: Form) -> R<Reply> {
     if let Err(e) = precheck(&req.app, &path, filename, &form).await {
         let _ = tokio::fs::remove_file(&path).await;
         return Err(e);

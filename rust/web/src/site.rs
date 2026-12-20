@@ -448,6 +448,10 @@ fn api_actions() {
                 Some(n) => (n.to_string(), true),
                 None => (raw, false),
             };
+            // Radios: only the picked one.
+            if ty == "radio" && !checked(&el) {
+                continue;
+            }
             // name[] checkboxes: the checked values as a list.
             if let Some(list) = name.strip_suffix("[]") {
                 let e = body.entry(list.to_string()).or_insert_with(|| json!([]));

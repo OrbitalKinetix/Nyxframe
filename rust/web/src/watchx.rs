@@ -127,7 +127,12 @@ pub(crate) fn data_saver() -> bool {
 
 /// The quality data saver plays: the biggest name at or under 480 lines.
 pub(crate) fn saver_quality(names: &[String]) -> Option<String> {
-    names.iter().filter(|n| lines(n).is_some_and(|l| l <= 480)).max_by_key(|n| lines(n)).cloned()
+    cap_quality(names, 480)
+}
+
+/// The biggest quality name at or under `max` lines.
+pub(crate) fn cap_quality(names: &[String], max: i64) -> Option<String> {
+    names.iter().filter(|n| lines(n).is_some_and(|l| l <= max)).max_by_key(|n| lines(n)).cloned()
 }
 
 fn lines(n: &str) -> Option<i64> {

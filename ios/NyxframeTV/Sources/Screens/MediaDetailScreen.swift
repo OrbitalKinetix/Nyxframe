@@ -44,6 +44,8 @@ private struct MediaDetailContent: View {
     @State private var commentDraft = ""
     @State private var partyTicket: TVPartyTicket?
     @State private var partyError: String?
+    @State private var phoneNote: String?
+    @State private var showAllYouTube = false
 
     private static let reactions = ["👍", "❤️", "😂", "😮", "😢", "🔥"]
 
@@ -111,6 +113,7 @@ private struct MediaDetailContent: View {
                     notes(media)
                     reactionsRow(media)
                     comments(media)
+                    youTubeComments()
                     TVMediaShelf(title: "More like this", items: viewModel.similar) { item, all in
                         navigator.openMedia(item, in: all)
                     }
@@ -248,6 +251,26 @@ private struct MediaDetailContent: View {
             if let partyError {
                 Text(partyError).font(.caption).foregroundStyle(.orange)
             }
+            // Queue it for this account's iPhone, which saves it for offline next time it opens.
+            if session.currentUser != nil, media.isVideo, media.locked != true, media.downloadsEnabled != false {
+                Button {
+                    Task {
+                        do {
+                            try await NyxCoreBridge.shared.queueForPhone(mediaId: Int64(media.id))
+                            phoneNote = "Your iPhone saves it next time Nyxframe opens."
+                        } catch {
+                            phoneNote = error.coreMessage
+                        }
+                    }
+                } label: {
+                    Label("Save on my iPhone", systemImage: "iphone.and.arrow.forward")
+                }
+                .labelStyle(.titleAndIcon)
+                .fixedSize()
+                if let phoneNote {
+                    Text(phoneNote).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if previousId != nil || nextId != nil {
                 HStack(spacing: 20) {
                     if let previousId {
@@ -384,6 +407,32 @@ private struct MediaDetailContent: View {
         .focusSection()
     }
 
+    /// Comments imported from the original YouTube video (the same list the
+    /// website shows under "From YouTube"); read-only.
+    @ViewBuilder
+    private func youTubeComments() -> some View {
+        let threads = viewModel.externalComments
+        if !threads.isEmpty {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 14) {
+                    Image(systemName: "play.rectangle.fill").foregroundStyle(.red)
+                    Text("From YouTube").font(.title3.bold())
+                    Text(viewModel.externalCount.compactString).foregroundStyle(.secondary)
+                }
+                ForEach(Array((showAllYouTube ? threads : Array(threads.prefix(20))).enumerated()), id: \.offset) { _, c in
+                    TVExternalCommentRow(comment: c)
+                    ForEach(Array((c.replies ?? []).prefix(3).enumerated()), id: \.offset) { _, r in
+                        TVExternalCommentRow(comment: r).padding(.leading, 80)
+                    }
+                }
+                if !showAllYouTube && threads.count > 20 {
+                    Button("Show \(threads.count - 20) more") { showAllYouTube = true }
+                }
+            }
+            .focusSection()
+        }
+    }
+
     private func postComment() {
         let body = commentDraft
         commentDraft = ""
@@ -411,6 +460,33 @@ private struct TVCommentRow: View {
                     if canReply {
                         Text("Select to reply").font(.caption2).foregroundStyle(.secondary)
                     }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// One YouTube comment: focusable so the remote can scroll through them.
+private struct TVExternalCommentRow: View {
+    let comment: ExternalComment
+
+    var body: some View {
+        Button {} label: {
+            HStack(alignment: .top, spacing: 20) {
+                TVAvatar(urlString: comment.avatarUrl, name: comment.author ?? "?", size: 56)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
+                        Text(comment.author ?? "YouTube viewer").font(.callout.bold())
+                        if comment.uploader == true { Text("CREATOR").font(.caption2.weight(.heavy)).foregroundStyle(TVTheme.ember) }
+                        if comment.pinned == true { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary) }
+                        if let likes = comment.likes, likes > 0 {
+                            Label(likes.compactString, systemImage: "hand.thumbsup").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(comment.body).font(.callout).lineLimit(8)
                 }
                 Spacer(minLength: 0)
             }

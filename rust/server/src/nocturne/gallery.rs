@@ -188,12 +188,36 @@ fn clone_req(req: &Req) -> Req {
     }
 }
 
+/// Subcategories (or categories, "c<id>") where 10% or more of the posts are 18+.
+const RISKY_GROUPS: &str = "SELECT coalesce(subcategory_id::text, 'c' || category_id) AS k FROM media_items WHERE deleted_at IS NULL GROUP BY 1 HAVING avg(is_adult::int) >= 0.10";
+
 /// GET /api/night-gallery?collection=|tag=|user=|category=|q=|color=&landscape=1&seed=
 pub async fn deck(req: Req) -> R<Reply> {
     let viewer = req.viewer().await;
     let adult = req.app.viewer_adult_allowed(viewer).await;
     let (title, rows, keep_order) = source(&req, viewer, adult).await?;
-    let rows: Vec<Value> = rows.into_iter().filter(|r| r.s("media_kind").as_deref() == Some("image") && !tobool(r.get("locked")) && r.s("preview_url").is_some()).take(DECK_MAX).collect();
+    // Night Gallery runs unattended on a big screen: for anyone not cleared for
+    // 18+, also leave out every subcategory (or category, without one) where
+    // at least 10% of the posts are marked 18+, since unmarked pictures there
+    // are the likeliest to be 18+ too.
+    let risky: std::collections::HashSet<String> = if adult {
+        Default::default()
+    } else {
+        req.app
+            .db
+            .cached(RISKY_GROUPS, std::time::Duration::from_secs(300))
+            .await
+            .iter()
+            .filter_map(|r| r.s("k"))
+            .collect()
+    };
+    let group = |r: &Value| r.i("subcategory_id").map(|s| s.to_string()).unwrap_or_else(|| format!("c{}", r.i("category_id").unwrap_or(0)));
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| r.s("media_kind").as_deref() == Some("image") && !tobool(r.get("locked")) && r.s("preview_url").is_some())
+        .filter(|r| adult || (!tobool(r.get("is_adult")) && !risky.contains(&group(r))))
+        .take(DECK_MAX)
+        .collect();
     // Picture sizes (not in the shared media columns).
     let ids: Vec<i64> = rows.iter().filter_map(|r| r.i("id")).collect();
     let dims: std::collections::HashMap<i64, (i64, i64)> = req

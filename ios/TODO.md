@@ -253,3 +253,21 @@ Swift stays the view layer; the work is in the Rust core.
 ## 2026-12-18 — section 2 (social)
 - [x] "Repost to my channel…" in the post ⋯ menu (core `repost`).
 - [ ] Community tab, social settings screen, message reactions (core calls are ready).
+
+## 2026-12-18 — section 3 (downloads)
+- [x] Offline screen: Smart downloads, Only on Wi-Fi toggles; "Nyx Origin" / "720p HEVC (smaller)" labels.
+- [x] Offline player records progress and calls smart downloads at the end; streaming progress falls back to the offline queue.
+- [x] tvOS: "Save on my iPhone" on the detail screen.
+- [ ] BGProcessingTask so queued downloads run while the app is closed (charging + Wi-Fi).
+
+## 2026-12-20 — Apple TV report (crash, telemetry review)
+- [ ] Crash: selecting a "More like this" card on a post page closes the app (owner's video, post 8133 -> 8138).
+      Not found by reading the code (no force unwraps / bad indexes on that path, environment objects present).
+      `.github/workflows/tvos-ui-check.yml` + `NyxframeTVUITests/NavigationCrashTests.swift` reproduce it in the
+      tvOS simulator with the Siri Remote and upload the crash report (.ips) and screenshots: fix from that report.
+- [x] YouTube comments on the TV post page (`TVExternalCommentRow`, from the shared view model).
+- [x] Up next: no ping-pong between two videos (core `tv.rs` autoplay memory) + "Still watching?" after 3 autoplays.
+- [x] Comment shower over the TV player (core `CommentShower`, Account > Playback switch).
+- [x] Telemetry: app diagnostics now carry `client` (ios / tvos) from X-Nyx-Client, so TV reports can be told apart.
+- [ ] TV has no crash reporting of its own (no MetricKit); add MXDiagnostic upload so crashes reach the server.
+

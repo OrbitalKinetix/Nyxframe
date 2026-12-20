@@ -126,6 +126,8 @@ pub async fn settings(req: Req) -> R<Reply> {
         req.app.db.all("SELECT id, name FROM media_collections WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100", &mp),
         req.app.db.all("SELECT id, title AS name FROM series WHERE user_id=$1 ORDER BY id DESC LIMIT 100", &mp)
     );
+    // Wallpaper picker: the viewer's own image posts.
+    let my_images = req.app.db.all("SELECT id, title FROM media_items WHERE user_id=$1 AND deleted_at IS NULL AND media_kind='image' ORDER BY created_at DESC LIMIT 150", &mp).await;
     let tags = json_list(u.get("featured_tags")).as_array().map(|a| a.iter().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
     let adult_ok = tobool(u.get("adult_content_consent")) || !u["age_verified_at"].is_null();
     let owner = tobool(u.get("site_owner"));
@@ -207,7 +209,6 @@ pub async fn settings(req: Req) -> R<Reply> {
                                         }
                                     }
                                 }
-                                (seg("gallery_font", "Font", &cur("gallery_font"), &[("system", "Sans", ""), ("serif", "Serif", ""), ("rounded", "Rounded", ""), ("mono", "Mono", "")]))
                             }
                             div.field.look-color {
                                 label { "Accent color" }
@@ -244,6 +245,55 @@ pub async fn settings(req: Req) -> R<Reply> {
                             div.toggles {
                                 (toggle("open_original_in_new_tab", "Open originals in a new tab", "Clicking an image opens the full file in a new tab instead of the viewer.", pref("open_original_in_new_tab", false)))
                                 (toggle("reduce_motion", "Reduce motion", "No hover animations, trailers or hover previews.", pref("reduce_motion", false)))
+                            }
+                            h3 { "Theme studio" }
+                            div.look-grid2 {
+                                (seg("theme_schedule", "Day and night", &cur("theme_schedule"), &[("off", "Use Mode above", ""), ("night", "Light by day, dark at night", "Light 07:00–19:00 on your clock")]))
+                                (seg("surface_material", "Surfaces", &cur("surface_material"), &[("standard", "Standard", ""), ("glass", "Glass", "Frosted panels"), ("solid", "Solid", "No see-through"), ("oled", "OLED black", "True black for OLED screens")]))
+                            }
+                            input type="hidden" name="tz_offset_min" data-tz value="0";
+                            div.row2 {
+                                (color_opt("theme_bg", "Background", &cur("theme_bg"), "#101820", "Theme"))
+                                (color_opt("theme_text", "Text", &cur("theme_text"), "#f2f2f2", "Theme"))
+                            }
+                            div.row2 {
+                                (color_opt("theme_panel", "Panels", &cur("theme_panel"), "#1a2430", "Same as background"))
+                                (color_opt("player_bar_color", "Player progress bar", &cur("player_bar_color"), "#e8455f", "Accent"))
+                            }
+                            p.dim.small { "Your own background and text colours apply when the text stays readable (4.5:1 contrast)." }
+                            h3 { "Reading" }
+                            div.look-grid2 {
+                                (seg("text_size", "Text size", &cur("text_size"), &[("90", "90%", ""), ("100", "100%", ""), ("110", "110%", ""), ("120", "120%", ""), ("130", "130%", "")]))
+                                (seg("line_spacing", "Line spacing", &cur("line_spacing"), &[("normal", "Normal", ""), ("relaxed", "Relaxed", ""), ("airy", "Airy", "")]))
+                                (seg("reading_width", "Text width", &cur("reading_width"), &[("narrow", "Narrow", "Shorter lines"), ("normal", "Normal", ""), ("wide", "Full", "")]))
+                                (seg("card_title_lines", "Card titles", &cur("card_title_lines"), &[("1", "1 line", ""), ("2", "2 lines", ""), ("3", "3 lines", "")]))
+                                (seg("card_radius", "Corners", &cur("card_radius"), &[("sharp", "Sharp", ""), ("soft", "Soft", ""), ("round", "Round", "")]))
+                                (seg("focus_ring", "Keyboard focus", &cur("focus_ring"), &[("normal", "Normal", ""), ("strong", "Strong", "Thick, high-contrast outline")]))
+                                (seg("vision_palette", "Colour vision", &cur("vision_palette"), &[("normal", "Standard", ""), ("protan", "Protan", "Red-weak"), ("deutan", "Deutan", "Green-weak"), ("tritan", "Tritan", "Blue-weak")]))
+                                (seg("gallery_font", "Font", &cur("gallery_font"), &[("system", "Sans", ""), ("serif", "Serif", ""), ("rounded", "Rounded", ""), ("mono", "Mono", ""), ("readable", "Readable", "Wide letters, clear shapes")]))
+                            }
+                            h3 { "Atmosphere" }
+                            div.look-grid2 {
+                                (seg("ambient_layer", "Ambient layer", &cur("ambient_layer"), &[("none", "None", ""), ("snow", "Snow", ""), ("stars", "Stars", ""), ("fireflies", "Fireflies", "")]))
+                                (seg("logo_style", "Logo", &cur("logo_style"), &[("classic", "Classic", ""), ("outline", "Outline", ""), ("glow", "Glow", ""), ("pulse", "Pulse", "")]))
+                                (seg("player_skin", "Player controls", &cur("player_skin"), &[("classic", "Classic", ""), ("minimal", "Minimal", ""), ("floating", "Floating", "A frosted bar above the video")]))
+                                (seg("player_bar_size", "Progress bar", &cur("player_bar_size"), &[("thin", "Thin", ""), ("normal", "Normal", ""), ("thick", "Thick", "")]))
+                            }
+                            div.row2 {
+                                label.field { span { "Wallpaper" } select name="wallpaper_media_id" { option value="0" { "None" } @for r in &my_images { @let id = r.i("id").unwrap_or(0); option value=(id) selected[id as f64 == curn("wallpaper_media_id")] { (r.s("title").filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Image #{id}"))) } } } }
+                                (range("wallpaper_dim", "Wallpaper dimming", 0.2, 0.9, 0.05, curn("wallpaper_dim"), ""))
+                            }
+                            div.row2 {
+                                div.field {
+                                    label { "Start page" }
+                                    select name="start_page" {
+                                        @for (v, l) in [("home", "Home"), ("following", "Following"), ("library", "My Library"), ("browse", "Browse")] { option value=(v) selected[cur("start_page") == v] { (l) } }
+                                    }
+                                }
+                            }
+                            div.toggles {
+                                (toggle("calm_mode", "Calm mode", "Hides view counts and hover previews, and stops anything moving.", pref("calm_mode", false)))
+                                (toggle("accent_follow_video", "Accent follows the video", "On a video page, buttons and links take the video's own colour.", pref("accent_follow_video", false)))
                             }
                             details.look-css {
                                 summary { "Personal CSS" span.dim { " — only you see it" } }
@@ -467,8 +517,20 @@ pub async fn settings(req: Req) -> R<Reply> {
                                 (toggle("autoplay_previews", "Hover previews and trailers", "Play a short preview when you rest on a video, and the home page trailer.", pref("autoplay_previews", true)))
                                 (toggle("muted_previews", "Start previews muted", "Turn off to hear previews (after you've clicked anywhere on the page).", pref("muted_previews", true)))
                                 (toggle("blur_video_previews", "Blur video thumbnails", "Until you hover or open them.", pref("blur_video_previews", false)))
+                                (toggle("player_low_power", "Low-power playback", "720p at most, no ambient glow and no scrub pictures: easier on the battery.", pref("player_low_power", false)))
                             }
                             div.form-foot { span.err {} span.dim.look-state {} }
+                        }
+                        h3.sub { "Player keys" }
+                        p.dim.small { "Your own key for any of these, on every computer you sign in on. Leave one empty for the usual key." }
+                        form.keys-form data-api-form="/api/me/settings" data-method="PATCH" data-done="Saved" {
+                            div.kind-grid {
+                                @for (action, default, label) in crate::user_settings::PLAYER_KEYS {
+                                    @let mine = u["user_settings"]["player_keys"][action].as_str().unwrap_or("");
+                                    label.field { span { (label) } input type="text" name=(format!("player_keys.{action}")) value=(mine) placeholder=(default) maxlength="12" autocomplete="off" spellcheck="false"; }
+                                }
+                            }
+                            button.btn type="submit" { "Save keys" }
                         }
                     }))
                     @if crate::talk::ready() {
