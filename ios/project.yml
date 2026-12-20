@@ -199,10 +199,10 @@ targets:
         config: Debug
       testAction:
         config: Debug
-        targets:
-          - NyxframeTVUITests
       archiveAction:
         config: Release
+      testTargets:
+        - NyxframeTVUITests
 
   # Siri Remote UI checks in the tvOS simulator (.github/workflows/tvos-ui-check.yml).
   NyxframeTVUITests:

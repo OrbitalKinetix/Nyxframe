@@ -21,6 +21,7 @@ mod tv;
 mod music;
 mod watching;
 mod tv_browse;
+mod tv_prism;
 mod shower;
 mod player;
 mod playlists;
