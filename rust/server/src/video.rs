@@ -133,7 +133,24 @@ pub const PREV_PLAYLIST: &str = "playlist.prev.m3u8";
 /// really smaller than the source; the full-quality stream (a stream copy
 /// of the upload, URL key "original") takes the source's own label instead
 /// (see [`source_label`]), so there is never a separate "Original" choice.
-pub const QUALITIES: [&str; 6] = ["1440p", "1080p", "720p", "480p", "360p", "144p"];
+///
+/// "Nyx Origin" ladder (2026-12-20, the owner's call): the untouched
+/// original is the top (a 1080p upload streams as itself), and ffmpeg makes
+/// only 720p, 360p and 144p under it. 1440p, 1080p and 480p are retired
+/// ([`retired_rung`]): asked for, they redirect, and `rates_upgrade` deletes
+/// the ones already made once they sit idle, which frees their space.
+pub const QUALITIES: [&str; 3] = ["720p", "360p", "144p"];
+
+/// What a retired rung's requests go to instead: 1080p and 1440p were full
+/// quality for most uploads, so the original; 480p the next lighter rung.
+/// None for a rung that is still made.
+pub fn retired_rung(q: &str) -> Option<&'static str> {
+    match q.strip_suffix("-hevc").unwrap_or(q) {
+        "1440p" | "1080p" => Some("original"),
+        "480p" => Some("360p"),
+        _ => None,
+    }
+}
 
 pub struct Profile {
     /// Longest side, in pixels (a 16:9 frame's width).
@@ -159,7 +176,7 @@ pub struct Profile {
 /// 1088 lines without a crop while the sample entry says 1080, so players
 /// decoded garbage or 8 junk lines (found 2026-12-08). 1440 and 720 are
 /// multiples of 16 and come out right.
-pub const HEVC_RUNGS: [&str; 2] = ["1440p", "720p"];
+pub const HEVC_RUNGS: [&str; 1] = ["720p"];
 
 /// HEVC bitrate as a share of the H.264 rung's.
 const HEVC_SHARE: f64 = 0.6;
@@ -361,7 +378,7 @@ pub fn normalize_quality(v: Option<&str>) -> String {
     let q = v.unwrap_or("high").to_lowercase();
     let q = match q.as_str() {
         "medium" => "720p".to_string(),
-        "low" => "480p".to_string(),
+        "low" => "360p".to_string(),
         "high" | "original" => "original".to_string(),
         _ => q,
     };
@@ -2316,8 +2333,9 @@ pub fn heartbeat(dir: &str) -> Option<(i64, bool)> {
 }
 
 /// Job `rates_upgrade`: 720p+ renditions made with older bitrates (no
-/// current `.rates`) are deleted once finished, idle and unwatched for an
-/// hour; their replacements are encoded on the next view. At most 200 a
+/// current `.rates`), and every rendition of a retired rung (1440p, 1080p,
+/// 480p and their HEVC twins), are deleted once finished, idle and
+/// unwatched for an hour; replacements are encoded on the next view. At most 200 a
 /// pass, never while viewers are streaming or the disks are stalled.
 pub async fn rates_upgrade(app: crate::app::AppRef) -> Option<serde_json::Value> {
     if crate::upgrades::off("rates_upgrade") {
@@ -2336,12 +2354,13 @@ pub async fn rates_upgrade(app: crate::app::AppRef) -> Option<serde_json::Value>
                 }
                 let name = e.file_name().to_string_lossy().to_string();
                 let Some(quality) = name.split('_').nth(1) else { continue };
-                if !rates_versioned(quality) || name.ends_with(".moving") || !e.file_type().is_ok_and(|t| t.is_dir()) {
+                let retired = retired_rung(quality).is_some();
+                if !(retired || rates_versioned(quality)) || name.ends_with(".moving") || !e.file_type().is_ok_and(|t| t.is_dir()) {
                     continue;
                 }
                 let p = e.path();
                 let ps = p.to_string_lossy().to_string();
-                if std::fs::read_to_string(p.join(RATES_FILE)).is_ok_and(|v| v.trim() == RATES_VERSION) {
+                if !retired && std::fs::read_to_string(p.join(RATES_FILE)).is_ok_and(|v| v.trim() == RATES_VERSION) {
                     continue;
                 }
                 if p.join(".pid").exists() || exists(&format!("{ps}.pending")) || encoder_running(&ps) {
@@ -2537,7 +2556,8 @@ mod tests {
         assert_eq!(rc("720p-hevc"), "hvc1.1.6.L120.B0,mp4a.40.2");
         // 1080p-hevc is gone (1088-line pictures, see HEVC_RUNGS).
         assert!(profile("1080p-hevc").is_none());
-        assert_eq!(rc("1440p-hevc"), "hvc1.1.6.L150.B0,mp4a.40.2");
+        // 1440p-hevc is retired with 1440p (the Nyx Origin ladder).
+        assert!(profile("1440p-hevc").is_none());
         assert_eq!(rung_codecs(&profile("480p").unwrap(), false), "avc1.4D001F");
         // "3.0" / "4.0" went to ffmpeg as 3 / 4 before.
         assert_eq!(level_idc(&profile("360p").unwrap()), 30);
@@ -2721,9 +2741,21 @@ mod tests {
             assert!(!shown.contains(&label), "{w}x{h} would list {label} twice");
         }
         // 4K: every re-encoded rung is offered under the full-quality one.
-        assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(3840, 2160))).count(), 6);
-        // A 1080p upload: 720p, 480p, 360p, 144p.
-        assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(1920, 1080))).copied().collect::<Vec<_>>(), ["720p", "480p", "360p", "144p"]);
+        assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(3840, 2160))).count(), 3);
+        // A 1080p upload: Nyx Origin, then 720p, 360p, 144p.
+        assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(1920, 1080))).copied().collect::<Vec<_>>(), ["720p", "360p", "144p"]);
+    }
+
+    #[test]
+    fn retired_rungs_redirect() {
+        assert_eq!(retired_rung("1080p"), Some("original"));
+        assert_eq!(retired_rung("1440p-hevc"), Some("original"));
+        assert_eq!(retired_rung("480p"), Some("360p"));
+        for q in QUALITIES {
+            assert_eq!(retired_rung(q), None, "{q} is still made");
+        }
+        assert_eq!(retired_rung("720p-hevc"), None);
+        assert_eq!(normalize_quality(Some("low")), "360p");
         // Portrait 810x1080: 144p would be 192x256, below the GPU encoder's 256 px minimum width.
         assert!(upscale_or_same("144p", &info(810, 1080)));
         assert!(!upscale_or_same("360p", &info(810, 1080)));

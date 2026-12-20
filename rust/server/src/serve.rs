@@ -473,7 +473,8 @@ async fn file_response(req: Req, id: i64, download: bool, quality: Option<String
             let _ = app.db.exec("UPDATE media_items SET downloads=downloads+1 WHERE id=$1", &[id.into()]).await;
         }
         let name = item.s("original_filename").unwrap_or_else(|| "download".into());
-        let wanted = quality.as_deref().map(|q| video::normalize_quality(Some(q))).filter(|q| q != "original");
+        // Retired rungs (1080p, 480p...) download as what replaced them.
+        let wanted = quality.as_deref().map(|q| video::normalize_quality(Some(q))).map(|q| video::retired_rung(&q).map(str::to_string).unwrap_or(q)).filter(|q| q != "original");
         if let Some(q) = wanted.filter(|_| item.s("media_kind").as_deref() == Some("video")) {
             // A finished CMAF rung goes out as its own segments: no MP4 copy kept.
             if let Some(r) = crate::dl::stitched(&req, id, &item, &q).await {
@@ -919,7 +920,7 @@ pub(crate) fn apple_player(req: &Req) -> bool {
 /// source are skipped: they redirect to "original", and offering one in
 /// place of a not-yet-ready original made the two redirect to each other.
 fn best_ready(app: &App, id: i64, item: &Value, quality: &str, info: Option<video::SourceInfo>) -> Option<String> {
-    let ladder = ["144p", "360p", "480p", "720p", "1080p", "1440p", "original"];
+    let ladder = ["144p", "360p", "720p", "original"];
     let seed = video::digest_seed(id, item);
     let at = ladder.iter().position(|q| *q == quality);
     let mut order: Vec<&str> = ladder[..at.unwrap_or(ladder.len())].iter().rev().copied().collect();
@@ -943,6 +944,10 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
     let (item, public) = hls_access(&req, id).await?;
     let app = req.app.clone();
     let qs = propagated_qs(&req);
+    // Retired rungs (old menus, saved preferences): never encoded again.
+    if let Some(to) = video::retired_rung(&quality) {
+        return Ok(redirect_quality(id, to, &qs));
+    }
     // Asked for a quality the source doesn't exceed (the apps' fixed menu):
     // the stream copy is that quality, without re-encoding losses.
     let info = video::source_info(&app, id, &item).await;
@@ -1247,6 +1252,10 @@ pub async fn hls_segment(req: Req) -> R<Reply> {
     let dir = video::variant_dir(&req.app, id, &quality, &video::digest_seed(id, &item));
     let path = format!("{dir}/{seg}");
     let k: u32 = seg.get(4..9).and_then(|n| n.parse().ok()).unwrap_or(0);
+    // A retired rung plays out what's already on disk, but is never restarted.
+    if video::retired_rung(&quality).is_some() && !exists(&path) {
+        return Err(Reply::err(404, "Not found."));
+    }
     if !exists(&path) && !video::variant_ready(&dir) {
         // Not written yet: the rendition is still encoding, or its ffmpeg
         // was stopped (idle reaper, redeploy) while this player was paused.

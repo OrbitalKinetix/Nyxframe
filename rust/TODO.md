@@ -24,7 +24,12 @@ only 720p / 360p / 144p. One release per section; owner approved all.
       theme on the viewer's clock, start-page redirect, video accent; `static/site.css` "Website look, part 2";
       Appearance card in `pages/settings.rs`, live preview/autosave through `web/src/settings.rs`).
       Deferred: nav style, home layout builder, density per page, UI sounds, per-category accents, theme gallery.
-- [ ] Ladder ("Nyx Origin" + 720p/360p/144p) + storage savings at the same quality.
+- [x] Ladder ("Nyx Origin" + 720p/360p/144p): `video::QUALITIES` is 720/360/144, HEVC only 720p; 1440p/1080p/480p
+      are `video::retired_rung` (playlists redirect: 1080/1440 -> original, 480 -> 360; segments of a retired rung are
+      never re-encoded; downloads map the same way); `rates_upgrade` deletes retired renditions once idle an hour
+      (2026-12-20: 385 x 480p = ~55 GB). Warmer: unviewed -> 360p, watched -> 360p + 720p. Uplink caps 720p/360p/144p.
+- [ ] Storage at the same quality: re-check after the retired rungs are gone (`du` per rung in `_hls_cache`); next
+      candidates: originals with a fat bitrate (squeeze.rs) and HEVC 720p for the most watched instead of H.264.
 - [x] 2026-12-20 owner report: Night Gallery 18+ leak closed (`nocturne/gallery.rs` RISKY_GROUPS for viewers not
       cleared for 18+), soundtrack event loop (core `music.rs` play-event dedupe, no restart past the air slot,
       ended-debounce; server counts one play per listener/track/minute), comment shower (`player/src/shower.rs`,

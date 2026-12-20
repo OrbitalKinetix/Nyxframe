@@ -94,7 +94,8 @@ fn now() -> i64 {
 
 /// Qualities offered (the server's H.264 MP4 rungs; "original" = the file).
 /// "720p-hevc" is the same picture in about 40% less space (HEVC; every Apple device since 2017 plays it).
-pub const OFFLINE_QUALITIES: [&str; 5] = ["480p", "720p-hevc", "720p", "1080p", "original"];
+/// Nyx Origin ladder (2026-12-20): 360p, 720p (and its HEVC twin) or the original.
+pub const OFFLINE_QUALITIES: [&str; 4] = ["360p", "720p-hevc", "720p", "original"];
 
 impl OfflineLibrary {
     fn video_path(&self, id: i64) -> PathBuf {

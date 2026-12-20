@@ -150,6 +150,8 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Videos stream as Nyx Origin (the untouched original) plus 720p, 360p and 144p. 480p, 1080p and 1440p copies are no longer made, which frees a lot of server space; a saved 480p choice plays 360p, and 1080p plays the original.
+- [iOS] Offline saves come in 360p, 720p, 720p HEVC or Nyx Origin; a save asked for in 480p or 1080p gets 360p or the original.
 - [tvOS] Prism, a new look for every screen: Home opens with slanted panels where the one you pick spreads out in full colour, cards get a cut corner and a cyan-to-magenta edge when picked, buttons are slanted chips, and creators sit in glowing rings.
 - [tvOS] One bar along the top on every Apple TV (no more side bar), with seven places: Home, Watch, Explore, Search, Library, Inbox and My Page.
 - Your online status and last-seen time are now private: only friends see them, and only if you turn on presence (Settings > Social).

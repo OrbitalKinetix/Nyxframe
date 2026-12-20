@@ -21,7 +21,7 @@ const JOB_STALE: i64 = 30 * 60;
 
 fn source_playlist(app: &App, id: i64, item: &Value) -> Option<String> {
     let seed = video::digest_seed(id, item);
-    ["480p", "360p", "720p", "144p", "1080p", "original"].iter().map(|q| video::variant_dir(app, id, q, &seed)).find(|d| video::variant_ready(d)).map(|d| format!("{d}/playlist.m3u8"))
+    ["360p", "480p", "720p", "144p", "1080p", "original"].iter().map(|q| video::variant_dir(app, id, q, &seed)).find(|d| video::variant_ready(d)).map(|d| format!("{d}/playlist.m3u8"))
 }
 
 async fn probe_duration(path: &str) -> Option<f64> {

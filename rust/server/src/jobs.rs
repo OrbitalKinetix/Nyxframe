@@ -226,10 +226,10 @@ fn start_image_warmer(app: &AppRef) {
 
 // ---- GPU warmer ---------------------------------------------------------------------------------------
 /// The rungs warmed ahead for watched videos: a comma list of known
-/// qualities (unknown names dropped), default 480p + 720p.
+/// qualities (unknown and retired names dropped), default 360p + 720p.
 fn warm_rungs(v: Option<&str>) -> Vec<String> {
-    let picked: Vec<String> = v.unwrap_or("").split(',').map(|q| q.trim().to_string()).filter(|q| matches!(q.as_str(), "1440p" | "1080p" | "720p" | "480p" | "360p" | "144p")).collect();
-    if picked.is_empty() { vec!["480p".into(), "720p".into()] } else { picked }
+    let picked: Vec<String> = v.unwrap_or("").split(',').map(|q| q.trim().to_string()).filter(|q| video::QUALITIES.contains(&q.as_str())).collect();
+    if picked.is_empty() { vec!["360p".into(), "720p".into()] } else { picked }
 }
 
 fn start_media_warmer(app: &AppRef) {
@@ -311,7 +311,7 @@ fn start_media_warmer(app: &AppRef) {
                         // others (1080p, 360p, 144p) used to be made too, for
                         // every watched video, and most were never played;
                         // they are still made the moment someone picks them.
-                        let rungs: Vec<&str> = if item["viewed"].as_bool() == Some(false) { vec!["480p"] } else { warm_rungs.iter().map(String::as_str).collect() };
+                        let rungs: Vec<&str> = if item["viewed"].as_bool() == Some(false) { vec!["360p"] } else { warm_rungs.iter().map(String::as_str).collect() };
                         todo.extend(rungs.into_iter().filter(|q| !info.is_some_and(|i| video::upscale_or_same(q, &i))));
                     }
                     for q in todo {
@@ -1383,10 +1383,11 @@ mod tests {
 
     #[test]
     fn warm_rungs_default_and_override() {
-        assert_eq!(warm_rungs(None), vec!["480p", "720p"]);
-        assert_eq!(warm_rungs(Some("")), vec!["480p", "720p"]);
-        assert_eq!(warm_rungs(Some("1080p, 720p,bogus")), vec!["1080p", "720p"]);
-        assert_eq!(warm_rungs(Some("bogus")), vec!["480p", "720p"]);
+        assert_eq!(warm_rungs(None), vec!["360p", "720p"]);
+        assert_eq!(warm_rungs(Some("")), vec!["360p", "720p"]);
+        // Retired rungs (1080p) are dropped like unknown ones.
+        assert_eq!(warm_rungs(Some("1080p, 720p,bogus, 144p")), vec!["720p", "144p"]);
+        assert_eq!(warm_rungs(Some("bogus")), vec!["360p", "720p"]);
     }
 
     #[test]

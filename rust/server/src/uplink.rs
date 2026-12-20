@@ -80,9 +80,9 @@ pub fn limit_bps() -> Option<u64> {
 /// Highest rung new viewers get at this share of the uplink (None = no cap).
 pub fn cap_for(load: f64) -> Option<&'static str> {
     if load >= 0.95 {
-        Some("360p")
+        Some("144p")
     } else if load >= 0.85 {
-        Some("480p")
+        Some("360p")
     } else if load >= 0.70 {
         Some("720p")
     } else {
@@ -99,7 +99,7 @@ pub fn current_cap() -> Option<&'static str> {
     let code = match cap {
         None => 0,
         Some("720p") => 1,
-        Some("480p") => 2,
+        Some("360p") => 2,
         _ => 3,
     };
     if LAST.swap(code, Relaxed) != code {
@@ -152,8 +152,8 @@ mod tests {
         assert_eq!(cap_for(0.2), None);
         assert_eq!(cap_for(0.69), None);
         assert_eq!(cap_for(0.70), Some("720p"));
-        assert_eq!(cap_for(0.9), Some("480p"));
-        assert_eq!(cap_for(1.4), Some("360p"));
+        assert_eq!(cap_for(0.9), Some("360p"));
+        assert_eq!(cap_for(1.4), Some("144p"));
     }
 
     #[test]

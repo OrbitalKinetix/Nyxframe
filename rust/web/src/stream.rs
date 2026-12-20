@@ -459,7 +459,7 @@ impl Stream {
 }
 
 /// Muted background playback (hover previews, the home hero): the engine
-/// at 480p without controls. Browsers without Media Source get the master
+/// at 360p without controls. Browsers without Media Source get the master
 /// playlist directly (Safari plays it natively).
 pub async fn attach_background(video: &HtmlVideoElement, master_url: &str) -> Option<Rc<Stream>> {
     if !Stream::supported() {
@@ -470,7 +470,7 @@ pub async fn attach_background(video: &HtmlVideoElement, master_url: &str) -> Op
     let weak = Rc::downgrade(&s);
     *s.on_qualities.borrow_mut() = Some(Rc::new(move |names: Vec<String>| {
         if let Some(st) = weak.upgrade() {
-            if let Some(i) = names.iter().position(|n| n.eq_ignore_ascii_case("480p")) {
+            if let Some(i) = names.iter().position(|n| n.eq_ignore_ascii_case("360p")) {
                 if let Some(e) = st.engine.borrow_mut().as_mut() {
                     e.set_quality(Some(i));
                 }
