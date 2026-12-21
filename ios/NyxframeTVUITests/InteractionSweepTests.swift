@@ -105,6 +105,9 @@ class SweepCase: XCTestCase {
         let frame: CGRect
         let focused: Bool
         let inBar: Bool
+        /// `frame` cut to every container the app marks "nyx.clipped" (XCUITest frames
+        /// ignore clipping): what's actually drawn. Only the overlap check uses it.
+        var visible: CGRect
         var key: String { "\(type.rawValue)|\(label)" }
         var sig: String { "\(key)@\(Int(frame.midX)),\(Int(frame.midY))" }
         var isCard: Bool { frame.width >= 240 && frame.height >= 130 }
@@ -117,13 +120,14 @@ class SweepCase: XCTestCase {
     func nodes() -> [Node] {
         guard app.state == .runningForeground, let snap = try? app.snapshot() else { return [] }
         var out: [Node] = []
-        func walk(_ s: XCUIElementSnapshot, _ inBar: Bool) {
+        func walk(_ s: XCUIElementSnapshot, _ inBar: Bool, _ clip: CGRect) {
             let bar = inBar || s.elementType == .tabBar
             out.append(Node(type: s.elementType, label: s.label, identifier: s.identifier, value: (s.value as? String) ?? "",
-                            frame: s.frame, focused: s.hasFocus, inBar: bar))
-            for c in s.children { walk(c, bar) }
+                            frame: s.frame, focused: s.hasFocus, inBar: bar, visible: s.frame.intersection(clip)))
+            let inner = s.identifier == "nyx.clipped" ? clip.intersection(s.frame) : clip
+            for c in s.children { walk(c, bar, inner) }
         }
-        walk(snap, false)
+        walk(snap, false, .infinite)
         return out
     }
 
@@ -203,26 +207,26 @@ class SweepCase: XCTestCase {
 
         let kinds: Set<XCUIElement.ElementType> = [.button, .staticText, .cell, .link, .textField, .searchField]
         let cands = ns.filter { n in
-            guard kinds.contains(n.type), n.frame.width > 4, n.frame.height > 4 else { return false }
+            guard kinds.contains(n.type), n.visible.width > 4, n.visible.height > 4 else { return false }
             guard n.type == .button || !n.label.isEmpty else { return false }
             // Not drawn: elements parked at the screen's corner (a hidden player panel) and
             // one-letter index labels (A to Z lists keep them for VoiceOver only).
-            if n.frame.minX == 0 && n.frame.minY == 0 && n.frame.width < Self.screenRect.width / 2 { return false }
-            if n.type == .staticText && n.label.count == 1 && n.frame.width < 24 { return false }
-            let vis = n.frame.intersection(Self.screenRect)
-            return !vis.isNull && vis.width * vis.height >= 0.5 * n.frame.width * n.frame.height
+            if n.visible.minX == 0 && n.visible.minY == 0 && n.visible.width < Self.screenRect.width / 2 { return false }
+            if n.type == .staticText && n.label.count == 1 && n.visible.width < 24 { return false }
+            let vis = n.visible.intersection(Self.screenRect)
+            return !vis.isNull && vis.width * vis.height >= 0.5 * n.visible.width * n.visible.height
         }
         for i in 0..<cands.count {
             for j in (i + 1)..<cands.count {
                 let a = cands[i], b = cands[j]
-                if a.frame.insetBy(dx: -3, dy: -3).contains(b.frame) || b.frame.insetBy(dx: -3, dy: -3).contains(a.frame) { continue }
-                let inter = a.frame.intersection(b.frame)
+                if a.visible.insetBy(dx: -3, dy: -3).contains(b.visible) || b.visible.insetBy(dx: -3, dy: -3).contains(a.visible) { continue }
+                let inter = a.visible.intersection(b.visible)
                 guard !inter.isNull, inter.width > 6, inter.height > 6 else { continue }
-                let ratio = inter.width * inter.height / min(a.frame.width * a.frame.height, b.frame.width * b.frame.height)
+                let ratio = inter.width * inter.height / min(a.visible.width * a.visible.height, b.visible.width * b.visible.height)
                 guard ratio > 0.12 else { continue }
                 // Content scrolled under the tab bar / section chips is hidden by them.
                 if inHeader(a) != inHeader(b) { continue }
-                if !inHeader(a), !header.isNull, a.frame.intersects(header) || b.frame.intersects(header) { continue }
+                if !inHeader(a), !header.isNull, a.visible.intersects(header) || b.visible.intersects(header) { continue }
                 // Trending's big rank numbers sit on their tiles on purpose.
                 if (isNumeral(a.label) && b.type == .button) || (isNumeral(b.label) && a.type == .button) { continue }
                 // The focused card grows a little over its neighbours.
@@ -230,8 +234,8 @@ class SweepCase: XCTestCase {
                 // The Home marquee's slanted panels overlap their neighbours by design.
                 if a.identifier == "nyx.marquee" || b.identifier == "nyx.marquee" { continue }
                 // Rows of a list: their frames include the focus lift's room above and below.
-                if a.type == b.type, abs(a.frame.minX - b.frame.minX) < 8, abs(a.frame.width - b.frame.width) < 20,
-                   inter.width >= 0.9 * min(a.frame.width, b.frame.width), ratio < 0.35 { continue }
+                if a.type == b.type, abs(a.visible.minX - b.visible.minX) < 8, abs(a.visible.width - b.visible.width) < 20,
+                   inter.width >= 0.9 * min(a.visible.width, b.visible.width), ratio < 0.35 { continue }
                 // A card's frame includes room for the focus lift: a heading inside that room isn't
                 // drawn over the card.
                 if headingInLiftRoom(a, b) || headingInLiftRoom(b, a) { continue }

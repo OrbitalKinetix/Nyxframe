@@ -21,6 +21,9 @@ struct DiscoverScreen: View {
             rail
                 .frame(width: 520)
                 .clipped()
+                // Marks the clip for the simulator's overlap check (UI tests see unclipped frames).
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("nyx.clipped")
                 .background(TVTheme.panel.opacity(0.55))
             ScrollView {
                 VStack(alignment: .leading, spacing: 40) {
@@ -211,6 +214,8 @@ struct DiscoverScreen: View {
             // Scrolled sideways, the chips slid under the category rail; keep them in their lane
             // (the inner padding leaves room for the focus lift).
             .clipped()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("nyx.clipped")
             .focusSection()
             if model.filter.adult == "only", session.currentUser?.ageVerifiedAt == nil {
                 Label(session.currentUser == nil
