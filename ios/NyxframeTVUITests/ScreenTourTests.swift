@@ -74,4 +74,57 @@ final class ScreenTourTests: XCTestCase {
         shot("13 channel lower")
         app3.terminate()
     }
+
+    private func press(_ b: XCUIRemote.Button, _ times: Int = 1) {
+        for _ in 0..<times {
+            remote.press(b)
+            usleep(700_000)
+        }
+        sleep(2)
+    }
+
+    /// The Prism revamp's moving parts (2026-12-21): the marquee turning on
+    /// its own and under focus, the creator rings, the Top 10 tiles, the
+    /// channel guide and Me's section switch.
+    func testPrismDetails() {
+        let home = launch(tab: "home")
+        sleep(10)
+        shot("20 home marquee turned by itself")
+        press(.down)
+        shot("20 home marquee focused")
+        press(.right)
+        shot("20 home marquee next panel")
+        press(.down, 3)
+        shot("20 home creators")
+        press(.right)
+        shot("20 home creator card")
+        home.terminate()
+
+        let trending = launch(tab: "trending")
+        press(.down, 3)
+        shot("21 trending top 10")
+        press(.right, 3)
+        shot("21 trending tile 4 in the spotlight")
+        press(.down, 3)
+        shot("21 trending creators")
+        trending.terminate()
+
+        let channels = launch(tab: "channels")
+        press(.down, 3)
+        shot("22 channels guide")
+        press(.down, 2)
+        shot("22 channels guide further down")
+        channels.terminate()
+
+        let account = launch(tab: "account")
+        press(.down, 2)
+        shot("23 me switch")
+        press(.right)
+        press(.select)
+        shot("23 me playback")
+        press(.right)
+        press(.select)
+        shot("23 me about")
+        account.terminate()
+    }
 }

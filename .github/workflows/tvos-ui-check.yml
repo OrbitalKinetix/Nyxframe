@@ -6,6 +6,11 @@ name: tvOS UI check
 # crash report, and prints the crashed thread in the log.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Run only these tests (xcodebuild -only-testing), e.g. NyxframeTVUITests/ScreenTourTests; empty = all'
+        required: false
+        default: ''
   push:
     branches: [ main ]
     paths:
@@ -51,6 +56,7 @@ jobs:
         env:
           # A preview-account session so the tour sees signed-in screens.
           TEST_RUNNER_NYX_UI_TOKEN: ${{ secrets.NYX_TV_UI_TOKEN }}
+          ONLY: ${{ github.event.inputs.only }}
         run: |
           set -o pipefail
           SIM=$(xcrun simctl list devices available | grep -oE 'Apple TV( 4K)?( \([^)]*\))?' | head -1)
@@ -58,7 +64,7 @@ jobs:
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
           xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
             -destination "platform=tvOS Simulator,name=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+            ${ONLY:+-only-testing:$ONLY} CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
       - name: Crash reports
         if: always()
         run: |

@@ -286,5 +286,11 @@ Swift stays the view layer; the work is in the Rust core.
       a shot yet (add one to ScreenTourTests).
 - [x] "More like this" crash: not reproduced in the simulator on 1.62.5 or Prism (deep link, twice in a row, and from
       Home). If it happens again on the real Apple TV, the MetricKit upload below is what will catch it.
+- [~] Prism refine (branch `prism-refine`, not on main, no release yet): Trending as a chart (spotlight + top 10 rail with
+      rank numerals + climbing grid + top creators from `chart_creators`), Channels as a TV guide (`channel_guide`:
+      list on the left, preview + "Coming up" on the right, TVLiveBar), Me with a stats card and a Soundtrack/Playback/
+      About switch, Home marquee auto-turn + dash indicator + on-air progress. Quality menus come from `quality_choices`.
+      Screenshots via `gh workflow run tvos-ui-check.yml --ref prism-refine -f only=NyxframeTVUITests/ScreenTourTests`.
+      Merge to main only after the owner approves the shots.
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 

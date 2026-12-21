@@ -16,6 +16,8 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- [tvOS] Trending is a chart now: the top 10 in a row with big rank numbers, the one you move to shown large with its movement, and the top creators of the week.
+- [tvOS] Channels reads like a TV guide: every channel with what's on and how far along it is, and a preview of the one you move to with time left and what's coming up next.
 - [tvOS] Featured creators on Home: creators in glowing rings that open into a card with their best picture and numbers.
 - [tvOS] Explore: Browse, Trending, Channels and Night Gallery together under one tab.
 - Comment shower: in full screen, the post's comments (and the ones from YouTube) drift across the video, see-through; a comment that names a moment ("2:14") flies by at that moment. Switch it off in the player's settings menu.
@@ -150,6 +152,10 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- [tvOS] Me shows your posts, followers, following and friends up top, and its settings are split into Soundtrack, Playback and About.
+- [tvOS] Home's slanted panels turn by themselves every few seconds, with dashes showing which one you're on, and the on-air channels show how far along they are.
+- [iOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
+- [tvOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
 - [tvOS] The top bar fits on every screen again: My Page is now Me, Inbox shows unread as a badge, and Home's logo no longer slides under the bar.
 - Videos stream as Nyx Origin (the untouched original) plus 720p, 360p and 144p. 480p, 1080p and 1440p copies are no longer made, which frees a lot of server space; a saved 480p choice plays 360p, and 1080p plays the original.
 - [iOS] Offline saves come in 360p, 720p, 720p HEVC or Nyx Origin; a save asked for in 480p or 1080p gets 360p or the original.

@@ -12,20 +12,12 @@ import SwiftUI
 /// what actually reports progress.
 enum TVVideoURLs {
     /// Sizes to choose from before the server's list for a video loads (and
-    /// for the default in Settings). No "Original": the server names the
-    /// full-quality stream by its size, and a size the source doesn't
-    /// exceed plays that stream.
-    static let qualities: [(String, String)] = [
-        ("1080p", "1080p HD"),
-        ("720p", "720p"),
-        ("480p", "480p"),
-        ("360p", "360p"),
-        ("144p", "144p"),
-    ]
+    /// for the default in Settings): the Nyx Origin ladder, from the core.
+    static let qualities: [(String, String)] = qualityChoices(auto: false).map { ($0.key, $0.label) }
 
-    /// The saved default ("original" from older versions) shown as a size.
+    /// The saved default, older saves (1080p, 480p...) included: the core's call.
     static func isSelected(_ option: String, saved: String) -> Bool {
-        option == saved || (option == "1080p" && (saved.isEmpty || saved == "original" || saved == "high"))
+        qualityChoiceSelected(option: option, saved: saved)
     }
 
     static func playback(_ media: MediaItem, quality: String) -> URL? {
