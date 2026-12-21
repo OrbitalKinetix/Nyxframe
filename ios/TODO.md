@@ -301,5 +301,7 @@ Swift stays the view layer; the work is in the Rust core.
       test account (nyxpreview, signed in fresh per class from secrets NYX_TEST_USER/NYX_TEST_PASSWORD via
       `TestAccount.swift`): toggles pressed back, every menu/dialog item pressed, account reset (blocks, follows,
       likes) before/after each test, sign out last (`testZzSignOutLast`).
+      Runs on Apple-silicon runners only (macos-latest, then macos-15, then macos-26 on re-runs, or `-f runner=`):
+      Intel can't run it because the Rust core has no x86_64 tvOS simulator slice (EXCLUDED_ARCHS x86_64).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 
