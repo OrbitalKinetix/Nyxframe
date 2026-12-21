@@ -11,6 +11,8 @@
       web push (`routes/notify.rs`), the notifications page (`pages/social.rs`), the website (`web/src/app.rs`) and the
       apps (core `social.rs::notification_text`). The apps' own list said "Someone did something." for new sign-ins,
       finished uploads, premieres and other newer kinds.
+- [x] YouTube comment bodies go through `nyxframe_forms::clean_multiline` when served (`external_comments::shape_comments`):
+      one with ~30 empty lines drew a screen-high empty card on Apple TV.
 - [ ] Deploy the server after the owner's OK (the `/listen` fix only reaches the website and older app builds then).
 
 ## 2026-12-18 — owner plan: 95 features (sync, profiles, social, downloads, player, looks) + "Nyx Origin" ladder
