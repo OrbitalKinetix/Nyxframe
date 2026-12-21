@@ -200,12 +200,17 @@ struct DiscoverScreen: View {
                         Button { model.update { $0.hideWatched.toggle() } } label: {
                             chip("Watched", value: model.filter.hideWatched ? "Hidden" : "Shown", symbol: model.filter.hideWatched ? "eye.slash" : "checkmark.circle")
                         }
+                        // Without the Prism style tvOS drew this as a blank green pill.
+                        .buttonStyle(TVPrismChipStyle())
                     }
                 }
                 .padding(.vertical, 18)
                 .padding(.horizontal, 12)
             }
             .padding(.horizontal, -12)
+            // Scrolled sideways, the chips slid under the category rail; keep them in their lane
+            // (the inner padding leaves room for the focus lift).
+            .clipped()
             .focusSection()
             if model.filter.adult == "only", session.currentUser?.ageVerifiedAt == nil {
                 Label(session.currentUser == nil

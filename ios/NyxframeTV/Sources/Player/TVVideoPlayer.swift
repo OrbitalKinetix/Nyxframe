@@ -158,7 +158,8 @@ private struct TVPlayerSession: View {
                     media: media,
                     menus: menus,
                     contextual: contextualActions,
-                    restoredViewController: restored?.viewController
+                    restoredViewController: restored?.viewController,
+                    onClose: { dismiss() }
                 )
                 .ignoresSafeArea()
                 // The see-through Nyxframe mark, top centre (as on the site and
@@ -185,6 +186,8 @@ private struct TVPlayerSession: View {
         }
         .onAppear { setUp() }
         .onDisappear(perform: tearDown)
+        // Back that reaches SwiftUI (Up next card, error overlay, a player that passes it on).
+        .onExitCommand { dismiss() }
         .onChange(of: controller?.player) { _, player in
             guard let player else { return }
             clock.attach(player)
@@ -631,6 +634,8 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
     let menus: TVPlayerMenus
     let contextual: [TVContextualAction]
     var restoredViewController: AVPlayerViewController?
+    /// Back (Menu) with the transport bar hidden: close the full-screen cover.
+    let onClose: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -644,6 +649,7 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
         viewController.delegate = context.coordinator
         context.coordinator.controller = controller
         context.coordinator.media = media
+        context.coordinator.onClose = onClose
         // The engine's speed list (the website's and the iPhone's).
         viewController.speeds = playerSpeeds().map { rate in
             AVPlaybackSpeed(rate: Float(rate), localizedName: rate == 1 ? "Normal" : "\(Float(rate).formatted())×")
@@ -655,6 +661,7 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
     func updateUIViewController(_ viewController: AVPlayerViewController, context: Context) {
         context.coordinator.controller = controller
         context.coordinator.media = media
+        context.coordinator.onClose = onClose
         if viewController.player !== controller.player {
             viewController.player = controller.player
             controller.player?.play()
@@ -730,6 +737,15 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
         weak var markersFor: AVPlayerItem?
         var controller: VideoPlayerController?
         var media: MediaItem?
+        var onClose: (() -> Void)?
+
+        // Back (Menu) once the transport bar is hidden: AVKit asks to dismiss itself, which does
+        // nothing for a player embedded in SwiftUI (Back used to leave the video playing). Close
+        // the full-screen cover it sits in instead.
+        func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
+            MainActor.assumeIsolated { onClose?() }
+            return false
+        }
 
         // Picture in Picture: the session outlives this screen; closing the
         // full-screen cover is the "dismiss" AVKit asks for.

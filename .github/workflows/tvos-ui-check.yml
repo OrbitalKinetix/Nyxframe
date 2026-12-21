@@ -113,6 +113,8 @@ jobs:
         run: |
           mkdir -p /tmp/shots
           xcrun xcresulttool export attachments --path /tmp/tvui.xcresult --output-path /tmp/shots 2>/dev/null || true
+          # Xcode's automatic screen recordings run to gigabytes; the screenshots say enough.
+          find /tmp/shots -name '*.mp4' -delete
           ls /tmp/shots | head -40
       - uses: actions/upload-artifact@v4
         if: always()
@@ -221,6 +223,8 @@ jobs:
         run: |
           mkdir -p /tmp/shots
           xcrun xcresulttool export attachments --path /tmp/tvui.xcresult --output-path /tmp/shots 2>/dev/null || true
+          # Xcode's automatic screen recordings run to gigabytes; the screenshots say enough.
+          find /tmp/shots -name '*.mp4' -delete
           ls /tmp/shots | head -40
       - uses: actions/upload-artifact@v4
         if: always()

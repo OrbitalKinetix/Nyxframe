@@ -152,6 +152,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- [tvOS] VoiceOver reads the title and creator of Home's slanted panels.
 - [tvOS] Me shows your posts, followers, following and friends up top, and its settings are split into Soundtrack, Playback and About.
 - [tvOS] Home's slanted panels turn by themselves every few seconds, with dashes showing which one you're on, and the on-air channels show how far along they are.
 - [iOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
@@ -210,6 +211,10 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- [tvOS] Back closes the video player; before, the video kept playing.
+- [tvOS] Every tab fits in the top bar again (tabs are words now, Search is the magnifier).
+- [tvOS] Browse's filters no longer slide under the category list, and the Watched filter no longer shows as a blank green pill.
+- [tvOS] Trending's "10" no longer covers its title.
 - [tvOS] Home's slanted panels no longer pile on top of each other.
 - [tvOS] Browse's filter buttons (type, length, sort, 18+) showed as blank green pills.
 - Night Gallery no longer shows pictures that may be 18+ to anyone who isn't age-verified (it now also leaves out groups of posts where many are 18+).

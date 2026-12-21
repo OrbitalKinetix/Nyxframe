@@ -252,6 +252,10 @@ struct TVMarquee: View {
                             .frame(width: i == selected ? wide : narrow, height: height)
                     }
                     .buttonStyle(TVMarqueeStyle(open: i == selected))
+                    // A name for VoiceOver (the panels were unnamed buttons); the id lets the
+                    // interaction sweep know slanted neighbours overlap on purpose.
+                    .accessibilityLabel("\(panel.title), \(panel.creator)")
+                    .accessibilityIdentifier("nyx.marquee")
                     .frame(width: i == selected ? wide : narrow, height: height)
                     .background { TVFocusWatch { now in
                         if now {

@@ -183,27 +183,29 @@ struct TVRootView: View {
     /// Gallery behind its own slanted switch.
     private var topBar: some View {
         TabView(selection: tabs.bar) {
+            // Seven tabs with icons and words ran past the bar's edges ("ome" on Me, Me cut on
+            // Home): words only, and Search as the magnifier, as Apple's own TV apps do.
             TVTabStack { TVHomeScreen() }
-                .tabItem { Label("Home", systemImage: "house.fill") }
+                .tabItem { Text("Home") }
                 .tag(TVTab.home)
             TVTabStack { TVWatchScreen() }
-                .tabItem { Label("Watch", systemImage: "play.rectangle.fill") }
+                .tabItem { Text("Watch") }
                 .tag(TVTab.watch)
             TVTabStack { TVExploreScreen() }
-                .tabItem { Label("Explore", systemImage: "sparkles") }
+                .tabItem { Text("Explore") }
                 .tag(TVTab.discover)
             TVTabStack { SearchScreen() }
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tabItem { Image(systemName: "magnifyingglass").accessibilityLabel("Search") }
                 .tag(TVTab.search)
             TVTabStack { LibraryScreen() }
-                .tabItem { Label("Library", systemImage: "rectangle.stack") }
+                .tabItem { Text("Library") }
                 .tag(TVTab.library)
             TVTabStack { InboxScreen() }
                 // tvOS has no tab badges: the unread count rides in the title.
-                .tabItem { Label(unreadTotal > 0 ? "Inbox \(compactCount(n: Int64(unreadTotal)))" : "Inbox", systemImage: "bell") }
+                .tabItem { Text(unreadTotal > 0 ? "Inbox \(compactCount(n: Int64(unreadTotal)))" : "Inbox") }
                 .tag(TVTab.inbox)
             TVTabStack { AccountScreen() }
-                .tabItem { Label(session.currentUser == nil ? "Sign In" : "Me", systemImage: "person.crop.circle") }
+                .tabItem { Text(session.currentUser == nil ? "Sign In" : "Me") }
                 .tag(TVTab.account)
         }
     }

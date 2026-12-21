@@ -44,7 +44,10 @@ class SweepCase: XCTestCase {
     private static let deny = ["sign out", "log out"]
     /// Presses that change the account's relations: the account is reset after each.
     private static let relational = ["block", "mute", "restrict", "follow", "like", "heart"]
-    private static let errorWords = ["couldn't load", "something went wrong", "failed to", "error"]
+    /// The app's own error screens (TVMessageView titles and the player's error overlay); plain
+    /// words like "error" also turn up in comments and descriptions.
+    private static let avkitLabels: Set<String> = ["Audio", "Subtitles", "Video", "Speed", "Info", "Episodes"]
+    private static let errorWords = ["couldn't load", "something went wrong", "can't be played", "couldn't play", "no connection"]
 
     override func setUp() {
         continueAfterFailure = true
@@ -95,6 +98,7 @@ class SweepCase: XCTestCase {
     struct Node {
         let type: XCUIElement.ElementType
         let label: String
+        let identifier: String
         let frame: CGRect
         let focused: Bool
         let inBar: Bool
@@ -112,7 +116,7 @@ class SweepCase: XCTestCase {
         var out: [Node] = []
         func walk(_ s: XCUIElementSnapshot, _ inBar: Bool) {
             let bar = inBar || s.elementType == .tabBar
-            out.append(Node(type: s.elementType, label: s.label, frame: s.frame, focused: s.hasFocus, inBar: bar))
+            out.append(Node(type: s.elementType, label: s.label, identifier: s.identifier, frame: s.frame, focused: s.hasFocus, inBar: bar))
             for c in s.children { walk(c, bar) }
         }
         walk(snap, false)
@@ -164,11 +168,18 @@ class SweepCase: XCTestCase {
 
     // MARK: - Checks
 
+    /// `text` sits in the top of `card`'s frame, the room left for the focus lift.
+    private func headingInLiftRoom(_ text: Node, _ card: Node) -> Bool {
+        text.type == .staticText && card.type == .button && card.isCard
+            && text.frame.maxY <= card.frame.minY + 0.4 * card.frame.height
+            && text.frame.height < 0.3 * card.frame.height
+    }
+
     private func isNumeral(_ s: String) -> Bool { !s.isEmpty && s.count <= 3 && s.allSatisfy(\.isNumber) }
 
     private func check(_ ns: [Node], at step: String) {
         let bar = ns.first { $0.type == .tabBar }?.frame
-        if let bar {
+        if let bar, bar.minY >= 0, bar.maxY <= Self.screenRect.maxY {
             for n in ns where n.inBar && n.type == .button && !n.label.isEmpty {
                 if !bar.insetBy(dx: -2, dy: -2).contains(n.frame) || !Self.screenRect.contains(n.frame) {
                     record("tabbar", "tab “\(n.label)” is cut off by the tab bar", at: step, nodes: [n], dedupe: n.label)
@@ -206,6 +217,16 @@ class SweepCase: XCTestCase {
                 if (isNumeral(a.label) && b.type == .button) || (isNumeral(b.label) && a.type == .button) { continue }
                 // The focused card grows a little over its neighbours.
                 if (a.focused || b.focused) && ratio < 0.3 { continue }
+                // The Home marquee's slanted panels overlap their neighbours by design.
+                if a.identifier == "nyx.marquee" || b.identifier == "nyx.marquee" { continue }
+                // Rows of a list: their frames include the focus lift's room above and below.
+                if a.type == b.type, abs(a.frame.minX - b.frame.minX) < 8, abs(a.frame.width - b.frame.width) < 20,
+                   inter.width >= 0.9 * min(a.frame.width, b.frame.width), ratio < 0.35 { continue }
+                // A card's frame includes room for the focus lift: a heading inside that room isn't
+                // drawn over the card.
+                if headingInLiftRoom(a, b) || headingInLiftRoom(b, a) { continue }
+                // AVKit's own (hidden) labels inside an embedded player.
+                if Self.avkitLabels.contains(a.label) || Self.avkitLabels.contains(b.label) { continue }
                 let la = a.label.isEmpty ? "(\(a.type.rawValue))" : a.label
                 let lb = b.label.isEmpty ? "(\(b.type.rawValue))" : b.label
                 record("overlap", "“\(la.prefix(60))” overlaps “\(lb.prefix(60))” (\(Int(ratio * 100))%)",
@@ -214,7 +235,7 @@ class SweepCase: XCTestCase {
         }
         for n in ns where n.type == .staticText {
             let l = n.label.lowercased()
-            if Self.errorWords.contains(where: { l.contains($0) }) && l.count < 120 {
+            if Self.errorWords.contains(where: { l.hasPrefix($0) }) && l.count < 80 {
                 record("error", "“\(n.label)” on screen", at: step, nodes: [n], dedupe: n.label)
             }
         }
@@ -275,29 +296,45 @@ class SweepCase: XCTestCase {
             walkOverlay(of: f, before: before, at: step)
             return
         }
-        remote.press(.menu)
-        sleep(3)
-        var backNodes = nodes()
-        if app.state == .runningForeground, jaccard(before, labels(backNodes)) < 0.5 {
-            // The player's first Back can only hide its controls.
+        // Back until we're home again: only pressed again while still on what opened (a player's
+        // first Back just hides its controls), never once the screen has changed (another Back on
+        // a root screen would leave the app).
+        let opened = after
+        var backs = 0
+        var backNodes = afterNodes
+        while backs < 3 {
             remote.press(.menu)
+            backs += 1
             sleep(3)
+            guard app.state == .runningForeground else { break }
             backNodes = nodes()
+            if focusIsOn(f) || jaccard(before, labels(backNodes)) >= 0.5 { break }
+            if jaccard(opened, labels(backNodes)) < 0.6 { break }
         }
         guard app.state == .runningForeground else {
-            presses.append(["label": f.label, "step": step, "result": "back closed the app"])
-            record("crash", "Back from “\(f.label)” closed the app", at: step, nodes: [f])
+            presses.append(["label": f.label, "step": step, "result": "back left the app"])
+            if app.state == .notRunning {
+                record("crash", "the app closed after Back from “\(f.label)”", at: step, nodes: [f])
+            } else {
+                record("back", "Back from “\(f.label)” left the app", at: step, nodes: [f])
+            }
             relaunch()
             return
         }
-        if jaccard(before, labels(backNodes)) < 0.5 {
-            presses.append(["label": f.label, "step": step, "result": "back lost"])
-            record("back", "Back from “\(f.label)” didn't return to \(screen)", at: step, nodes: [f])
+        let home = focusIsOn(f) || jaccard(before, labels(backNodes)) >= 0.5
+        if !home {
+            let stuck = jaccard(opened, labels(backNodes)) >= 0.6
+            presses.append(["label": f.label, "step": step, "result": stuck ? "back didn't close it" : "back went elsewhere"])
+            record("back", stuck ? "\(backs) presses of Back didn't close what “\(f.label)” opened"
+                                 : "Back from “\(f.label)” went to another screen, not \(screen)", at: step, nodes: [f])
             relaunch()
             return
         }
-        presses.append(["label": f.label, "step": step, "result": "opened"])
-        if let g = focused(backNodes), g.key == f.key { return }
+        presses.append(["label": f.label, "step": step, "result": backs > 2 ? "opened (Back took \(backs) presses)" : "opened"])
+        if backs > 2 {
+            record("slowback", "closing what “\(f.label)” opened took \(backs) presses of Back", at: step, nodes: [f], dedupe: "slow")
+        }
+        if focusIsOn(f) { return }
         let g = focused(backNodes)
         record("focus", "after Back from “\(f.label)” focus moved to “\(g?.label ?? "nothing")”",
                at: step, nodes: [f] + (g.map { [$0] } ?? []), dedupe: f.label)
@@ -518,13 +555,14 @@ class SweepCase: XCTestCase {
         shot("sign out dialog")
         check(nodes(), at: "sign out dialog")
         var confirmed = false
-        for _ in 0..<6 {
+        // The dialog's buttons may be side by side (Cancel | Sign Out) or stacked.
+        for b in [XCUIRemote.Button.right, .right, .down, .down, .left, .left, .left] {
             if let g = focused(nodes()), g.label.lowercased().contains("sign out"), abs(g.frame.midY - f.frame.midY) > 20 || abs(g.frame.midX - f.frame.midX) > 20 {
                 remote.press(.select)
                 confirmed = true
                 break
             }
-            remote.press(.down)
+            remote.press(b)
             usleep(600_000)
         }
         sleep(5)

@@ -184,7 +184,8 @@ struct TrendingScreen: View {
                 }
                 .overlay(alignment: .bottomLeading) {
                     TVCardCaption(title: item.title?.nilIfEmpty ?? "Untitled", subtitle: item.displayName ?? item.username ?? "Nyxframe")
-                        .padding(.leading, 70)
+                        // Clear of the rank numeral over this corner ("10" is twice as wide).
+                        .padding(.leading, rank >= 10 ? 125 : 70)
                 }
                 .clipped()
                 .background { TVFocusProbe { focused = item } }
