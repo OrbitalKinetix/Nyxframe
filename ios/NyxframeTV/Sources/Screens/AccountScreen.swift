@@ -489,6 +489,8 @@ private struct TVMusicDeck: View {
 
 /// Stations as cards with their own colour.
 private struct TVMusicStations: View {
+    /// The station just pressed, shown as on air right away (the engine confirms a moment later).
+    @State private var picked: String?
     @ObservedObject var music: NyxMusic
 
     var body: some View {
@@ -510,9 +512,12 @@ private struct TVMusicStations: View {
     }
 
     private func card(_ slug: String, _ name: String, _ note: String, _ hex: String) -> some View {
-        let on = music.now?.station == slug
+        let on = (picked ?? music.now?.station) == slug
         let tint = Color(hex: hex.isEmpty ? "#8b5cff" : hex)
-        return Button { music.setStation(slug) } label: {
+        return Button {
+            picked = slug
+            music.setStation(slug)
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Circle().fill(tint).frame(width: 18, height: 18)
@@ -527,6 +532,11 @@ private struct TVMusicStations: View {
             .background(LinearGradient(colors: [tint.opacity(on ? 0.45 : 0.18), TVTheme.panel], startPoint: .topLeading, endPoint: .bottomTrailing))
         }
         .buttonStyle(TVPrismCardStyle())
+        .accessibilityValue(on ? "On air" : "")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .onChange(of: music.now?.station) { _, now in
+            if now == picked { picked = nil }
+        }
     }
 }
 

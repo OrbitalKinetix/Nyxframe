@@ -23,6 +23,8 @@ struct LibraryScreen: View {
     @State private var reachedEnd = false
     @State private var errorMessage: String?
     @State private var generation = 0
+    /// The section/user the grid was last loaded for (a return visit refreshes in place).
+    @State private var loadedKey: String?
     @State private var playing: ChannelsScreen.Tuned?
 
     private let pageSize: UInt32 = 48
@@ -50,7 +52,13 @@ struct LibraryScreen: View {
             }
         }
         .tvScreenBackground()
-        .task(id: "\(String(describing: section))|\(session.currentUser?.id ?? 0)") { await load() }
+        // Coming back from a video runs this again: refresh in place then, without emptying the
+        // grid (emptying it dropped focus onto the sidebar).
+        .task(id: "\(String(describing: section))|\(session.currentUser?.id ?? 0)") {
+            let key = "\(String(describing: section))|\(session.currentUser?.id ?? 0)"
+            await load(clear: key != loadedKey)
+            loadedKey = key
+        }
         .task(id: session.currentUser?.id) {
             profiles = session.currentUser == nil ? nil : try? await NyxCoreBridge.shared.profiles()
         }
@@ -217,14 +225,16 @@ struct LibraryScreen: View {
 
     // MARK: Loading (every request goes through the core)
 
-    private func load() async {
+    private func load(clear: Bool = true) async {
         generation += 1
         let gen = generation
         errorMessage = nil
         isLoading = true
         defer { if gen == generation { isLoading = false } }
-        items = []
-        notes = []
+        if clear {
+            items = []
+            notes = []
+        }
         reachedEnd = false
         let core = NyxCoreBridge.shared
         switch section {

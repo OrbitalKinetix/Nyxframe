@@ -99,6 +99,7 @@ class SweepCase: XCTestCase {
         let type: XCUIElement.ElementType
         let label: String
         let identifier: String
+        let value: String
         let frame: CGRect
         let focused: Bool
         let inBar: Bool
@@ -116,7 +117,8 @@ class SweepCase: XCTestCase {
         var out: [Node] = []
         func walk(_ s: XCUIElementSnapshot, _ inBar: Bool) {
             let bar = inBar || s.elementType == .tabBar
-            out.append(Node(type: s.elementType, label: s.label, identifier: s.identifier, frame: s.frame, focused: s.hasFocus, inBar: bar))
+            out.append(Node(type: s.elementType, label: s.label, identifier: s.identifier, value: (s.value as? String) ?? "",
+                            frame: s.frame, focused: s.hasFocus, inBar: bar))
             for c in s.children { walk(c, bar) }
         }
         walk(snap, false)
@@ -126,7 +128,9 @@ class SweepCase: XCTestCase {
     private func focused(_ ns: [Node]) -> Node? { ns.last { $0.focused && $0.type != .application && $0.type != .window } }
 
     private func labels(_ ns: [Node]) -> Set<String> {
-        Set(ns.filter { ($0.type == .staticText || $0.type == .button) && !$0.label.isEmpty && !$0.inBar }.map(\.label))
+        // Label and value: a selection shown only as an accessibility value still counts as a change.
+        Set(ns.filter { ($0.type == .staticText || $0.type == .button) && !$0.label.isEmpty && !$0.inBar }
+            .map { $0.value.isEmpty ? $0.label : "\($0.label) = \($0.value)" })
     }
 
     private func jaccard(_ a: Set<String>, _ b: Set<String>) -> Double {
@@ -290,8 +294,11 @@ class SweepCase: XCTestCase {
         // Something opened (a page, the player, a menu or a dialog).
         shot("opened \(f.label.prefix(40))")
         check(afterNodes, at: "\(step), opened \(f.label)")
-        let fresh = after.subtracting(before)
-        if jaccard(before, after) >= 0.3, (1...14).contains(fresh.count) {
+        // A real menu or dialog is its own kind of element (in-place changes, like a filter chip
+        // swapping a row, are not).
+        let overlayKinds: Set<XCUIElement.ElementType> = [.menu, .menuItem, .alert, .sheet, .dialog, .popover]
+        let overlayBefore = beforeNodes.contains { overlayKinds.contains($0.type) }
+        if !overlayBefore, afterNodes.contains(where: { overlayKinds.contains($0.type) }) {
             // A menu or dialog over the screen: press each of its items.
             walkOverlay(of: f, before: before, at: step)
             return
@@ -300,16 +307,25 @@ class SweepCase: XCTestCase {
         // first Back just hides its controls), never once the screen has changed (another Back on
         // a root screen would leave the app).
         let opened = after
+        // What only the opened screen shows; once that's gone, Back has done its job.
+        let openedOnly = opened.subtracting(before)
+        func stillOpen(_ now: Set<String>) -> Bool {
+            guard !openedOnly.isEmpty else { return jaccard(opened, now) >= 0.6 }
+            return Double(now.intersection(openedOnly).count) >= 0.5 * Double(openedOnly.count)
+        }
         var backs = 0
         var backNodes = afterNodes
+        var atBar = false
         while backs < 3 {
             remote.press(.menu)
             backs += 1
             sleep(3)
             guard app.state == .runningForeground else { break }
             backNodes = nodes()
-            if focusIsOn(f) || jaccard(before, labels(backNodes)) >= 0.5 { break }
-            if jaccard(opened, labels(backNodes)) < 0.6 { break }
+            // Focus up in the tab bar: this was an in-place change on a tab's own screen (a search
+            // tag, a Watch chip); one more Back would leave the app.
+            if focused(backNodes)?.inBar == true { atBar = true; break }
+            if focusIsOn(f) || !stillOpen(labels(backNodes)) { break }
         }
         guard app.state == .runningForeground else {
             presses.append(["label": f.label, "step": step, "result": "back left the app"])
@@ -321,9 +337,14 @@ class SweepCase: XCTestCase {
             relaunch()
             return
         }
-        let home = focusIsOn(f) || jaccard(before, labels(backNodes)) >= 0.5
+        if atBar {
+            presses.append(["label": f.label, "step": step, "result": "changed in place (Back went to the tab bar)"])
+            relaunch()
+            return
+        }
+        let home = focusIsOn(f) || !stillOpen(labels(backNodes))
         if !home {
-            let stuck = jaccard(opened, labels(backNodes)) >= 0.6
+            let stuck = stillOpen(labels(backNodes))
             presses.append(["label": f.label, "step": step, "result": stuck ? "back didn't close it" : "back went elsewhere"])
             record("back", stuck ? "\(backs) presses of Back didn't close what “\(f.label)” opened"
                                  : "Back from “\(f.label)” went to another screen, not \(screen)", at: step, nodes: [f])

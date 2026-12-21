@@ -211,6 +211,8 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- [tvOS] Coming back from a video in Library keeps you on the card you left instead of jumping to the sidebar.
+- [tvOS] Picking a radio station shows it as on air straight away.
 - [tvOS] Back closes the video player; before, the video kept playing.
 - [tvOS] Every tab fits in the top bar again (tabs are words now, Search is the magnifier).
 - [tvOS] Browse's filters no longer slide under the category list, and the Watched filter no longer shows as a blank green pill.
