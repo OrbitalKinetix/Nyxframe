@@ -1,17 +1,13 @@
 name: Build tvOS app
 
 on:
+  # Review gate: on main (reached only after the interaction sweep and screenshots were
+  # reviewed) or by hand. Branches are checked by the tvOS UI check, which builds the app too.
   push:
-    # claude/** too, so work-in-progress branches get a real macOS compile
-    # check before any PR exists.
-    branches: [ main, 'claude/**' ]
+    branches: [ main ]
     paths:
       - 'ios/**'
       - 'rust/core/**'
-      - '.github/workflows/build-tvos.yml'
-  pull_request:
-    paths:
-      - 'ios/**'
       - '.github/workflows/build-tvos.yml'
   workflow_dispatch:
     inputs:
