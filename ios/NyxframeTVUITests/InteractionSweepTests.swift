@@ -340,6 +340,14 @@ class SweepCase: XCTestCase {
             // tag, a Watch chip); one more Back would leave the app.
             if focused(backNodes)?.inBar == true { atBar = true; break }
             if focusIsOn(f) || !stillOpen(labels(backNodes)) { break }
+            // Still open: give a slow runner time to finish the Back already pressed before
+            // pressing again (two queued Backs would pop the page and then leave the app). A
+            // Back the app really ignored is still open after the wait and gets pressed again.
+            sleep(5)
+            guard app.state == .runningForeground else { break }
+            backNodes = nodes()
+            if focused(backNodes)?.inBar == true { atBar = true; break }
+            if focusIsOn(f) || !stillOpen(labels(backNodes)) { break }
         }
         guard app.state == .runningForeground else {
             presses.append(["label": f.label, "step": step, "result": "back left the app"])
