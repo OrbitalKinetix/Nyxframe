@@ -150,6 +150,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- [tvOS] The top bar fits on every screen again: My Page is now Me, Inbox shows unread as a badge, and Home's logo no longer slides under the bar.
 - Videos stream as Nyx Origin (the untouched original) plus 720p, 360p and 144p. 480p, 1080p and 1440p copies are no longer made, which frees a lot of server space; a saved 480p choice plays 360p, and 1080p plays the original.
 - [iOS] Offline saves come in 360p, 720p, 720p HEVC or Nyx Origin; a save asked for in 480p or 1080p gets 360p or the original.
 - [tvOS] Prism, a new look for every screen: Home opens with slanted panels where the one you pick spreads out in full colour, cards get a cut corner and a cyan-to-magenta edge when picked, buttons are slanted chips, and creators sit in glowing rings.
@@ -203,6 +204,8 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- [tvOS] Home's slanted panels no longer pile on top of each other.
+- [tvOS] Browse's filter buttons (type, length, sort, 18+) showed as blank green pills.
 - Night Gallery no longer shows pictures that may be 18+ to anyone who isn't age-verified (it now also leaves out groups of posts where many are 18+).
 - [tvOS] Up next no longer bounces back and forth between two videos.
 - The site soundtrack no longer floods the server when a track restarts or inflates its play counts.

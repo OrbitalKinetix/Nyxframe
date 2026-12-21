@@ -130,8 +130,9 @@ struct TVHomeScreen: View {
     private var masthead: some View {
         let l = line
         return VStack(alignment: .leading, spacing: 14) {
-            TVWordmark(size: 44)
+            TVWordmark(size: 50, tileOnly: true)
             HStack(spacing: 16) {
+                Text("NYXFRAME ·").font(TVTheme.kicker.weight(.black)).tracking(4)
                 Text(l.title.uppercased()).font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
                 Text(l.subtitle).font(.callout).foregroundStyle(TVTheme.mist).lineLimit(1)
             }

@@ -279,7 +279,12 @@ Swift stays the view layer; the work is in the Rust core.
       feature, featured creators), one top bar for every tvOS (7 places; Explore = Browse/Trending/Channels/Night Gallery
       via `TVTabRouter.explore`), Profile banner + ring, restyled Post, Inbox, Library, Trending, Search, Account.
       Picks come from the core (`rust/core/src/tv_prism.rs`: tonight_marquee, featured_creators, compact_count).
-- [ ] Prism: check the after screenshots from `tvos-ui-check` (Home marquee widths, creator tile focus, Explore switch);
-      tune spacing from them.
+- [x] Prism after-shots (run 50694046968, all 4 UI tests green): fixed the marquee pictures spilling past their slants,
+      the top bar overflowing (7 places: Inbox count is a badge, "Me"), Home's logo under the bar (tile only), and
+      Browse's filter Menus drawn blank in the tint (now Prism chips via `.menuStyle(.button)`).
+- [ ] Prism: re-check the next tour's Home (marquee gaps) and Browse filters; the creator row's focused card isn't in
+      a shot yet (add one to ScreenTourTests).
+- [x] "More like this" crash: not reproduced in the simulator on 1.62.5 or Prism (deep link, twice in a row, and from
+      Home). If it happens again on the real Apple TV, the MetricKit upload below is what will catch it.
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 

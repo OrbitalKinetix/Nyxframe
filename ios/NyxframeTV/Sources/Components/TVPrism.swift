@@ -147,6 +147,8 @@ extension View {
 /// The Nyxframe mark: a slanted "N" tile and the spaced name.
 struct TVWordmark: View {
     var size: CGFloat = 40
+    /// The tile alone (beside the top bar, where the name doesn't fit).
+    var tileOnly = false
 
     var body: some View {
         HStack(spacing: size * 0.4) {
@@ -154,7 +156,9 @@ struct TVWordmark: View {
                 .fill(TVPrism.aurora)
                 .frame(width: size * 1.25, height: size)
                 .overlay(Text("N").font(.system(size: size * 0.66, weight: .black)).foregroundStyle(.black.opacity(0.85)))
-            Text("NYXFRAME").font(.system(size: size * 0.6, weight: .heavy)).tracking(size * 0.18)
+            if !tileOnly {
+                Text("NYXFRAME").font(.system(size: size * 0.6, weight: .heavy)).tracking(size * 0.18)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Nyxframe")
@@ -211,6 +215,7 @@ struct TVMarquee: View {
                 ForEach(Array(panels.enumerated()), id: \.element.id) { i, panel in
                     Button { onOpen(panel) } label: {
                         TVMarqueePanelView(panel: panel, open: i == selected)
+                            .frame(width: i == selected ? wide : narrow, height: height)
                     }
                     .buttonStyle(TVMarqueeStyle(open: i == selected))
                     .frame(width: i == selected ? wide : narrow, height: height)
@@ -230,12 +235,18 @@ private struct TVMarqueePanelView: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            CachedAsyncImage(url: URL(string: panel.thumbUrl)) { phase in
-                if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
-            }
-            .saturation(open ? 1 : 0.12)
-            .overlay(TVTheme.violet.opacity(open ? 0 : 0.22).blendMode(.multiply))
-            .overlay(Color.black.opacity(open ? 0 : 0.35))
+            // A fixed frame the picture fills and is cropped to: a picture
+            // left to size itself spilled past its slant over its neighbours.
+            Color.clear
+                .overlay {
+                    CachedAsyncImage(url: URL(string: panel.thumbUrl)) { phase in
+                        if case .success(let image) = phase { image.resizable().scaledToFill() } else { TVTheme.panel }
+                    }
+                }
+                .clipped()
+                .saturation(open ? 1 : 0.12)
+                .overlay(TVTheme.violet.opacity(open ? 0 : 0.22).blendMode(.multiply))
+                .overlay(Color.black.opacity(open ? 0 : 0.35))
             if open {
                 LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
                 if panel.isVideo {

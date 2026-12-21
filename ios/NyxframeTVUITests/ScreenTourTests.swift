@@ -67,7 +67,7 @@ final class ScreenTourTests: XCTestCase {
         app2.terminate()
 
         let app3 = launch(tab: "home")
-        app3.open(URL(string: "nyxframe://u/Voxellic")!)
+        app3.open(URL(string: "nyxframe://u/Voxelise")!)
         sleep(8)
         shot("13 channel")
         down(4)

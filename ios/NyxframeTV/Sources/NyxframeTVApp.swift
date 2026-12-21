@@ -199,19 +199,16 @@ struct TVRootView: View {
                 .tabItem { Label("Library", systemImage: "rectangle.stack") }
                 .tag(TVTab.library)
             TVTabStack { InboxScreen() }
-                .tabItem { Label(inboxTitle, systemImage: "bell") }
+                .tabItem { Label("Inbox", systemImage: "bell") }
+                .badge(unreadTotal)
                 .tag(TVTab.inbox)
             TVTabStack { AccountScreen() }
-                .tabItem { Label(session.currentUser == nil ? "Sign In" : "My Page", systemImage: "person.crop.circle") }
+                .tabItem { Label(session.currentUser == nil ? "Sign In" : "Me", systemImage: "person.crop.circle") }
                 .tag(TVTab.account)
         }
     }
 
     private var unreadTotal: Int { unreadCounts.notifications + unreadCounts.messages }
-
-    private var inboxTitle: String {
-        unreadTotal > 0 ? "Inbox (\(unreadTotal))" : "Inbox"
-    }
 
     private func updatePolling() {
         if session.currentUser != nil {

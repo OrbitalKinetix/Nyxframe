@@ -66,6 +66,8 @@ struct DiscoverScreen: View {
                     } label: {
                         Image(systemName: "textformat.abc").accessibilityLabel("Jump to a letter")
                     }
+                    .menuStyle(.button)
+                    .buttonStyle(TVPrismChipStyle())
                 }
             }
             .fixedSize()
@@ -235,6 +237,8 @@ struct DiscoverScreen: View {
 
     private func filterMenu<Content: View>(_ title: String, value: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         Menu { content() } label: { chip(title, value: value, symbol: symbol) }
+            .menuStyle(.button)
+            .buttonStyle(TVPrismChipStyle())
     }
 
     /// A filter's name over its current value, never wrapped.
