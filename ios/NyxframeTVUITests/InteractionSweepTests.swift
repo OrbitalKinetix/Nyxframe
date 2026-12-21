@@ -205,6 +205,10 @@ class SweepCase: XCTestCase {
         let cands = ns.filter { n in
             guard kinds.contains(n.type), n.frame.width > 4, n.frame.height > 4 else { return false }
             guard n.type == .button || !n.label.isEmpty else { return false }
+            // Not drawn: elements parked at the screen's corner (a hidden player panel) and
+            // one-letter index labels (A to Z lists keep them for VoiceOver only).
+            if n.frame.minX == 0 && n.frame.minY == 0 && n.frame.width < Self.screenRect.width / 2 { return false }
+            if n.type == .staticText && n.label.count == 1 && n.frame.width < 24 { return false }
             let vis = n.frame.intersection(Self.screenRect)
             return !vis.isNull && vis.width * vis.height >= 0.5 * n.frame.width * n.frame.height
         }
