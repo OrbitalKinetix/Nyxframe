@@ -234,13 +234,15 @@ struct TVHomeScreen: View {
                                         Text(g.number).font(.caption2.weight(.heavy).monospaced())
                                             .padding(.horizontal, 10).padding(.vertical, 3)
                                             .background(Color.black.opacity(0.6), in: TVSlant(lean: 6))
-                                        Spacer(minLength: 4)
-                                        Text(g.left).font(.caption2.weight(.semibold)).lineLimit(1)
-                                            .padding(.horizontal, 10).padding(.vertical, 3)
-                                            .background(Color.black.opacity(0.6), in: TVSlant(lean: 6))
                                     }
-                                    .frame(width: 340 - 20 - 28)
                                     .padding(10)
+                                }
+                                // Time left sits low on the picture, clear of the cut corner up top.
+                                .overlay(alignment: .bottomTrailing) {
+                                    Text(g.left).font(.caption2.weight(.semibold)).lineLimit(1).fixedSize()
+                                        .padding(.horizontal, 10).padding(.vertical, 3)
+                                        .background(Color.black.opacity(0.65), in: TVSlant(lean: 6))
+                                        .padding(10)
                                 }
                                 TVLiveBar(progress: g.progress).frame(height: 4).padding(.horizontal, 14)
                                 VStack(alignment: .leading, spacing: 2) {
