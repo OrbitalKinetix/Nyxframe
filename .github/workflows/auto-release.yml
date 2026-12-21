@@ -1,13 +1,12 @@
 name: Auto release
 
-# After a green "Build iOS IPA" run on main, releases Nyxframe iPhone + Apple TV: the version in
-# ios/project.yml when it was bumped, else the latest ios/v tag's patch +1.
-# "Release iOS + tvOS" takes the version and creates the tag itself.
+# Releases Nyxframe iPhone + Apple TV: the version in ios/project.yml when it was bumped, else the
+# latest ios/v tag's patch +1. "Release iOS + tvOS" takes the version and creates the tag itself.
+#
+# Review gate: started by hand only, never on its own after a green build. Before dispatching,
+# the interaction sweep (tvOS UI check with sweep=true) and the screenshot tour must have run
+# on the change and been reviewed in a Claude session, with what they found fixed.
 on:
-  workflow_run:
-    workflows: [ "Build iOS IPA" ]
-    types: [ completed ]
-    branches: [ main ]
   workflow_dispatch:
 
 permissions:

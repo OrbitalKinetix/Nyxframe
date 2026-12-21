@@ -292,6 +292,9 @@ Swift stays the view layer; the work is in the Rust core.
       About switch, Home marquee auto-turn + dash indicator + on-air progress. Quality menus come from `quality_choices`.
       Screenshots via `gh workflow run tvos-ui-check.yml --ref prism-refine -f only=NyxframeTVUITests/ScreenTourTests`.
       Merge to main only after the owner approves the shots.
+- [x] Review gate (owner's rule, 2026-12-21): auto-release.yml is dispatch-only (no more release after every green
+      build on main); build-tvos runs on main or by hand only. Release only after the interaction sweep and the
+      screenshot tour ran on the change and were reviewed, and the findings were fixed.
 - [~] Interaction sweep (`NyxframeTVUITests/InteractionSweepTests.swift`, job `sweep` of tvos-ui-check, dispatch with
       `-f sweep=true`): every row/card/button on every screen + Back; findings (crash, error, back, focus, noop,
       overlap, tabbar) in "<screen> sweep.json" per group artifact. Account-changing presses are on a deny list.
