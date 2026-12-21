@@ -14,7 +14,20 @@ section() { echo "::group::tvos-sim: $*" >&2; }
 endsection() { echo "::endgroup::" >&2; }
 # shellcheck disable=SC2086
 destinations() { xcodebuild -showdestinations -project ImageGallery.xcodeproj -scheme NyxframeTV $ARCH_FLAGS 2>&1; }
-first_sim() { grep -oE 'platform:tvOS Simulator[^}]*id:[0-9A-F-]{36}' | head -1 | grep -oE '[0-9A-F-]{36}$'; }
+# The best listed simulator: an Apple TV 4K (3rd generation) (not "at 1080p") on the newest
+# tvOS, else any Apple TV on the newest tvOS. Placeholders have no 36-character id.
+first_sim() {
+  python3 -c '
+import re, sys
+best = None
+for line in sys.stdin:
+    m = re.search(r"platform:tvOS Simulator.*?id:([0-9A-F-]{36}), OS:([0-9.]+), name:([^}]*?) ?}", line)
+    if not m: continue
+    sim, os_, name = m.groups()
+    key = (name == "Apple TV 4K (3rd generation)", tuple(int(x) for x in os_.split(".")))
+    if best is None or key > best[0]: best = (key, sim)
+print(best[1] if best else "")'
+}
 ARCH_FLAGS="${ARCH_FLAGS:-}"
 
 section "machine"
