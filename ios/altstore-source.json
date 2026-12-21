@@ -14,9 +14,17 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.62.6",
+          "date": "2026-12-21T00:10:45Z",
+          "downloadURL": "https://gallery.xenusanimations.studio/api/projects/nyxframe/download?platform=ios&v=1.62.6",
+          "localizedDescription": "See release notes on GitHub.",
+          "size": 5418141,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.62.5",
           "date": "2026-12-20T22:24:18Z",
-          "downloadURL": "https://gallery.xenusanimations.studio/api/projects/nyxframe/download?platform=ios&v=1.62.5",
+          "downloadURL": "https://github.com/OrbitalKinetix/Nyxframe/releases/download/ios%2Fv1.62.5/ImageGallery-1.62.5.ipa",
           "localizedDescription": "See release notes on GitHub.",
           "size": 5359906,
           "minOSVersion": "16.0"
