@@ -395,6 +395,8 @@ class SweepCase: XCTestCase {
     /// Focus is on `f` again (by kind and place: its label may have changed, e.g. a filter chip).
     private func focusIsOn(_ f: Node) -> Bool {
         guard let g = focused(nodes()) else { return false }
+        // The same card, even while it's still lifting or the page settles after Back.
+        if g.type == f.type && !f.label.isEmpty && g.label == f.label { return true }
         return g.type == f.type && abs(g.frame.midX - f.frame.midX) < 80 && abs(g.frame.midY - f.frame.midY) < 40
     }
 
