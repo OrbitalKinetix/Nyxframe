@@ -35,6 +35,8 @@ class SweepCase: XCTestCase {
     private var findings: [[String: Any]] = []
     private var presses: [[String: Any]] = []
     private var seen = Set<String>()
+    /// Unresponsive cards per layout ("x/width"), reported in sweep.json as "noopRows".
+    private var noopRows: [String: Int] = [:]
     private var pressedLabels = Set<String>()
     private var shotCount = 0
     private var noPress = Set<String>()
@@ -285,7 +287,11 @@ class SweepCase: XCTestCase {
             } else {
                 presses.append(["label": f.label, "step": step, "result": changed ? "in place" : "nothing"])
                 if !changed && f.isCard {
-                    record("noop", "pressing “\(f.label)” did nothing", at: step, nodes: [f])
+                    // One finding per layout (cards at the same x and width, e.g. a list of
+                    // comment rows); later rows of it only add to its count.
+                    let layout = "\(Int(f.frame.minX))/\(Int(f.frame.width))"
+                    noopRows[layout, default: 0] += 1
+                    record("noop", "pressing “\(f.label)” did nothing", at: step, nodes: [f], dedupe: layout)
                 }
             }
             if isRelational(f.label) { TestAccount.reset() }
@@ -534,7 +540,7 @@ class SweepCase: XCTestCase {
     }
 
     private func finish(_ extra: [String: Any] = [:]) {
-        var report: [String: Any] = ["screen": screen, "findings": findings, "presses": presses]
+        var report: [String: Any] = ["screen": screen, "findings": findings, "presses": presses, "noopRows": noopRows]
         report.merge(extra) { a, _ in a }
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             let a = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
