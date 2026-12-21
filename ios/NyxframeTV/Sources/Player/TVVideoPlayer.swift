@@ -534,16 +534,7 @@ private struct TVCommentShowerLayer: View {
             TimelineView(.animation) { timeline in
                 ZStack(alignment: .topLeading) {
                     ForEach(flights) { f in
-                        let p = min(1, max(0, timeline.date.timeIntervalSince(f.start) / showerFlightSeconds()))
-                        HStack(spacing: 14) {
-                            if !f.author.isEmpty { Text(f.author).font(.system(size: 24, weight: .heavy)).foregroundStyle(TVTheme.ember.opacity(0.8)) }
-                            Text(f.text).font(.system(size: 32, weight: .semibold)).foregroundStyle(.white.opacity(0.78))
-                        }
-                        .lineLimit(1)
-                        .shadow(color: .black.opacity(0.75), radius: 3, y: 1)
-                        .fixedSize()
-                        .alignmentGuide(.leading) { d in -(geo.size.width - (geo.size.width + d.width + 40) * p) }
-                        .alignmentGuide(.top) { _ in -(geo.size.height * (0.07 + 0.1 * Double(f.lane))) }
+                        TVShowerFlightView(flight: f, progress: progress(of: f, at: timeline.date), area: geo.size)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -552,6 +543,40 @@ private struct TVCommentShowerLayer: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .ignoresSafeArea()
+    }
+
+    /// How far across the screen a comment is, 0 (just in at the right) to 1 (gone at the left).
+    private func progress(of flight: TVShowerFlight, at now: Date) -> Double {
+        let t: Double = now.timeIntervalSince(flight.start) / showerFlightSeconds()
+        return min(1, max(0, t))
+    }
+}
+
+/// One drifting comment. Its own view with typed values: inline in the ForEach the
+/// alignment maths was too much for the type checker on slower Macs.
+private struct TVShowerFlightView: View {
+    let flight: TVShowerFlight
+    let progress: Double
+    let area: CGSize
+
+    var body: some View {
+        let width: CGFloat = area.width
+        let travel: CGFloat = CGFloat(progress)
+        let top: CGFloat = -(area.height * CGFloat(0.07 + 0.1 * Double(flight.lane)))
+        return HStack(spacing: 14) {
+            if !flight.author.isEmpty {
+                Text(flight.author).font(.system(size: 24, weight: .heavy)).foregroundStyle(TVTheme.ember.opacity(0.8))
+            }
+            Text(flight.text).font(.system(size: 32, weight: .semibold)).foregroundStyle(.white.opacity(0.78))
+        }
+        .lineLimit(1)
+        .shadow(color: .black.opacity(0.75), radius: 3, y: 1)
+        .fixedSize()
+        .alignmentGuide(.leading) { (d: ViewDimensions) -> CGFloat in
+            let across: CGFloat = (width + d.width + 40) * travel
+            return across - width
+        }
+        .alignmentGuide(.top) { (_: ViewDimensions) -> CGFloat in top }
     }
 }
 
