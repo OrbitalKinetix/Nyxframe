@@ -16,6 +16,11 @@ on:
         type: boolean
         required: false
         default: false
+      probe:
+        description: 'Only look for a usable tvOS simulator on the runner and log what it has (no build, no tests)'
+        type: boolean
+        required: false
+        default: false
       runner:
         description: 'macOS runner (empty = macos-latest, then macos-15, then macos-15-intel on re-runs); e.g. macos-15-intel when Apple silicon is out of capacity (the core is then built for the x86_64 simulator)'
         required: false
@@ -30,7 +35,7 @@ on:
 
 jobs:
   ui:
-    if: github.event.inputs.sweep != 'true'
+    if: github.event.inputs.sweep != 'true' && github.event.inputs.probe != 'true'
     runs-on: ${{ github.event.inputs.runner != '' && github.event.inputs.runner || fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
@@ -80,21 +85,12 @@ jobs:
           # The interaction sweep is long: it runs as the sweep job (dispatch with sweep=true).
           SEL="${ONLY:+-only-testing:$ONLY}"
           [ -n "$SEL" ] || SEL="-skip-testing:NyxframeTVUITests/SweepMainTests -skip-testing:NyxframeTVUITests/SweepExploreTests -skip-testing:NyxframeTVUITests/SweepYouTests -skip-testing:NyxframeTVUITests/SweepDetailTests"
-          # A tvOS simulator this Xcode can actually run (a runner image can carry only older
-          # runtimes): ask xcodebuild, else fetch the platform.
           # The project leaves x86_64 out of simulator builds (release cores are arm64 only);
           # on an Intel runner the core above was built for x86_64, so let it back in.
           ARCH=()
           if [ "$(uname -m)" = x86_64 ]; then ARCH=(EXCLUDED_ARCHS= ARCHS=x86_64); fi
-          SIM=$(xcodebuild -showdestinations -project ImageGallery.xcodeproj -scheme NyxframeTV ${ARCH[@]+"${ARCH[@]}"} 2>/dev/null \
-            | grep -oE 'platform:tvOS Simulator[^}]*id:[0-9A-F-]{36}' | head -1 | grep -oE '[0-9A-F-]{36}$' || true)
-          if [ -z "$SIM" ]; then
-            echo "No tvOS simulator for this Xcode: downloading the tvOS platform"
-            xcodebuild -downloadPlatform tvOS
-            RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x.get('platform')=='tvOS' and x.get('isAvailable')]; print(r[-1]['identifier'] if r else '')")
-            SIM=$(xcrun simctl create "Apple TV 4K (3rd generation)" com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-3rd-generation-4K "$RT")
-          fi
-          echo "Simulator: $SIM"
+          # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
+          SIM=$(ARCH_FLAGS="${ARCH[*]-}" scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
           xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
             -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
@@ -156,7 +152,7 @@ jobs:
   # every screen, four groups side by side. Only when dispatched with sweep=true; findings and
   # screenshots in the "tvos-ui-sweep-<group>" artifacts ("<screen> sweep.json").
   sweep:
-    if: github.event.inputs.sweep == 'true'
+    if: github.event.inputs.sweep == 'true' && github.event.inputs.probe != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -207,21 +203,12 @@ jobs:
           ONLY: NyxframeTVUITests/${{ matrix.group }}
         run: |
           set -o pipefail
-          # A tvOS simulator this Xcode can actually run (a runner image can carry only older
-          # runtimes): ask xcodebuild, else fetch the platform.
           # The project leaves x86_64 out of simulator builds (release cores are arm64 only);
           # on an Intel runner the core above was built for x86_64, so let it back in.
           ARCH=()
           if [ "$(uname -m)" = x86_64 ]; then ARCH=(EXCLUDED_ARCHS= ARCHS=x86_64); fi
-          SIM=$(xcodebuild -showdestinations -project ImageGallery.xcodeproj -scheme NyxframeTV ${ARCH[@]+"${ARCH[@]}"} 2>/dev/null \
-            | grep -oE 'platform:tvOS Simulator[^}]*id:[0-9A-F-]{36}' | head -1 | grep -oE '[0-9A-F-]{36}$' || true)
-          if [ -z "$SIM" ]; then
-            echo "No tvOS simulator for this Xcode: downloading the tvOS platform"
-            xcodebuild -downloadPlatform tvOS
-            RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x.get('platform')=='tvOS' and x.get('isAvailable')]; print(r[-1]['identifier'] if r else '')")
-            SIM=$(xcrun simctl create "Apple TV 4K (3rd generation)" com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-3rd-generation-4K "$RT")
-          fi
-          echo "Simulator: $SIM"
+          # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
+          SIM=$(ARCH_FLAGS="${ARCH[*]-}" scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
           xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
             -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
@@ -278,3 +265,27 @@ jobs:
         run: |
           grep -E "error:" /tmp/tvui.log | head -50 || true
           if [ "${{ steps.test.outcome }}" != "success" ]; then echo "The sweep found crashes, error screens or a lost Back (see the log and the artifact)."; exit 1; fi
+
+  # Simulator probe (dispatch with probe=true): checks that the runner has a tvOS simulator this
+  # Xcode will run, in a few minutes and without building the Rust core.
+  probe:
+    if: github.event.inputs.probe == 'true'
+    runs-on: ${{ github.event.inputs.runner != '' && github.event.inputs.runner || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
+          sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Find a tvOS simulator
+        working-directory: ios
+        run: |
+          ARCH=""
+          if [ "$(uname -m)" = x86_64 ]; then ARCH="EXCLUDED_ARCHS= ARCHS=x86_64"; fi
+          ARCH_FLAGS="$ARCH" scripts/tvos-sim.sh
