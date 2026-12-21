@@ -297,6 +297,9 @@ Swift stays the view layer; the work is in the Rust core.
       screenshot tour ran on the change and were reviewed, and the findings were fixed.
 - [~] Interaction sweep (`NyxframeTVUITests/InteractionSweepTests.swift`, job `sweep` of tvos-ui-check, dispatch with
       `-f sweep=true`): every row/card/button on every screen + Back; findings (crash, error, back, focus, noop,
-      overlap, tabbar) in "<screen> sweep.json" per group artifact. Account-changing presses are on a deny list.
+      overlap, tabbar, toggle) in "<screen> sweep.json" per group artifact. Every interaction is pressed as the admin
+      test account (nyxpreview, signed in fresh per class from secrets NYX_TEST_USER/NYX_TEST_PASSWORD via
+      `TestAccount.swift`): toggles pressed back, every menu/dialog item pressed, account reset (blocks, follows,
+      likes) before/after each test, sign out last (`testZzSignOutLast`).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 

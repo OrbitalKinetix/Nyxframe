@@ -17,7 +17,7 @@ final class ScreenTourTests: XCTestCase {
     private func launch(tab: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["NYX_UI_TAB"] = tab
-        app.launchEnvironment["NYX_UI_TOKEN"] = ProcessInfo.processInfo.environment["NYX_UI_TOKEN"] ?? ""
+        app.launchEnvironment["NYX_UI_TOKEN"] = TestAccount.token()
         app.launch()
         sleep(14)
         return app

@@ -13,12 +13,17 @@ import XCTest
 ///              accessibility tree; rank numerals over their tiles and content scrolled
 ///              under the bars don't count)
 ///   tabbar     a tab bar item cut off by the bar
+///   toggle     a toggle (Follow, Like, Save ...) that didn't switch back when pressed again
 /// Each finding has a small screenshot; every screen also gets one per row. The findings and
 /// what each press did are attached as "<screen> sweep.json".
 ///
-/// Not part of the normal UI check (skipped there): run with the "tvOS UI sweep" workflow.
-/// Presses that change the preview account on the server (follow, like, sign out, delete,
-/// block, comment, save, party ...) are left out.
+/// Every interaction is pressed, account ones included, signed in as the admin test account
+/// (TestAccount): toggles are pressed on and back off, every item of a menu or dialog is pressed
+/// (the menu reopened for each), and the account is reset before and after each test so no real
+/// account keeps a follow, block or like from it. Sign out is the one exception in the walk: it
+/// has its own test, the last one of SweepYouTests.
+///
+/// Not part of the normal UI check (skipped there): dispatch tvOS UI check with sweep=true.
 class SweepCase: XCTestCase {
     let remote = XCUIRemote.shared
     var app = XCUIApplication()
@@ -35,17 +40,20 @@ class SweepCase: XCTestCase {
     private var noPress = Set<String>()
 
     private static let screenRect = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-    private static let deny = [
-        "sign out", "sign in", "delete", "remove", "block", "mute", "report", "restrict", "follow", "like",
-        "subscribe", "save", "clear", "reset", "send", "repost", "join", "leave", "party", "kids", "switch",
-        "ban", "approve", "reject", "hide", "mark all", "forget", "heart", "pin", "comment", "reply",
-        "add to", "new collection", "create", "rename", "upload", "download", "watch later", "unlock",
-        "verify", "profile pin", "log out",
-    ]
+    /// Only sign out waits for its own test (it ends the session the rest of the walk uses).
+    private static let deny = ["sign out", "log out"]
+    /// Presses that change the account's relations: the account is reset after each.
+    private static let relational = ["block", "mute", "restrict", "follow", "like", "heart"]
     private static let errorWords = ["couldn't load", "something went wrong", "failed to", "error"]
 
     override func setUp() {
         continueAfterFailure = true
+        TestAccount.reset()
+    }
+
+    override func tearDown() {
+        TestAccount.reset()
+        super.tearDown()
     }
 
     // MARK: - Launching
@@ -53,7 +61,7 @@ class SweepCase: XCTestCase {
     private func start() {
         app = XCUIApplication()
         app.launchEnvironment["NYX_UI_TAB"] = launchTab
-        app.launchEnvironment["NYX_UI_TOKEN"] = ProcessInfo.processInfo.environment["NYX_UI_TOKEN"] ?? ""
+        app.launchEnvironment["NYX_UI_TOKEN"] = TestAccount.token()
         app.launch()
         sleep(14)
         if let url = launchURL, let u = URL(string: url) {
@@ -235,19 +243,38 @@ class SweepCase: XCTestCase {
         let afterNodes = nodes()
         let after = labels(afterNodes)
         let now = focused(afterNodes)
-        let stayed = now.map { $0.key == f.key && abs($0.frame.midY - f.frame.midY) < 40 } ?? false
-        if stayed {
-            let changed = before != after
-            presses.append(["label": f.label, "step": step, "result": changed ? "in place" : "nothing"])
-            if !changed && f.isCard {
-                record("noop", "pressing “\(f.label)” did nothing", at: step, nodes: [f])
-            }
+        let stayed = now.map { $0.type == f.type && abs($0.frame.midY - f.frame.midY) < 40 && abs($0.frame.midX - f.frame.midX) < 80 } ?? false
+        if stayed, let now {
+            let changed = before != after || now.label != f.label
             if changed { check(afterNodes, at: "\(step), after pressing \(f.label)") }
+            if now.label != f.label {
+                // A toggle (Follow -> Following, Like -> Liked ...): press it back.
+                remote.press(.select)
+                sleep(3)
+                let back = focused(nodes())
+                let ok = back?.label == f.label
+                presses.append(["label": f.label, "step": step, "result": ok ? "toggled and back" : "toggled, not back (\(back?.label ?? "-"))"])
+                if !ok {
+                    record("toggle", "“\(f.label)” became “\(now.label)” and didn't switch back (now “\(back?.label ?? "nothing")”)", at: step, nodes: [f])
+                }
+            } else {
+                presses.append(["label": f.label, "step": step, "result": changed ? "in place" : "nothing"])
+                if !changed && f.isCard {
+                    record("noop", "pressing “\(f.label)” did nothing", at: step, nodes: [f])
+                }
+            }
+            if isRelational(f.label) { TestAccount.reset() }
             return
         }
         // Something opened (a page, the player, a menu or a dialog).
         shot("opened \(f.label.prefix(40))")
         check(afterNodes, at: "\(step), opened \(f.label)")
+        let fresh = after.subtracting(before)
+        if jaccard(before, after) >= 0.3, (1...14).contains(fresh.count) {
+            // A menu or dialog over the screen: press each of its items.
+            walkOverlay(of: f, before: before, at: step)
+            return
+        }
         remote.press(.menu)
         sleep(3)
         var backNodes = nodes()
@@ -277,6 +304,107 @@ class SweepCase: XCTestCase {
         relaunch()
     }
 
+    private func isRelational(_ label: String) -> Bool {
+        let l = label.lowercased()
+        return Self.relational.contains { l.contains($0) }
+    }
+
+    /// The labels of a menu/dialog's items, top to bottom (focus is inside it).
+    private func overlayItems() -> [String] {
+        for _ in 0..<12 {
+            remote.press(.up)
+            usleep(300_000)
+        }
+        sleep(1)
+        var items: [String] = []
+        var last = ""
+        for _ in 0..<14 {
+            guard let g = focused(nodes()), g.sig != last else { break }
+            last = g.sig
+            if !g.label.isEmpty && !items.contains(g.label) { items.append(g.label) }
+            remote.press(.down)
+            usleep(600_000)
+        }
+        return items
+    }
+
+    /// Focus is on `f` again (by kind and place: its label may have changed, e.g. a filter chip).
+    private func focusIsOn(_ f: Node) -> Bool {
+        guard let g = focused(nodes()) else { return false }
+        return g.type == f.type && abs(g.frame.midX - f.frame.midX) < 80 && abs(g.frame.midY - f.frame.midY) < 40
+    }
+
+    /// Back from a menu/dialog (or what one of its items opened) to `f`; false (after recording
+    /// it and relaunching) when that fails.
+    private func backTo(_ f: Node, from what: String, at step: String) -> Bool {
+        for _ in 0..<3 {
+            guard app.state == .runningForeground else { break }
+            if focusIsOn(f) { return true }
+            remote.press(.menu)
+            sleep(3)
+        }
+        if app.state == .runningForeground && focusIsOn(f) { return true }
+        if app.state == .runningForeground || app.state == .runningBackground {
+            record("back", "Back from “\(what)” didn't return to “\(f.label)” on \(screen)", at: step, dedupe: what)
+        } else {
+            record("crash", "the app closed after “\(what)”", at: step)
+        }
+        relaunch()
+        return false
+    }
+
+    /// Opens `f`'s menu/dialog once per item and presses that item, then comes back.
+    private func walkOverlay(of f: Node, before: Set<String>, at step: String) {
+        let items = overlayItems()
+        guard backTo(f, from: f.label, at: step) else { return }
+        presses.append(["label": f.label, "step": step, "result": "menu: \(items.joined(separator: " | "))"])
+        for item in items {
+            guard focusIsOn(f) else {
+                record("focus", "after the menu of “\(f.label)” focus wasn't back on it", at: step, dedupe: "menu \(f.label)")
+                relaunch()
+                guard focusIsOn(f) else { return }
+                continue
+            }
+            let what = "\(f.label) › \(item)"
+            if Self.deny.contains(where: { item.lowercased().contains($0) }) {
+                presses.append(["label": what, "step": step, "result": "left for its own test"])
+                continue
+            }
+            remote.press(.select)
+            sleep(2)
+            for _ in 0..<12 {
+                remote.press(.up)
+                usleep(300_000)
+            }
+            var found = false
+            for _ in 0..<14 {
+                if focused(nodes())?.label == item { found = true; break }
+                remote.press(.down)
+                usleep(500_000)
+            }
+            guard found else {
+                record("focus", "couldn't reach “\(item)” in the menu of “\(f.label)”", at: step)
+                _ = backTo(f, from: what, at: step)
+                continue
+            }
+            remote.press(.select)
+            sleep(3)
+            guard app.state == .runningForeground else {
+                presses.append(["label": what, "step": step, "result": "crash"])
+                record("crash", "pressing “\(what)” closed the app", at: step)
+                relaunch()
+                continue
+            }
+            let ns = nodes()
+            let opened = !focusIsOn(f)
+            if opened { shot("after \(what.prefix(50))") }
+            check(ns, at: "\(step), after \(what)")
+            presses.append(["label": what, "step": step, "result": opened ? "opened" : "applied"])
+            if isRelational(item) || isRelational(f.label) { TestAccount.reset() }
+            guard backTo(f, from: what, at: step) else { continue }
+        }
+    }
+
     private func maybePress(_ f: Node, cardsPressed: inout Int, cardsPerRow: Int, at step: String) {
         guard canPress(f) else { return }
         if f.isCard {
@@ -295,16 +423,8 @@ class SweepCase: XCTestCase {
     /// once, off the tab bar).
     func sweep(_ name: String, tab: String, url: String? = nil, prefix: [XCUIRemote.Button] = [.down],
                rows: Int = 14, perRow: Int = 7, cardsPerRow: Int = 2, noPress: Set<String> = []) {
-        screen = name
-        launchTab = tab
-        launchURL = url
-        path = []
-        findings = []
-        presses = []
-        seen = []
-        pressedLabels = []
+        begin(name, tab: tab, url: url)
         self.noPress = noPress
-        start()
         for b in prefix { move(b) }
         if prefix.last == .select { sleep(2) }
 
@@ -352,26 +472,81 @@ class SweepCase: XCTestCase {
         }
         if rowsWalked == 0 { record("focus", "no row could be reached", at: "start") }
 
-        let report: [String: Any] = ["screen": name, "rows": rowsWalked, "findings": findings, "presses": presses]
+        finish(["rows": rowsWalked])
+    }
+
+    private func finish(_ extra: [String: Any] = [:]) {
+        var report: [String: Any] = ["screen": screen, "findings": findings, "presses": presses]
+        report.merge(extra) { a, _ in a }
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             let a = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
-            a.name = "\(name) sweep.json"
+            a.name = "\(screen) sweep.json"
             a.lifetime = .keepAlways
             add(a)
         }
         app.terminate()
     }
 
-    /// The tab bar on its own: every tab visible and reachable, each one's screen checked.
-    func sweepTabBar() {
-        screen = "tab bar"
-        launchTab = "home"
-        launchURL = nil
+    private func begin(_ name: String, tab: String, url: String? = nil) {
+        screen = name
+        launchTab = tab
+        launchURL = url
         path = []
         findings = []
         presses = []
         seen = []
+        pressedLabels = []
         start()
+    }
+
+    /// Sign out, for real, last: the dialog, its Sign Out, then the Me tab must offer Sign In.
+    func sweepSignOut() {
+        begin("sign out", tab: "account")
+        noPress = []
+        move(.down)
+        for _ in 0..<3 {
+            if focused(nodes())?.label.lowercased().contains("sign out") == true { break }
+            move(.right)
+        }
+        guard let f = focused(nodes()), f.label.lowercased().contains("sign out") else {
+            record("focus", "couldn't reach Sign Out on Me", at: "start")
+            finish()
+            return
+        }
+        remote.press(.select)
+        sleep(2)
+        shot("sign out dialog")
+        check(nodes(), at: "sign out dialog")
+        var confirmed = false
+        for _ in 0..<6 {
+            if let g = focused(nodes()), g.label.lowercased().contains("sign out"), abs(g.frame.midY - f.frame.midY) > 20 || abs(g.frame.midX - f.frame.midX) > 20 {
+                remote.press(.select)
+                confirmed = true
+                break
+            }
+            remote.press(.down)
+            usleep(600_000)
+        }
+        sleep(5)
+        guard app.state == .runningForeground else {
+            record("crash", "signing out closed the app", at: "confirm")
+            finish()
+            return
+        }
+        let ns = nodes()
+        shot("signed out")
+        check(ns, at: "signed out")
+        let signIn = ns.contains { $0.label.lowercased().contains("sign in") }
+        presses.append(["label": "Sign Out › Sign Out", "step": "confirm", "result": confirmed ? (signIn ? "signed out" : "no Sign In after") : "confirm not found"])
+        if !confirmed { record("focus", "couldn't find the dialog's Sign Out", at: "confirm") }
+        else if !signIn { record("back", "after signing out, Me doesn't offer Sign In", at: "confirm") }
+        TestAccount.forget()
+        finish()
+    }
+
+    /// The tab bar on its own: every tab visible and reachable, each one's screen checked.
+    func sweepTabBar() {
+        begin("tab bar", tab: "home")
         move(.up, 2)
         move(.left, 8)
         var last = ""
@@ -385,26 +560,12 @@ class SweepCase: XCTestCase {
             check(nodes(), at: "tab \(f.label)")
             move(.right)
         }
-        let report: [String: Any] = ["screen": screen, "findings": findings]
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-            let a = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
-            a.name = "tab bar sweep.json"
-            a.lifetime = .keepAlways
-            add(a)
-        }
-        app.terminate()
+        finish()
     }
 
     /// Explore's section switch: each chip pressed in turn, the screen checked after each.
     func sweepSwitch(_ name: String, tab: String, prefix: [XCUIRemote.Button], chips: Int) {
-        screen = name
-        launchTab = tab
-        launchURL = nil
-        path = []
-        findings = []
-        presses = []
-        seen = []
-        start()
+        begin(name, tab: tab)
         for b in prefix { move(b) }
         move(.left, chips)
         for i in 0..<chips {
@@ -423,14 +584,7 @@ class SweepCase: XCTestCase {
             // could land on the tab bar and change tabs)
             move(.right)
         }
-        let report: [String: Any] = ["screen": name, "findings": findings, "presses": presses]
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-            let a = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
-            a.name = "\(name) sweep.json"
-            a.lifetime = .keepAlways
-            add(a)
-        }
-        app.terminate()
+        finish()
     }
 }
 
@@ -461,6 +615,8 @@ final class SweepYouTests: SweepCase {
     func testMeSwitch() { sweepSwitch("me switch", tab: "account", prefix: [.down, .down], chips: 3) }
     func testMePlayback() { sweep("me playback", tab: "account", prefix: [.down, .down, .left, .left, .left, .right, .select, .down], noPress: meSections) }
     func testMeAbout() { sweep("me about", tab: "account", prefix: [.down, .down, .left, .left, .left, .right, .right, .select, .down], noPress: meSections) }
+    /// Tests run in name order: this one is last on purpose.
+    func testZzSignOutLast() { sweepSignOut() }
 }
 
 /// A post, a channel page and the player.
