@@ -156,7 +156,7 @@ back to the commit titles, so write them here.
 - [tvOS] Home's slanted panels turn by themselves every few seconds, with dashes showing which one you're on, and the on-air channels show how far along they are.
 - [iOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
 - [tvOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
-- [tvOS] The top bar fits on every screen again: My Page is now Me, Inbox shows unread as a badge, and Home's logo no longer slides under the bar.
+- [tvOS] The top bar fits on every screen again: My Page is now Me, Inbox shows how many are unread in its name, and Home's logo no longer slides under the bar.
 - Videos stream as Nyx Origin (the untouched original) plus 720p, 360p and 144p. 480p, 1080p and 1440p copies are no longer made, which frees a lot of server space; a saved 480p choice plays 360p, and 1080p plays the original.
 - [iOS] Offline saves come in 360p, 720p, 720p HEVC or Nyx Origin; a save asked for in 480p or 1080p gets 360p or the original.
 - [tvOS] Prism, a new look for every screen: Home opens with slanted panels where the one you pick spreads out in full colour, cards get a cut corner and a cyan-to-magenta edge when picked, buttons are slanted chips, and creators sit in glowing rings.

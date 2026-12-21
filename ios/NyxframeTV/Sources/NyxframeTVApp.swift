@@ -199,8 +199,8 @@ struct TVRootView: View {
                 .tabItem { Label("Library", systemImage: "rectangle.stack") }
                 .tag(TVTab.library)
             TVTabStack { InboxScreen() }
-                .tabItem { Label("Inbox", systemImage: "bell") }
-                .badge(unreadTotal)
+                // tvOS has no tab badges: the unread count rides in the title.
+                .tabItem { Label(unreadTotal > 0 ? "Inbox \(compactCount(n: Int64(unreadTotal)))" : "Inbox", systemImage: "bell") }
                 .tag(TVTab.inbox)
             TVTabStack { AccountScreen() }
                 .tabItem { Label(session.currentUser == nil ? "Sign In" : "Me", systemImage: "person.crop.circle") }
