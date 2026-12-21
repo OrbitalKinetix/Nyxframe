@@ -46,8 +46,13 @@ jobs:
         run: |
           XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
           sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      # XcodeGen's release build (universal): Homebrew has no Intel bottle and compiled it for ~10 min there.
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
       - name: Restore cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v4
@@ -179,8 +184,13 @@ jobs:
         run: |
           XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
           sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      # XcodeGen's release build (universal): Homebrew has no Intel bottle and compiled it for ~10 min there.
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
       - name: Restore cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v4
@@ -302,8 +312,13 @@ jobs:
         run: |
           XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
           sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      # XcodeGen's release build (universal): Homebrew has no Intel bottle and compiled it for ~10 min there.
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
       - name: Generate Xcode project
         working-directory: ios
         # Listing destinations compiles nothing, so empty stand-ins for the Rust core will do.
