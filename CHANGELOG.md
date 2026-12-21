@@ -244,6 +244,7 @@ back to the commit titles, so write them here.
 - Site owners: the station picker and Skip for Everyone no longer disappear while the soundtrack plays, and show up right after signing in instead of half a minute later.
 - Notifications always say what happened: new sign-ins, finished uploads, premieres, reposts and other notices no longer show as "Someone did something.", and the website and apps use the same wording.
 - YouTube comments full of empty lines no longer show as a huge empty box: at most one blank line in a row.
+- [tvOS] Back right after opening a post no longer closes the app: the post gets focus as soon as it has loaded, instead of the tab bar.
 
 ### Security
 - Signing out now ends that device's session on the server too, and changing your password or two-factor settings signs every other device out.
