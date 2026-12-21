@@ -4,8 +4,9 @@
 # has no usable runtime. Everything else (what it looked at and why) goes to stderr so a
 # failed run says what the machine had.
 #
-#   ARCH_FLAGS: extra xcodebuild settings, e.g. "EXCLUDED_ARCHS= ARCHS=x86_64" on Intel.
-#   run from ios/ after `xcodegen generate`.
+#   ARCH_FLAGS: extra xcodebuild settings (optional). Run from ios/ after `xcodegen generate`.
+#   (On an Intel Mac the simulators run x86_64 only: the project must not exclude it, or
+#   xcodebuild lists no simulator at all, only the "Any tvOS Simulator Device" placeholder.)
 set -uo pipefail
 
 say() { echo "tvos-sim: $*" >&2; }

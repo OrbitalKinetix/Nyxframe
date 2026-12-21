@@ -304,6 +304,8 @@ Swift stays the view layer; the work is in the Rust core.
       Runner: macos-latest, then macos-15, then macos-15-intel on re-runs, or `-f runner=macos-15-intel` when
       GitHub's Apple-silicon pool is out of capacity (jobs get dropped after ~15 min "not acquired"). The UI checks
       build only the simulator slice for the runner's CPU (`SIM_ONLY=1 SIM_ARCHS=x86_64|arm64` in build-core.sh)
-      and, on Intel, override `EXCLUDED_ARCHS=` (release cores stay arm64 only).
+      and, on Intel, drop the appletvsimulator EXCLUDED_ARCHS line from project.yml before xcodegen (a command-line
+      `EXCLUDED_ARCHS=` doesn't reach `-showdestinations`; release cores stay arm64 only). `-f probe=true` checks a
+      runner's simulators in ~5 min (`ios/scripts/tvos-sim.sh`).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 

@@ -67,7 +67,11 @@ jobs:
         run: ios/scripts/build-core.sh
       - name: Generate Xcode project
         working-directory: ios
-        run: xcodegen generate
+        # Simulators on an Intel Mac only run x86_64, which the project leaves out (release
+        # cores are arm64 only); the core above was built for x86_64 here, so let it in.
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then sed -i '' '/EXCLUDED_ARCHS\[sdk=appletvsimulator\*\]/d' project.yml; fi
+          xcodegen generate
       - name: Run the remote checks in the simulator
         id: test
         working-directory: ios
@@ -85,16 +89,12 @@ jobs:
           # The interaction sweep is long: it runs as the sweep job (dispatch with sweep=true).
           SEL="${ONLY:+-only-testing:$ONLY}"
           [ -n "$SEL" ] || SEL="-skip-testing:NyxframeTVUITests/SweepMainTests -skip-testing:NyxframeTVUITests/SweepExploreTests -skip-testing:NyxframeTVUITests/SweepYouTests -skip-testing:NyxframeTVUITests/SweepDetailTests"
-          # The project leaves x86_64 out of simulator builds (release cores are arm64 only);
-          # on an Intel runner the core above was built for x86_64, so let it back in.
-          ARCH=()
-          if [ "$(uname -m)" = x86_64 ]; then ARCH=(EXCLUDED_ARCHS= ARCHS=x86_64); fi
           # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
-          SIM=$(ARCH_FLAGS="${ARCH[*]-}" bash scripts/tvos-sim.sh)
+          SIM=$(bash scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
           xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
             -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            $SEL CODE_SIGNING_ALLOWED=NO ${ARCH[@]+"${ARCH[@]}"} 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+            $SEL CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
       - name: Crash reports
         if: always()
         run: |
@@ -188,7 +188,11 @@ jobs:
         run: ios/scripts/build-core.sh
       - name: Generate Xcode project
         working-directory: ios
-        run: xcodegen generate
+        # Simulators on an Intel Mac only run x86_64, which the project leaves out (release
+        # cores are arm64 only); the core above was built for x86_64 here, so let it in.
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then sed -i '' '/EXCLUDED_ARCHS\[sdk=appletvsimulator\*\]/d' project.yml; fi
+          xcodegen generate
       - name: Run the remote checks in the simulator
         id: test
         working-directory: ios
@@ -203,16 +207,12 @@ jobs:
           ONLY: NyxframeTVUITests/${{ matrix.group }}
         run: |
           set -o pipefail
-          # The project leaves x86_64 out of simulator builds (release cores are arm64 only);
-          # on an Intel runner the core above was built for x86_64, so let it back in.
-          ARCH=()
-          if [ "$(uname -m)" = x86_64 ]; then ARCH=(EXCLUDED_ARCHS= ARCHS=x86_64); fi
           # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
-          SIM=$(ARCH_FLAGS="${ARCH[*]-}" bash scripts/tvos-sim.sh)
+          SIM=$(bash scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
           xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
             -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            -only-testing:$ONLY CODE_SIGNING_ALLOWED=NO ${ARCH[@]+"${ARCH[@]}"} 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+            -only-testing:$ONLY CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
       - name: Crash reports
         if: always()
         run: |
@@ -283,13 +283,12 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios
         # Listing destinations compiles nothing, so empty stand-ins for the Rust core will do.
+        # On Intel, x86_64 simulator builds are let in as in the jobs above.
         run: |
           mkdir -p RustCore/NyxframeCore.xcframework
           touch RustCore/NyxframeCore.swift
+          if [ "$(uname -m)" = x86_64 ]; then sed -i '' '/EXCLUDED_ARCHS\[sdk=appletvsimulator\*\]/d' project.yml; fi
           xcodegen generate
       - name: Find a tvOS simulator
         working-directory: ios
-        run: |
-          ARCH=""
-          if [ "$(uname -m)" = x86_64 ]; then ARCH="EXCLUDED_ARCHS= ARCHS=x86_64"; fi
-          ARCH_FLAGS="$ARCH" bash scripts/tvos-sim.sh
+        run: bash scripts/tvos-sim.sh
