@@ -313,7 +313,7 @@ Swift stays the view layer; the work is in the Rust core.
       (audit log: 05:51 and 21:23 UTC) and left the station pinned to Night; restored to the owner's "auto". These
       controls carry `nyx.broadcast.*` identifiers and the sweep lists them ("not pressed: changes the radio for every
       listener") instead of pressing them.
-- [ ] Owner decision: a test-only radio channel on the server would let the sweep press the broadcast controls too.
+- [x] Owner decision (2026-12-21): the radio needs no testing. No test-only channel; the sweep keeps listing the broadcast controls without pressing them.
 - [x] Sweep findings fixed 2026-12-21: comment shower flight split out of the ForEach (Intel CI type-checker
       timeout at TVVideoPlayer.swift:532); radio owner controls (`music.accountChanged()` on user change, core/server
       fix in rust/TODO.md); notification lines from the core (`notificationText`). Harness: Inbox walks each segment
