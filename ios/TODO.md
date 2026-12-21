@@ -292,5 +292,8 @@ Swift stays the view layer; the work is in the Rust core.
       About switch, Home marquee auto-turn + dash indicator + on-air progress. Quality menus come from `quality_choices`.
       Screenshots via `gh workflow run tvos-ui-check.yml --ref prism-refine -f only=NyxframeTVUITests/ScreenTourTests`.
       Merge to main only after the owner approves the shots.
+- [~] Interaction sweep (`NyxframeTVUITests/InteractionSweepTests.swift`, job `sweep` of tvos-ui-check, dispatch with
+      `-f sweep=true`): every row/card/button on every screen + Back; findings (crash, error, back, focus, noop,
+      overlap, tabbar) in "<screen> sweep.json" per group artifact. Account-changing presses are on a deny list.
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 

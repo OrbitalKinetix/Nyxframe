@@ -11,6 +11,11 @@ on:
         description: 'Run only these tests (xcodebuild -only-testing), e.g. NyxframeTVUITests/ScreenTourTests; empty = all'
         required: false
         default: ''
+      sweep:
+        description: 'Run the interaction sweep (every button, row and Back on every screen) instead'
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [ main ]
     paths:
@@ -21,6 +26,7 @@ on:
 
 jobs:
   ui:
+    if: github.event.inputs.sweep != 'true'
     runs-on: ${{ fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
@@ -59,12 +65,15 @@ jobs:
           ONLY: ${{ github.event.inputs.only }}
         run: |
           set -o pipefail
+          # The interaction sweep is long: it runs as the sweep job (dispatch with sweep=true).
+          SEL="${ONLY:+-only-testing:$ONLY}"
+          [ -n "$SEL" ] || SEL="-skip-testing:NyxframeTVUITests/SweepMainTests -skip-testing:NyxframeTVUITests/SweepExploreTests -skip-testing:NyxframeTVUITests/SweepYouTests -skip-testing:NyxframeTVUITests/SweepDetailTests"
           SIM=$(xcrun simctl list devices available | grep -oE 'Apple TV( 4K)?( \([^)]*\))?' | head -1)
           echo "Simulator: $SIM"
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
           xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
             -destination "platform=tvOS Simulator,name=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            ${ONLY:+-only-testing:$ONLY} CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+            $SEL CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
       - name: Crash reports
         if: always()
         run: |
@@ -115,3 +124,107 @@ jobs:
         run: |
           grep -E "error:" /tmp/tvui.log | head -50 || true
           if [ "${{ steps.test.outcome }}" != "success" ]; then echo "The remote checks failed (see the crash report above)."; exit 1; fi
+
+  # The interaction sweep (ios/NyxframeTVUITests/InteractionSweepTests.swift): presses through
+  # every screen, four groups side by side. Only when dispatched with sweep=true; findings and
+  # screenshots in the "tvos-ui-sweep-<group>" artifacts ("<screen> sweep.json").
+  sweep:
+    if: github.event.inputs.sweep == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [ SweepMainTests, SweepExploreTests, SweepYouTests, SweepDetailTests ]
+    runs-on: ${{ fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Continue building after errors
+        run: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
+          sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-core-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-core-${{ runner.os }}-
+      - name: Build Rust core
+        env:
+          PLATFORMS: "tvos"
+        run: ios/scripts/build-core.sh
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Run the remote checks in the simulator
+        id: test
+        working-directory: ios
+        continue-on-error: true
+        env:
+          # A preview-account session so the tour sees signed-in screens.
+          TEST_RUNNER_NYX_UI_TOKEN: ${{ secrets.NYX_TV_UI_TOKEN }}
+          ONLY: NyxframeTVUITests/${{ matrix.group }}
+        run: |
+          set -o pipefail
+          SIM=$(xcrun simctl list devices available | grep -oE 'Apple TV( 4K)?( \([^)]*\))?' | head -1)
+          echo "Simulator: $SIM"
+          rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
+          xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
+            -destination "platform=tvOS Simulator,name=$SIM" -resultBundlePath /tmp/tvui.xcresult \
+            -only-testing:$ONLY CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+      - name: Crash reports
+        if: always()
+        run: |
+          mkdir -p /tmp/crashes
+          find ~/Library/Logs/DiagnosticReports -name 'Nyxframe*' -newer /tmp/tvui.log -exec cp {} /tmp/crashes/ \; 2>/dev/null || true
+          ls -la /tmp/crashes
+          for f in /tmp/crashes/*; do
+            [ -f "$f" ] || continue
+            echo "=== $f"
+            # .ips: a JSON header line, then the report; print what crashed and the crashed thread's frames.
+            python3 - "$f" <<'PY'
+          import json, sys
+          raw = open(sys.argv[1]).read()
+          head, _, body = raw.partition("\n")
+          try:
+              r = json.loads(body)
+          except Exception:
+              print(raw[:6000]); sys.exit()
+          ex = r.get("exception", {}); print("exception:", ex.get("type"), ex.get("signal"), ex.get("subtype", ""))
+          print("termination:", r.get("termination", {}).get("indicator", ""))
+          for k in ("asi", "lastExceptionBacktrace"):
+              if k in r: print(k, json.dumps(r[k])[:3000])
+          imgs = r.get("usedImages", [])
+          for t in r.get("threads", []):
+              if t.get("triggered"):
+                  for fr in t.get("frames", [])[:60]:
+                      img = imgs[fr.get("imageIndex", 0)].get("name", "?") if imgs else "?"
+                      print(f"  {img}  {fr.get('symbol', '')}  +{fr.get('symbolLocation', '')}  {fr.get('sourceFile', '')}:{fr.get('sourceLine', '')}")
+          PY
+          done
+      - name: Screenshots from the result bundle
+        if: always()
+        run: |
+          mkdir -p /tmp/shots
+          xcrun xcresulttool export attachments --path /tmp/tvui.xcresult --output-path /tmp/shots 2>/dev/null || true
+          ls /tmp/shots | head -40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tvos-ui-sweep-${{ matrix.group }}
+          path: |
+            /tmp/crashes
+            /tmp/shots
+            /tmp/tvui.log
+          retention-days: 14
+      - name: Result
+        if: always()
+        run: |
+          grep -E "error:" /tmp/tvui.log | head -50 || true
+          if [ "${{ steps.test.outcome }}" != "success" ]; then echo "The sweep found crashes, error screens or a lost Back (see the log and the artifact)."; exit 1; fi
