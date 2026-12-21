@@ -308,4 +308,8 @@ Swift stays the view layer; the work is in the Rust core.
       `EXCLUDED_ARCHS=` doesn't reach `-showdestinations`; release cores stay arm64 only). `-f probe=true` checks a
       runner's simulators in ~5 min (`ios/scripts/tvos-sim.sh`).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
+- [x] Sweep findings fixed 2026-12-21: comment shower flight split out of the ForEach (Intel CI type-checker
+      timeout at TVVideoPlayer.swift:532); radio owner controls (`music.accountChanged()` on user change, core/server
+      fix in rust/TODO.md); notification lines from the core (`notificationText`). Harness: Inbox walks each segment
+      (`testInboxNotifications/Messages/Requests`), unresponsive cards reported once per layout (`noopRows`).
 

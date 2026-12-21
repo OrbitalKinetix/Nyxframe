@@ -675,7 +675,11 @@ final class SweepExploreTests: SweepCase {
 final class SweepYouTests: SweepCase {
     private let meSections: Set<String> = ["Soundtrack", "Playback", "About"]
     func testLibrary() { sweep("library", tab: "library") }
-    func testInbox() { sweep("inbox", tab: "inbox", rows: 10) }
+    // Inbox: each segment's list on its own (pressing a segment swaps the list below it, so
+    // one walk only ever saw one list). Focus first lands mid-row: go to an edge, then over.
+    func testInboxNotifications() { sweep("inbox notifications", tab: "inbox", prefix: [.down, .left, .left, .select, .down], rows: 10) }
+    func testInboxMessages() { sweep("inbox messages", tab: "inbox", prefix: [.down, .left, .left, .right, .select, .down], rows: 10) }
+    func testInboxRequests() { sweep("inbox requests", tab: "inbox", prefix: [.down, .right, .right, .select, .down], rows: 10) }
     func testMeSoundtrack() { sweep("me soundtrack", tab: "account", prefix: [.down, .down, .left, .left, .left, .select, .up], noPress: meSections) }
     func testMeSwitch() { sweepSwitch("me switch", tab: "account", prefix: [.down, .down], chips: 3) }
     func testMePlayback() { sweep("me playback", tab: "account", prefix: [.down, .down, .left, .left, .left, .right, .select, .down], noPress: meSections) }
