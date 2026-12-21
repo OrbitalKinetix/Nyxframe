@@ -23,4 +23,5 @@ final class BackgroundMusicService: ObservableObject {
     func startIfNeeded() { music.start() }
 
     func toggleMuted() { music.toggle() }
+    func accountChanged() { music.accountChanged() }
 }

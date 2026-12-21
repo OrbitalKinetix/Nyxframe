@@ -55,4 +55,5 @@ final class TVBackgroundMusic: ObservableObject {
     func ensurePlaying() { music.start() }
     func toggle() { music.toggle() }
     func skip() { music.skip() }
+    func accountChanged() { music.accountChanged() }
 }

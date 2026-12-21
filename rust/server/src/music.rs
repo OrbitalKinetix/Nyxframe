@@ -385,6 +385,9 @@ pub async fn listen(req: Req) -> R<Reply> {
     }
     let mut v = crate::broadcast::now_json(&req.app, &req.origin()).await;
     v["listening"] = json!(listening_total().max(1));
+    // Same answer as /now, owner rights included: without them the owner's station and
+    // skip controls vanished at every heartbeat while music played.
+    crate::broadcast::set_can_control(&req, &mut v).await;
     Ok(Reply::ok(v).header("Cache-Control", "no-store"))
 }
 

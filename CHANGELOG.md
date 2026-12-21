@@ -241,6 +241,7 @@ back to the commit titles, so write them here.
 - Opening a video right after another one could answer "the server is busy" for half a minute; it now starts within a few seconds.
 - 360p and HEVC videos declared the wrong compatibility level, which strict players could refuse.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
+- Site owners: the station picker and Skip for Everyone no longer disappear while the soundtrack plays, and show up right after signing in instead of half a minute later.
 
 ### Security
 - Signing out now ends that device's session on the server too, and changing your password or two-factor settings signs every other device out.

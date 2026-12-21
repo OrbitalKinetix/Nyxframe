@@ -73,6 +73,8 @@ final class NyxMusic: ObservableObject {
     func toggle() { engine.toggle(); refreshPrefs() }
     func setMuted(_ muted: Bool) { engine.setMuted(muted: muted); refreshPrefs() }
     func skip() { engine.skip() }
+    /// Sign in / sign out: owner-only controls follow at once (the core checks in).
+    func accountChanged() { engine.accountChanged() }
     func previous() { engine.previous() }
     func play(trackId: Int64) { engine.playTrack(trackId: trackId) }
     func setVolume(_ v: Double) { engine.setVolume(volume: v); refreshPrefs() }

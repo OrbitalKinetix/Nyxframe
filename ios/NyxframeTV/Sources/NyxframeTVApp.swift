@@ -145,6 +145,7 @@ struct TVRootView: View {
         .onChange(of: session.currentUser?.id) { _, _ in
             updatePolling()
             TVTopShelf.refresh()
+            music.accountChanged()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

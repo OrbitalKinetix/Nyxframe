@@ -152,6 +152,10 @@ struct State {
     air_recent: Vec<MusicTrackInfo>,
     air_station: String,
     can_control: bool,
+    /// Bumped when the account changes; `rights_read` is the generation the last `/now`
+    /// answer was asked for. While they differ, check-ins ask `/now` (owner rights).
+    rights_gen: u64,
+    rights_read: u64,
     /// Server clock minus this device's (seconds).
     skew: f64,
     sync_at: f64,
@@ -364,7 +368,11 @@ impl MusicEngine {
         if let Some(ms) = v["server_ms"].as_f64() {
             st.skew = ms / 1000.0 + rtt / 2.0 - now();
         }
-        st.can_control = v["can_control"].as_bool().unwrap_or(false);
+        // Owner rights come with every answer from the server; one without the field (an
+        // older server's `listen`) leaves them as they were instead of hiding the controls.
+        if let Some(owner) = v["can_control"].as_bool() {
+            st.can_control = owner;
+        }
         if let Some(l) = v["listening"].as_u64() {
             st.listening = l as u32;
         }
@@ -418,6 +426,12 @@ impl MusicEngine {
 
     /// Checks in with the broadcast (counted as listening while playing).
     fn sync(self: &Arc<Self>) {
+        self.sync_with(true);
+    }
+
+    /// `listen`: the heartbeat while playing (counts this listener); false always asks
+    /// `/now`, whose answer carries owner rights on every server version.
+    fn sync_with(self: &Arc<Self>, listen: bool) {
         {
             let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
             if st.syncing {
@@ -429,9 +443,9 @@ impl MusicEngine {
         let me = self.clone();
         RT.spawn(async move {
             let t0 = now();
-            let playing = {
+            let (playing, asked) = {
                 let st = me.st.lock().unwrap_or_else(|e| e.into_inner());
-                st.playing && !st.prefs.muted
+                (listen && st.playing && !st.prefs.muted && st.rights_read == st.rights_gen, st.rights_gen)
             };
             let r = if playing {
                 let body = serde_json::to_vec(&json!({ "client": me.client })).ok();
@@ -443,7 +457,12 @@ impl MusicEngine {
                 let mut st = me.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.syncing = false;
                 match r.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
-                    Some(v) => me.apply_air(&mut st, &v, now() - t0),
+                    Some(v) => {
+                        if !playing {
+                            st.rights_read = st.rights_read.max(asked);
+                        }
+                        me.apply_air(&mut st, &v, now() - t0)
+                    }
                     None => {
                         st.sync_at = now() + 10.0;
                         None
@@ -836,6 +855,20 @@ impl MusicEngine {
     /// The radio can't go back: a no-op kept for older screens.
     pub fn previous(&self) {}
 
+    /// The signed-in account changed (sign in, sign out, another account): checks in with
+    /// the broadcast now, so owner-only controls (stations, skip) follow straight away
+    /// instead of at the next 30-second sync.
+    pub fn account_changed(self: Arc<Self>) {
+        {
+            // If a check-in is already on its way (sent before the change), the next one
+            // still asks /now, and comes soon.
+            let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            st.rights_gen += 1;
+            st.sync_at = st.sync_at.min(now() + 2.0);
+        }
+        self.sync_with(false);
+    }
+
     /// Site owner: play `track_id` now, for everyone.
     pub fn play_track(self: Arc<Self>, track_id: i64) {
         self.control(json!({ "action": "play_now", "track_id": track_id }));
@@ -980,6 +1013,26 @@ mod tests {
             }
         }
         (e, rec)
+    }
+
+    #[test]
+    fn owner_rights_survive_answers_without_them() {
+        let (e, _rec) = engine(false);
+        let mut st = e.st.lock().unwrap_or_else(|e| e.into_inner());
+        let mut owner = air(now() - 30.0);
+        owner["can_control"] = json!(true);
+        e.apply_air(&mut st, &owner, 0.0);
+        assert!(st.can_control);
+        // An older server's `listen` answer has no can_control: still the owner.
+        let mut listen = air(now() - 30.0);
+        listen.as_object_mut().map(|o| o.remove("can_control"));
+        e.apply_air(&mut st, &listen, 0.0);
+        assert!(st.can_control, "a listen answer without the field hid the owner's controls");
+        // Signed out (or not the owner): the server says so explicitly.
+        let mut guest = air(now() - 30.0);
+        guest["can_control"] = json!(false);
+        e.apply_air(&mut st, &guest, 0.0);
+        assert!(!st.can_control);
     }
 
     #[test]
