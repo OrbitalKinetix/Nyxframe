@@ -20,7 +20,8 @@ settings:
     ENABLE_BITCODE: "NO"
     DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
     # The Rust core (RustCore/NyxframeCore.xcframework) ships arm64
-    # simulator slices only.
+    # simulator slices only (the tvOS UI checks build an x86_64 one on Intel
+    # runners and override EXCLUDED_ARCHS on the command line).
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
   configs:

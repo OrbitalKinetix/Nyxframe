@@ -301,7 +301,9 @@ Swift stays the view layer; the work is in the Rust core.
       test account (nyxpreview, signed in fresh per class from secrets NYX_TEST_USER/NYX_TEST_PASSWORD via
       `TestAccount.swift`): toggles pressed back, every menu/dialog item pressed, account reset (blocks, follows,
       likes) before/after each test, sign out last (`testZzSignOutLast`).
-      Runs on Apple-silicon runners only (macos-latest, then macos-15, then macos-26 on re-runs, or `-f runner=`):
-      Intel can't run it because the Rust core has no x86_64 tvOS simulator slice (EXCLUDED_ARCHS x86_64).
+      Runner: macos-latest, then macos-15, then macos-15-intel on re-runs, or `-f runner=macos-15-intel` when
+      GitHub's Apple-silicon pool is out of capacity (jobs get dropped after ~15 min "not acquired"). The UI checks
+      build only the simulator slice for the runner's CPU (`SIM_ONLY=1 SIM_ARCHS=x86_64|arm64` in build-core.sh)
+      and, on Intel, override `EXCLUDED_ARCHS=` (release cores stay arm64 only).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
 
