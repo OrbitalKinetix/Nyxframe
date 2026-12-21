@@ -282,7 +282,11 @@ jobs:
         run: brew install xcodegen
       - name: Generate Xcode project
         working-directory: ios
-        run: xcodegen generate
+        # Listing destinations compiles nothing, so empty stand-ins for the Rust core will do.
+        run: |
+          mkdir -p RustCore/NyxframeCore.xcframework
+          touch RustCore/NyxframeCore.swift
+          xcodegen generate
       - name: Find a tvOS simulator
         working-directory: ios
         run: |
