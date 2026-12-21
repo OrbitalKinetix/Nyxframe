@@ -38,7 +38,7 @@ endsection
 section "runtimes, device types and tvOS devices"
 xcrun simctl list runtimes 2>&1 | grep -iE 'tvos|==' >&2
 xcrun simctl list devicetypes 2>&1 | grep -i 'apple tv' >&2
-xcrun simctl list devices tvOS 2>&1 >&2
+xcrun simctl list devices tvOS >&2 2>&1
 endsection
 
 OUT=$(destinations)
@@ -63,6 +63,6 @@ if [ -z "$SIM" ]; then
   fi
 fi
 
-[ -n "$SIM" ] || { say "no tvOS simulator"; exit 1; }
+[[ "$SIM" =~ ^[0-9A-F-]{36}$ ]] || { say "no tvOS simulator (got: ${SIM:0:80})"; exit 1; }
 say "using $SIM"
 echo "$SIM"
