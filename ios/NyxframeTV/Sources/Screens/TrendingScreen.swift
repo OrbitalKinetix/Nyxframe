@@ -102,7 +102,7 @@ struct TrendingScreen: View {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 14) {
                         Text("NO. \(r)").foregroundStyle(TVTheme.cyan)
-                        if let move, !move.label.isEmpty {
+                        if let move, !move.label.isEmpty, move.direction != .same {
                             Text(move.label).foregroundStyle(color(move.direction))
                         }
                         if let c = item.categoryName { Text("· \(c.uppercased())").foregroundStyle(TVTheme.mist) }
@@ -173,7 +173,7 @@ struct TrendingScreen: View {
                 .frame(width: 400, height: 225)
                 .overlay { TVMediaThumbnail(item: item) }
                 .overlay(alignment: .topLeading) {
-                    if let move, !move.label.isEmpty {
+                    if let move, !move.label.isEmpty, move.direction != .same {
                         Text(move.label)
                             .font(.caption.weight(.heavy).monospacedDigit())
                             .foregroundStyle(.black)

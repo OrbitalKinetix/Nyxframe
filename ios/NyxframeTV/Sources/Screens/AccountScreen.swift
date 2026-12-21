@@ -272,6 +272,8 @@ private struct AccountSummary: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
     @State private var confirmingSignOut = false
+    /// The signed-in user from /api/auth/me has no counts; the public profile does.
+    @State private var counted: GalleryUser?
 
     var body: some View {
         HStack(spacing: 56) {
@@ -289,10 +291,13 @@ private struct AccountSummary: View {
                         .font(.caption).foregroundStyle(TVTheme.mist)
                 }
                 HStack(spacing: 44) {
-                    figure(user.mediaCount, "POSTS")
-                    figure(user.followerCount, "FOLLOWERS")
-                    figure(user.followingCount, "FOLLOWING")
-                    figure(user.friendCount, "FRIENDS")
+                    figure((counted ?? user).mediaCount, "POSTS")
+                    figure((counted ?? user).followerCount, "FOLLOWERS")
+                    figure((counted ?? user).followingCount, "FOLLOWING")
+                    figure((counted ?? user).friendCount, "FRIENDS")
+                }
+                .task(id: user.username) {
+                    counted = try? await GalleryAPIClient.shared.publicProfile(username: user.username)
                 }
                 .padding(.top, 4)
                 HStack(spacing: 24) {

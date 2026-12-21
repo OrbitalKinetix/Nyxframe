@@ -234,16 +234,17 @@ struct TVHomeScreen: View {
                                         Text(g.number).font(.caption2.weight(.heavy).monospaced())
                                             .padding(.horizontal, 10).padding(.vertical, 3)
                                             .background(Color.black.opacity(0.6), in: TVSlant(lean: 6))
+                                        Spacer(minLength: 4)
+                                        Text(g.left).font(.caption2.weight(.semibold)).lineLimit(1)
+                                            .padding(.horizontal, 10).padding(.vertical, 3)
+                                            .background(Color.black.opacity(0.6), in: TVSlant(lean: 6))
                                     }
+                                    .frame(width: 340 - 20 - 28)
                                     .padding(10)
                                 }
                                 TVLiveBar(progress: g.progress).frame(height: 4).padding(.horizontal, 14)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    HStack {
-                                        Text(ch.title.uppercased()).font(.callout.weight(.black)).tracking(1).foregroundStyle(TVTheme.cyan).lineLimit(1)
-                                        Spacer(minLength: 6)
-                                        Text(g.left).font(.caption2).foregroundStyle(TVTheme.mist).lineLimit(1)
-                                    }
+                                    Text(ch.title.uppercased()).font(.callout.weight(.black)).tracking(1).foregroundStyle(TVTheme.cyan).lineLimit(1)
                                     Text(ch.current.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 .padding(.horizontal, 14).padding(.bottom, 12)

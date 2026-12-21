@@ -100,12 +100,12 @@ struct ChannelsScreen: View {
                             .background(Color.red, in: TVSlant(lean: 8))
                         Text(g.number + " · " + ch.title.uppercased()).font(TVTheme.kicker).tracking(3)
                         Spacer()
-                        Text(g.left.uppercased()).font(TVTheme.kicker).tracking(2).foregroundStyle(TVTheme.mist)
+                        Text(g.left.uppercased()).font(TVTheme.kicker).tracking(2).foregroundStyle(TVTheme.mist).lineLimit(1).fixedSize()
                     }
                     TVLiveBar(progress: g.progress).frame(height: 8)
                 }
                 .padding(.leading, TVPrism.lean + 24)
-                .padding(.trailing, 40)
+                .padding(.trailing, 70 + 40)
                 .padding(.bottom, 26)
             }
             .frame(height: 470)

@@ -101,11 +101,13 @@ final class ScreenTourTests: XCTestCase {
         home.terminate()
 
         let trending = launch(tab: "trending")
-        press(.down, 3)
+        // tab bar -> section chips -> window pills -> Watch -> the top 10
+        press(.down, 4)
         shot("21 trending top 10")
         press(.right, 3)
         shot("21 trending tile 4 in the spotlight")
-        press(.down, 3)
+        // through the climbing grid to the creators at the bottom (extra presses stop on the last row)
+        press(.down, 16)
         shot("21 trending creators")
         trending.terminate()
 
@@ -117,7 +119,10 @@ final class ScreenTourTests: XCTestCase {
         channels.terminate()
 
         let account = launch(tab: "account")
+        // down lands on the section switch (About sits under Sign Out); only left/right/select
+        // on the switch from here, so the tour can never reach Sign Out.
         press(.down, 2)
+        press(.left, 3)
         shot("23 me switch")
         press(.right)
         press(.select)
@@ -125,6 +130,10 @@ final class ScreenTourTests: XCTestCase {
         press(.right)
         press(.select)
         shot("23 me about")
+        press(.left)
+        press(.select)
+        press(.down, 3)
+        shot("23 me playback lower")
         account.terminate()
     }
 }
