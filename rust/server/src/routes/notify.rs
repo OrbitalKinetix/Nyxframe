@@ -13,32 +13,7 @@ const KINDS: &[&str] = &[
 ];
 
 fn push_text(kind: &str, actor: Option<&str>, title: Option<&str>, preview: Option<&str>) -> (String, String) {
-    let a = actor.unwrap_or("Someone");
-    let (t, b) = match kind {
-        "follow" => ("New follower", format!("{a} followed you.")),
-        "friend_request" => ("Friend request", format!("{a} sent you a friend request.")),
-        "friend_accept" => ("Friend request accepted", format!("{a} accepted your friend request.")),
-        "comment" => ("New comment", format!("{a} commented{}.", title.map(|t| format!(" on \"{t}\"")).unwrap_or_else(|| " on your post".into()))),
-        "message" => ("New message", format!("{a} sent you a message.")),
-        "mention" => ("You were mentioned", format!("{a} mentioned you in a comment.")),
-        "repost" => ("Your post was reposted", format!("{a} reposted your post.")),
-        "community" => ("New community post", format!("{a} posted in their community.")),
-        "party_invite" => ("Watch party", format!("{a} invited you to a watch party.")),
-        "collection_invite" => ("Shared collection", format!("{a} invited you to a shared collection.")),
-        "report_outcome" => ("About your report", "We looked at a post you reported.".to_string()),
-        "digest" => ("Your Nyxframe day", preview.unwrap_or("You have new notifications.").to_string()),
-        "reply" => ("New reply", format!("{a} replied to your comment.")),
-        "reaction" => ("New reaction", format!("{a} reacted to your post.")),
-        "comment_reaction" => ("New reaction", format!("{a} reacted to your comment.")),
-        "new_upload" => ("New upload", format!("{a} uploaded{}.", title.map(|t| format!(" \"{t}\"")).unwrap_or_else(|| " something new".into()))),
-        "premiere" => ("Premiere starting", format!("{} is premiering now. Watch it together.", title.map(|t| format!("\"{t}\"")).unwrap_or_else(|| "A video".into()))),
-        "playlist_import" => ("Playlist import", preview.unwrap_or("Your playlist import has news.").to_string()),
-        "new_sign_in" => ("New sign-in", preview.unwrap_or("Your account was signed in on a new device.").to_string()),
-        "upload_ready" => ("Your upload is ready", preview.unwrap_or("Your upload finished processing.").to_string()),
-        "saved_search" => ("Saved search match", preview.unwrap_or("A new post matches one of your saved searches.").to_string()),
-        _ => ("Nyxframe", preview.map(str::to_string).unwrap_or_else(|| format!("{a} did something."))),
-    };
-    (t.to_string(), b)
+    nyxframe_forms::notice::notice(kind, actor, title, preview)
 }
 
 pub(crate) async fn push_notify(app: &App, recipient: i64, actor: Option<i64>, kind: &str, media_id: Option<i64>, preview: Option<&str>) {

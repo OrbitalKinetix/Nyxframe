@@ -122,28 +122,15 @@ pub(crate) fn notification_text(n: &Value) -> (String, String) {
         let href = n.i("media_id").map(|m| format!("/media/{m}")).unwrap_or_else(|| "/upload/playlists".into());
         return (n.s("preview").unwrap_or_else(|| "Your playlist import has news.".into()), href);
     }
-    let who = n.s("actor_display_name").or(n.s("actor_username")).unwrap_or_else(|| "Someone".into());
-    let what = match n.s("kind").as_deref().unwrap_or("") {
-        "like" => "liked your post",
-        "comment" => "commented on your post",
-        "reply" => "replied to your comment",
-        "follow" => "started following you",
-        "friend_request" => "sent you a friend request",
-        "friend_accept" => "accepted your friend request",
-        "message" => "sent you a message",
-        "mention" => "mentioned you",
-        "upload" => "posted something new",
-        "saved_search" => "matched one of your saved searches",
-        "reaction" => "reacted to your post",
-        _ => "sent you an update",
-    };
+    let who = n.s("actor_display_name").filter(|x| !x.is_empty()).or(n.s("actor_username"));
+    let (_, text) = nyxframe_forms::notice::notice(&n.s("kind").unwrap_or_default(), who.as_deref(), n.s("media_title").as_deref(), n.s("preview").as_deref());
     let href = match (n.s("kind").as_deref(), n.i("media_id")) {
         (_, Some(m)) => format!("/media/{m}"),
         (Some("message"), _) => format!("/messages?user={}", n.i("actor_id").unwrap_or(0)),
         (Some("friend_request") | Some("friend_accept"), _) => "/friends".into(),
         _ => n.s("actor_username").map(|u| format!("/users/{u}")).unwrap_or_else(|| "/notifications".into()),
     };
-    (format!("{who} {what}"), href)
+    (text, href)
 }
 
 pub async fn notifications(req: Req) -> R<Reply> {

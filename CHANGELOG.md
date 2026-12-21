@@ -242,6 +242,7 @@ back to the commit titles, so write them here.
 - 360p and HEVC videos declared the wrong compatibility level, which strict players could refuse.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
 - Site owners: the station picker and Skip for Everyone no longer disappear while the soundtrack plays, and show up right after signing in instead of half a minute later.
+- Notifications always say what happened: new sign-ins, finished uploads, premieres, reposts and other notices no longer show as "Someone did something.", and the website and apps use the same wording.
 
 ### Security
 - Signing out now ends that device's session on the server too, and changing your password or two-factor settings signs every other device out.

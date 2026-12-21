@@ -11,9 +11,11 @@
 //!   them in the order they were picked).
 //! - [`look`]: appearance choices and how saved settings become page
 //!   attributes and CSS variables (server render + live preview).
+//! - [`notice`]: what a notification says (push, pages, website, apps).
 
 pub mod look;
 pub mod metastrip;
+pub mod notice;
 
 /// "75", "1:15" or "0:01:15.5" as seconds (trim points typed by hand).
 /// None for anything else, including more than three parts.
