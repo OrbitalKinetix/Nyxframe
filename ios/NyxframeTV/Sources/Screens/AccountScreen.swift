@@ -287,7 +287,7 @@ private struct AccountSummary: View {
                 Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 64, weight: .black)).italic().foregroundStyle(TVTheme.cyan).lineLimit(1).minimumScaleFactor(0.6)
                 Text("@\(user.username)").font(.system(size: 28, weight: .semibold, design: .monospaced)).foregroundStyle(TVTheme.mist)
                 if user.ageVerifiedAt == nil {
-                    Label("Age not verified -- 18+ posts stay hidden. Verify on the website.", systemImage: "lock")
+                    Label("Age not verified. 18+ posts stay hidden until you verify on the website.", systemImage: "lock")
                         .font(.caption).foregroundStyle(TVTheme.mist)
                 }
                 HStack(spacing: 44) {
