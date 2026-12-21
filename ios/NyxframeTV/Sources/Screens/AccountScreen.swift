@@ -427,6 +427,8 @@ private struct TVMusicDeck: View {
                     if now?.canSkip == true {
                         Button { owner.skip() } label: { Label("Skip for Everyone", systemImage: "forward.fill") }
                             .disabled(owner.trackCount < 2)
+                            // Changes the radio for every listener: the UI tests leave it alone.
+                            .accessibilityIdentifier("nyx.broadcast.skip")
                     }
                 }
                 .fixedSize()
@@ -533,6 +535,7 @@ private struct TVMusicStations: View {
         }
         .buttonStyle(TVPrismCardStyle())
         .accessibilityValue(on ? "On air" : "")
+        .accessibilityIdentifier("nyx.broadcast.station")
         .accessibilityAddTraits(on ? .isSelected : [])
         .onChange(of: music.now?.station) { _, now in
             if now == picked { picked = nil }
@@ -621,6 +624,8 @@ private struct TVMusicRecent: View {
                                 }
                                 .frame(width: 380, alignment: .leading)
                             }
+                            // For the site owner this plays the track for everyone.
+                            .accessibilityIdentifier(music.now?.canSkip == true ? "nyx.broadcast.play" : "")
                         }
                     }
                     .padding(.vertical, 16)

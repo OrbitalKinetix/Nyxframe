@@ -480,6 +480,16 @@ class SweepCase: XCTestCase {
     }
 
     private func maybePress(_ f: Node, cardsPressed: inout Int, cardsPerRow: Int, at step: String) {
+        // Site-wide radio controls (skip, station, play now for everyone): the test account
+        // has owner rights, but these change what every real listener hears and can't be
+        // undone, so they're listed, not pressed.
+        if f.identifier.hasPrefix("nyx.broadcast") {
+            if !pressedLabels.contains(f.label) {
+                pressedLabels.insert(f.label)
+                presses.append(["label": f.label, "step": step, "result": "not pressed: changes the radio for every listener"])
+            }
+            return
+        }
         guard canPress(f) else { return }
         if f.isCard {
             guard cardsPressed < cardsPerRow else { return }

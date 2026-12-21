@@ -308,6 +308,12 @@ Swift stays the view layer; the work is in the Rust core.
       `EXCLUDED_ARCHS=` doesn't reach `-showdestinations`; release cores stay arm64 only). `-f probe=true` checks a
       runner's simulators in ~5 min (`ios/scripts/tvos-sim.sh`).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
+- [x] Sweep must not run site-wide radio controls (2026-12-21): once owner rights reached the TV, the sweep's
+      presses of Skip for Everyone, the station cards and recently played (play now for everyone) hit the live radio
+      (audit log: 05:51 and 21:23 UTC) and left the station pinned to Night; restored to the owner's "auto". These
+      controls carry `nyx.broadcast.*` identifiers and the sweep lists them ("not pressed: changes the radio for every
+      listener") instead of pressing them.
+- [ ] Owner decision: a test-only radio channel on the server would let the sweep press the broadcast controls too.
 - [x] Sweep findings fixed 2026-12-21: comment shower flight split out of the ForEach (Intel CI type-checker
       timeout at TVVideoPlayer.swift:532); radio owner controls (`music.accountChanged()` on user change, core/server
       fix in rust/TODO.md); notification lines from the core (`notificationText`). Harness: Inbox walks each segment
