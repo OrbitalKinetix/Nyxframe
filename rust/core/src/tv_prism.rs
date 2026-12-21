@@ -198,11 +198,11 @@ pub struct QualityChoice {
 }
 
 /// The Nyx Origin ladder as a menu: the untouched original, then the three
-/// rungs the server makes (720p, 360p, 144p). `auto` adds "Auto" first.
+/// rungs the server makes (720p, 360p, 144p). `with_auto` adds "Auto" first.
 #[uniffi::export]
-pub fn quality_choices(auto: bool) -> Vec<QualityChoice> {
+pub fn quality_choices(with_auto: bool) -> Vec<QualityChoice> {
     let mut out = Vec::new();
-    if auto {
+    if with_auto {
         out.push(("auto", "Auto"));
     }
     out.extend([("original", "Nyx Origin"), ("720p", "720p"), ("360p", "360p"), ("144p", "144p")]);

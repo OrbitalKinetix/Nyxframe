@@ -39,7 +39,7 @@ struct MediaDetailView: View {
 
     /// Until the server's list loads: Auto, then the Nyx Origin ladder
     /// (the original, 720p, 360p, 144p), from the core.
-    private static let qualityOptions: [(String, String)] = qualityChoices(auto: true).map { ($0.key, $0.label) }
+    private static let qualityOptions: [(String, String)] = qualityChoices(withAuto: true).map { ($0.key, $0.label) }
 
     /// `partyCode`: join that watch party once the video is ready.
     /// `startAt`: start there (clip links, `nyxframe://media/ID?t=65`).

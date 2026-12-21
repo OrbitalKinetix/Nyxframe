@@ -13,7 +13,7 @@ import SwiftUI
 enum TVVideoURLs {
     /// Sizes to choose from before the server's list for a video loads (and
     /// for the default in Settings): the Nyx Origin ladder, from the core.
-    static let qualities: [(String, String)] = qualityChoices(auto: false).map { ($0.key, $0.label) }
+    static let qualities: [(String, String)] = qualityChoices(withAuto: false).map { ($0.key, $0.label) }
 
     /// The saved default, older saves (1080p, 480p...) included: the core's call.
     static func isSelected(_ option: String, saved: String) -> Bool {
