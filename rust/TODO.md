@@ -12,7 +12,7 @@
       depending on the scene, 0.3-0.8x playback speed, ~530 MB RSS; x265 fast 44% / 0.984 but 0.24x and HEVC
       (Firefox/Chrome on Linux); SVT-AV1 p10 93% (and no AV1 on Apple TV).
 - [x] `squeeze.rs`: x264 `-preset slow -crf 25`, VBV capped at the source's video bitrate, CPU decode,
-      SCHED_IDLE + idle I/O + oom_score_adj 1000, no GPU slot held (SSIM check still GPU). One-minute sample
+      SCHED_IDLE + idle I/O + oom_score_adj 1000, no GPU slot held and no waiting for one (SSIM check still GPU). One-minute sample
       (3 x 20 s) first: a video whose sample isn't <= 85% is recorded "lean" without a full encode. A finished
       copy waits (up to 6 h) while the video is in use (`.last_watched` or a view in 3 h). `media_squeeze.encoder`
       ('x264'); GPU-squeezed videos aren't encoded twice, GPU kept/lean/failed ones get another go, failures

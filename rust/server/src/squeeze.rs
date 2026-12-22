@@ -400,11 +400,9 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     let started = Instant::now();
     let (mut done, mut kept, mut lean, mut failed, mut saved) = (0, 0, 0, 0, 0i64);
     let mut skip: Vec<i64> = Vec::new();
+    // No waiting for the transcode slots: x264 only gets CPU time nobody else
+    // wants (SCHED_IDLE), so viewers' and the warmer's GPU encodes keep theirs.
     while started.elapsed() < PASS_BUDGET {
-        // Viewers first: their encodes take the machine.
-        if video::active_slots(&app) > 0 {
-            break;
-        }
         let rows = app
             .db
             .all(
