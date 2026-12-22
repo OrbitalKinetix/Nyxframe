@@ -1,6 +1,6 @@
 # Nyxframe Rust workspace — to do
 
-## 2026-12-21 — fixes found by the tvOS interaction sweep (branch prism-refine, not deployed)
+## 2026-12-21 — fixes found by the tvOS interaction sweep (released in 1.62.7; server deployed 2026-12-22 08:45 UTC on the Gentoo PC, `nyxframe` only, rollback image `web-stack-nyxframe:pre-20261222`)
 - [x] Radio owner rights: `/listen` (the heartbeat while music plays) never sent `can_control`, and the core and the
       website read a missing field as false, so the owner's station picker and Skip for Everyone vanished every 30 s.
       Server: `broadcast::set_can_control` on `/now` and `/listen` (always explicit, false for guests). Core
