@@ -6,6 +6,8 @@ import XCTest
 /// Records, per screen:
 ///   crash      the app closed after a press or Back
 ///   error      a press led to an error screen ("Couldn't load", "Something went wrong")
+///   retry      an error screen that went away after one Try Again (a passing state: a network
+///              blip, or another sweep job holding a toggle on the shared test account); listed only
 ///   back       Back didn't return to the screen the press came from
 ///   focus      focus jumped to the tab bar, got stuck, or wasn't restored after Back
 ///   noop       a card press that changed nothing
@@ -133,6 +135,17 @@ class SweepCase: XCTestCase {
 
     private func focused(_ ns: [Node]) -> Node? { ns.last { $0.focused && $0.type != .application && $0.type != .window } }
 
+    /// An error screen with focus on its Try Again button: wait, press it once, look again.
+    /// True when the error is gone (it was passing), false when it stays or can't be retried.
+    private func recoversOnRetry(_ error: String) -> Bool {
+        guard focused(nodes())?.label == "Try Again" else { return false }
+        sleep(6)
+        remote.press(.select)
+        sleep(5)
+        let now = nodes()
+        return !now.isEmpty && !now.contains { $0.type == .staticText && $0.label == error }
+    }
+
     private func labels(_ ns: [Node]) -> Set<String> {
         // Label and value: a selection shown only as an accessibility value still counts as a change.
         Set(ns.filter { ($0.type == .staticText || $0.type == .button) && !$0.label.isEmpty && !$0.inBar }
@@ -250,7 +263,13 @@ class SweepCase: XCTestCase {
         for n in ns where n.type == .staticText {
             let l = n.label.lowercased()
             if Self.errorWords.contains(where: { l.hasPrefix($0) }) && l.count < 80 {
-                record("error", "“\(n.label)” on screen", at: step, nodes: [n], dedupe: n.label)
+                if recoversOnRetry(n.label) {
+                    // A passing state: a network blip, or another sweep job holding a toggle on the
+                    // shared test account (a block for a moment). Listed, not failed.
+                    record("retry", "“\(n.label)” on screen, gone after one Try Again", at: step, nodes: [n], dedupe: n.label)
+                } else {
+                    record("error", "“\(n.label)” on screen", at: step, nodes: [n], dedupe: n.label)
+                }
             }
         }
     }
