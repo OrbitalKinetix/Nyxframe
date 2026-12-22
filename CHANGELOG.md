@@ -152,6 +152,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Imported videos are stored in less space: each is re-encoded once in the background with a better encoder, and the smaller copy is kept only when it looks the same as before.
 - [tvOS] VoiceOver reads the title and creator of Home's slanted panels.
 - [tvOS] Me shows your posts, followers, following and friends up top, and its settings are split into Soundtrack, Playback and About.
 - [tvOS] Home's slanted panels turn by themselves every few seconds, with dashes showing which one you're on, and the on-air channels show how far along they are.

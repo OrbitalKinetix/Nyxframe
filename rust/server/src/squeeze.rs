@@ -1,23 +1,31 @@
-//! Squeeze: imported YouTube videos stored in about two thirds of the space.
+//! Squeeze: imported YouTube videos stored in less space, looking the same.
 //!
 //! YouTube only hands this server its HLS H.264 streams (the signed-in
-//! clients; DASH is behind SABR since 2026-12), at generous rates: 1080p30
-//! ~3.5-4.8 Mbit/s, 1080p60 ~6-7. Each imported original is re-encoded once
-//! on the GPU (h264_vaapi, so every player and app keeps playing it as
-//! before) at ~65% of its video bitrate, audio copied, a keyframe every
-//! segment. The copy replaces the original only when it is clearly smaller
-//! AND looks the same: SSIM against the original over three windows.
-//! Measured 2026-12-08 on this Radeon, 90 s of a 1080p30 import: 70% of the
-//! bits = SSIM 0.985, 60% = 0.983.
+//! clients; DASH is behind SABR since 2026-12). Each imported original is
+//! re-encoded once with x264 (`-preset slow`, CRF 25, capped at the source's
+//! own bitrate), still H.264 so every player, app and download keeps working,
+//! audio copied, a keyframe every segment. The copy replaces the original only
+//! when it is clearly smaller AND looks the same: SSIM against the original
+//! over three windows.
 //!
-//! Why not HEVC (~20% smaller again at the same SSIM): Mesa's HEVC encoder
-//! with FFmpeg 6.1 writes 1080p keyframes as 1088 lines with no crop while
-//! the container says 1080, and FFmpeg 9.1 + Mesa 25 wrote a corrupt stream.
-//! Revisit when the image moves past both.
+//! Why the CPU (2026-12-22, Ryzen 3 7320U + Radeon 610M, Mesa 26.3.1,
+//! FFmpeg 9.1): hevc_vaapi still writes 1080p as 1088 coded lines and a
+//! corrupt (green) picture; h264_vaapi at ~60% of the bits fell to SSIM
+//! 0.94-0.97 on 1080p60 imports, where x264 slow at CRF 24-25 kept 0.986-0.99.
+//! x264 runs at ~0.3-0.8x playback speed on four threads, so it only gets
+//! spare CPU time (SCHED_IDLE, idle I/O) and is the first thing the OOM
+//! killer takes. A one-minute sample (three 20 s windows) is encoded first:
+//! a video that won't come out clearly smaller is left alone without a
+//! full encode.
 //!
+//! Videos the earlier GPU squeeze replaced are not encoded a second time;
+//! the ones it kept, found lean or failed on are tried again with x264. New
+//! imports go first (the warmer waits for them), then the biggest files.
 //! Direct uploads are never touched (downloads stay byte-exact). One video
-//! at a time, only when no viewer's encode is running, never a video someone
-//! watched in the last few hours. `GALLERY_SQUEEZE=0` turns it off.
+//! at a time, never a video someone watched in the last few hours; a copy
+//! finished while someone is watching waits before it replaces the file.
+//! `GALLERY_SQUEEZE=0` turns it off; `GALLERY_SQUEEZE_CRF`,
+//! `GALLERY_SQUEEZE_PRESET`, `GALLERY_SQUEEZE_THREADS` tune it.
 
 use crate::app::{App, AppRef};
 use crate::db::J;
@@ -28,21 +36,30 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
-/// Share of the source's video bitrate the copy aims for.
-const RATIO: f64 = 0.65;
-/// The copy must be at most this share of the original's size to be kept.
+/// What `media_squeeze.encoder` says for this encoder's results.
+pub const ENCODER: &str = "x264";
+const CRF: f64 = 25.0;
+const PRESET: &str = "slow";
+const THREADS: u32 = 4;
+/// The copy must be at most this share of the original's size to be kept
+/// (and the sample must promise it).
 const KEEP_AT_MOST: f64 = 0.85;
 /// Lowest SSIM (average of the windows) a kept copy may have.
 const MIN_SSIM: f64 = 0.975;
-/// Never aim below this share of the matching rung's bitrate (with the fps
-/// factor): lean sources are left alone.
-const FLOOR_SHARE: f64 = 0.4;
 /// Seconds of each SSIM window, and where the windows sit.
 const WINDOW_SECS: f64 = 6.0;
 const WINDOWS: [f64; 3] = [0.2, 0.5, 0.8];
+/// Seconds of each sample window (at the same places as the SSIM windows).
+const SAMPLE_SECS: f64 = 20.0;
+/// Shorter videos are encoded whole, without a sample first.
+const SAMPLE_FROM_SECS: f64 = 180.0;
 /// A video watched this recently is skipped for now (its renditions are live).
 const QUIET_SECS: i64 = 3 * 3600;
-/// Work per pass.
+/// A finished copy waits up to this long for viewers to leave.
+const SWAP_WAIT: Duration = Duration::from_secs(6 * 3600);
+/// A failed video is tried again after this many days.
+const RETRY_FAILED_DAYS: i64 = 7;
+/// Work per pass (checked between videos).
 const PASS_BUDGET: Duration = Duration::from_secs(25 * 60);
 const SMALLEST_BYTES: i64 = 20 * 1024 * 1024;
 
@@ -54,32 +71,41 @@ fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
-/// The video bitrate to aim for, or None when the source is lean already.
-pub fn target_bps(video_bps: i64, lines: i64, fps: Option<f64>) -> Option<i64> {
-    if video_bps <= 0 {
-        return None;
-    }
-    let label = match lines {
-        l if l > 1080 => "1440p",
-        l if l > 720 => "1080p",
-        l if l > 480 => "720p",
-        l if l > 360 => "480p",
-        _ => "360p",
-    };
-    let p = video::profile(label)?;
-    // Its own floor table (the streaming ladder's rates were raised for the
-    // GPU encoder; originals are shrunk on the CPU, SSIM-checked, as before).
-    let base = match label {
-        "1440p" => 9_000_000.0,
-        "1080p" => 5_000_000.0,
-        "720p" => 2_700_000.0,
-        "480p" => 1_100_000.0,
-        _ => 650_000.0,
-    };
-    let floor = base * video::fps_factor(fps, p.lines) * FLOOR_SHARE;
-    let want = (video_bps as f64 * env_f("GALLERY_SQUEEZE_RATIO", RATIO)).max(floor);
-    // Not worth a re-encode: less than 15% to gain.
-    (want <= video_bps as f64 * KEEP_AT_MOST).then_some(want as i64)
+/// SQL: the squeeze is finished with `media_squeeze` row `s` (it replaced
+/// the file once, or x264 already had its go; failures retry after a while).
+pub fn done_sql() -> String {
+    format!("(s.state = 'squeezed' OR (s.encoder = '{ENCODER}' AND (s.state <> 'failed' OR s.at > now() - interval '{RETRY_FAILED_DAYS} days')))")
+}
+
+/// The x264 settings shared by the sample and the full encode: CRF, never
+/// above the source's own video bitrate, a keyframe at every segment start.
+pub fn x264_args(video_bps: i64) -> Vec<String> {
+    let crf = env_f("GALLERY_SQUEEZE_CRF", CRF);
+    let preset = std::env::var("GALLERY_SQUEEZE_PRESET").unwrap_or_else(|_| PRESET.into());
+    let threads = std::env::var("GALLERY_SQUEEZE_THREADS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(THREADS).max(1);
+    let cap = video_bps.max(200_000);
+    [
+        "-c:v", "libx264", "-preset", &preset, "-crf", &format!("{crf}"), "-profile:v", "high", "-pix_fmt", "yuv420p",
+        "-threads", &threads.to_string(), "-x264-params", "rc-lookahead=30",
+        "-maxrate", &cap.to_string(), "-bufsize", &(cap * 2).to_string(),
+        "-force_key_frames", &format!("expr:gte(t,n_forced*{})", video::HLS_SEGMENT_SECONDS),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// The sample's share of what the source spends on the same seconds
+/// (the source at its average video bitrate).
+pub fn sample_share(sample_bytes: u64, video_bps: i64, secs: f64) -> f64 {
+    let source = video_bps.max(1) as f64 / 8.0 * secs;
+    sample_bytes as f64 / source
+}
+
+/// How long a full encode may take before it counts as stuck: spare CPU
+/// time only, so far longer than the encoder's own speed.
+pub fn encode_limit(duration: f64) -> Duration {
+    Duration::from_secs((duration * 8.0) as u64 + 3600)
 }
 
 /// Whether a finished copy may replace the original.
@@ -102,15 +128,17 @@ pub async fn ensure_table(app: &App) {
             &[],
         )
         .await;
+    // Rows from before x264 have none: those videos get another go.
+    let _ = app.db.exec("ALTER TABLE media_squeeze ADD COLUMN IF NOT EXISTS encoder text", &[]).await;
 }
 
 async fn record(app: &App, id: i64, state: &str, before: i64, after: i64, ssim: f64, note: &str) {
     let _ = app
         .db
         .exec(
-            "INSERT INTO media_squeeze (media_id, state, before_bytes, after_bytes, ssim, note) VALUES ($1,$2,$3,$4,$5,$6) \
-             ON CONFLICT (media_id) DO UPDATE SET state=EXCLUDED.state, before_bytes=EXCLUDED.before_bytes, after_bytes=EXCLUDED.after_bytes, ssim=EXCLUDED.ssim, note=EXCLUDED.note, at=now()",
-            &[id.into(), state.into(), before.into(), after.into(), ssim.into(), crate::util::cut(note, 300).into()],
+            "INSERT INTO media_squeeze (media_id, state, before_bytes, after_bytes, ssim, note, encoder) VALUES ($1,$2,$3,$4,$5,$6,$7) \
+             ON CONFLICT (media_id) DO UPDATE SET state=EXCLUDED.state, before_bytes=EXCLUDED.before_bytes, after_bytes=EXCLUDED.after_bytes, ssim=EXCLUDED.ssim, note=EXCLUDED.note, encoder=EXCLUDED.encoder, at=now()",
+            &[id.into(), state.into(), before.into(), after.into(), ssim.into(), crate::util::cut(note, 300).into(), ENCODER.into()],
         )
         .await;
 }
@@ -131,6 +159,17 @@ fn recently_watched(id: i64) -> bool {
     })
 }
 
+/// Recently watched by its renditions or by a view (players also play the
+/// file itself, which writes no `.last_watched`).
+async fn in_use(app: &App, id: i64) -> bool {
+    recently_watched(id)
+        || app
+            .db
+            .opt(&format!("SELECT 1 AS x FROM media_views WHERE media_id=$1 AND created_at > now() - interval '{QUIET_SECS} seconds' LIMIT 1"), &[id.into()])
+            .await
+            .is_some()
+}
+
 async fn probe_video_bps(path: &str) -> Option<i64> {
     let mut c = Command::new(ffprobe_bin());
     c.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=bit_rate,codec_name", "-of", "csv=p=0"]).arg(path);
@@ -140,6 +179,57 @@ async fn probe_video_bps(path: &str) -> Option<i64> {
         return Some(-1);
     }
     parts.next().and_then(|b| b.trim().parse().ok())
+}
+
+/// ffmpeg on spare CPU time only (SCHED_IDLE, idle I/O), first to go when
+/// memory runs out.
+fn idle_ffmpeg() -> Command {
+    let mut c = crate::ytdlp::light(&ffmpeg_bin(), crate::ytdlp::Load::Background);
+    // SAFETY: only open/write/close between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            let fd = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY);
+            if fd >= 0 {
+                libc::write(fd, b"1000".as_ptr().cast(), 4);
+                libc::close(fd);
+            }
+            Ok(())
+        });
+    }
+    c.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    c
+}
+
+async fn run_limited(mut c: Command, limit: Duration) -> Result<(), String> {
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+    match c.spawn() {
+        Ok(child) => match tokio::time::timeout(limit, child.wait_with_output()).await {
+            Ok(Ok(o)) if o.status.success() => Ok(()),
+            Ok(Ok(o)) => Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("ffmpeg failed").to_string()),
+            Ok(Err(e)) => Err(format!("ffmpeg: {e}")),
+            Err(_) => Err("the encode took too long".into()),
+        },
+        Err(e) => Err(format!("ffmpeg: {e}")),
+    }
+}
+
+/// The sample's share of the source's bytes (three SAMPLE_SECS windows,
+/// video only). None when a window failed.
+async fn sample(src: &str, tmp: &str, duration: f64, vbps: i64) -> Option<f64> {
+    let mut bytes = 0u64;
+    for at in WINDOWS {
+        let start = (duration * at).max(0.0);
+        let mut c = idle_ffmpeg();
+        c.arg("-ss").arg(format!("{start:.3}")).arg("-t").arg(format!("{SAMPLE_SECS}")).arg("-i").arg(src);
+        c.args(["-map", "0:v:0", "-an", "-fps_mode", "passthrough"]).args(x264_args(vbps)).args(["-f", "mp4"]).arg(tmp);
+        let ok = run_limited(c, Duration::from_secs((SAMPLE_SECS * 20.0) as u64 + 600)).await.is_ok();
+        bytes += if ok { crate::media_files::file_size(tmp) } else { 0 };
+        let _ = tokio::fs::remove_file(tmp).await;
+        if !ok {
+            return None;
+        }
+    }
+    Some(sample_share(bytes, vbps, SAMPLE_SECS * WINDOWS.len() as f64))
 }
 
 /// The `select` expression for the SSIM windows (by time: the two files
@@ -175,7 +265,7 @@ async fn ssim(app: &App, src: &str, copy: &str, duration: f64, fps: f64) -> Opti
 enum Outcome {
     Squeezed { before: i64, after: i64, ssim: f64 },
     Kept(String, i64, i64, f64),
-    Lean(i64),
+    Lean(i64, String),
     Later,
     Failed(String),
 }
@@ -190,48 +280,36 @@ async fn squeeze_one(app: &AppRef, item: &Value) -> Outcome {
         return Outcome::Failed("original not found".into());
     };
     let before = crate::media_files::file_size(&src) as i64;
-    let ((duration, _), fps, dims, vbps) = tokio::join!(video::probe_duration_bitrate(&src), video::probe_fps(&src), video::probe_dims(&src), probe_video_bps(&src));
-    let (Some(duration), Some((w, h))) = (duration.filter(|d| *d > 1.0), dims) else {
+    let ((duration, _), fps, vbps) = tokio::join!(video::probe_duration_bitrate(&src), video::probe_fps(&src), probe_video_bps(&src));
+    let Some(duration) = duration.filter(|d| *d > 1.0) else {
         return Outcome::Failed("could not probe".into());
     };
     let vbps = match vbps {
-        Some(-1) => return Outcome::Lean(before),
+        Some(-1) => return Outcome::Lean(before, "not H.264".into()),
         Some(b) if b > 0 => b,
         // No per-stream rate: the file's, less ~130 kbit/s of audio.
         _ => (before as f64 * 8.0 / duration) as i64 - 130_000,
     };
-    let Some(target) = target_bps(vbps, w.min(h), fps) else {
-        return Outcome::Lean(before);
-    };
-    let Some(slot) = video::acquire_transcode_slot(app) else {
-        return Outcome::Later;
-    };
+    if vbps <= 0 {
+        return Outcome::Failed("could not probe".into());
+    }
     let tmp = format!("{src}.tmp.squeeze");
-    let peak = vbps.max(target * 3 / 2);
-    let mut c = Command::new("nice");
-    c.args(["-n", "19", "ionice", "-c2", "-n7"]).arg(ffmpeg_bin()).args(["-y", "-hide_banner", "-loglevel", "error", "-threads"]).arg(video::ffmpeg_threads(true));
-    c.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-vaapi_device"]).arg(&app.settings.vaapi_device).arg("-i").arg(&src);
+    if duration >= SAMPLE_FROM_SECS {
+        match sample(&src, &format!("{tmp}.sample"), duration, vbps).await {
+            Some(share) if share <= KEEP_AT_MOST => {}
+            Some(share) => return Outcome::Lean(before, format!("sample came out at {:.0}%", share * 100.0)),
+            None => return Outcome::Failed("the sample encode failed".into()),
+        }
+    }
     // passthrough: the source's own frames and timestamps (the default
     // constant-rate mode added a frame where the video starts a frame after
     // the sound, nudging the picture off the audio).
-    c.args(["-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough", "-c:v", "h264_vaapi", "-bf", "0", "-rc_mode", "VBR", "-profile:v", "high"]);
-    c.arg("-b:v").arg(target.to_string()).arg("-maxrate").arg(peak.to_string()).arg("-bufsize").arg((peak * 2).to_string());
-    c.arg("-force_key_frames").arg(format!("expr:gte(t,n_forced*{})", video::HLS_SEGMENT_SECONDS));
+    let mut c = idle_ffmpeg();
+    c.arg("-i").arg(&src);
+    c.args(["-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough"]).args(x264_args(vbps));
     c.args(["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
-    let mut c = crate::gpu::route(c);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
-    // The GPU runs ~3-4x playback speed at 1080p; a stuck encoder is killed.
-    let limit = Duration::from_secs((duration * 1.5) as u64 + 300);
-    let res = match c.spawn() {
-        Ok(child) => tokio::time::timeout(limit, child.wait_with_output()).await,
-        Err(e) => Ok(Err(e)),
-    };
-    let _ = tokio::fs::remove_file(&slot).await;
-    match res {
-        Ok(Ok(o)) if o.status.success() => {}
-        Ok(Ok(o)) => return discard(&tmp, String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("ffmpeg failed").to_string()).await,
-        Ok(Err(e)) => return discard(&tmp, format!("ffmpeg: {e}")).await,
-        Err(_) => return discard(&tmp, "the encode took too long".into()).await,
+    if let Err(why) = run_limited(c, encode_limit(duration)).await {
+        return discard(&tmp, why).await;
     }
     let after = crate::media_files::file_size(&tmp) as i64;
     let (d_after, _) = video::probe_duration_bitrate(&tmp).await;
@@ -239,6 +317,15 @@ async fn squeeze_one(app: &AppRef, item: &Value) -> Outcome {
     if !keep(before as u64, after as u64, score, duration, d_after.unwrap_or(0.0)) {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Outcome::Kept(format!("{:.0}% of the size, SSIM {score:.4}", after as f64 * 100.0 / before.max(1) as f64), before, after, score);
+    }
+    // Swapping drops the renditions and the file a viewer may be playing.
+    let waiting = Instant::now();
+    while in_use(app, id).await {
+        if waiting.elapsed() > SWAP_WAIT {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Outcome::Later;
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
     }
     match swap(app, item, &src, &tmp, after).await {
         Ok(()) => Outcome::Squeezed { before, after, ssim: score },
@@ -303,7 +390,8 @@ async fn swap(app: &App, item: &Value, src: &str, tmp: &str, size: i64) -> Resul
     Ok(())
 }
 
-/// Job: squeeze the biggest imported videos not done yet, one at a time.
+/// Job: squeeze imported videos not done yet, one at a time: new imports
+/// first (the warmer waits for them), then the biggest.
 pub async fn sweep(app: AppRef) -> Option<Value> {
     if !enabled() || !video::vaapi_available(&app) || crate::jobs::io_stalled() {
         return None;
@@ -313,7 +401,7 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
     let (mut done, mut kept, mut lean, mut failed, mut saved) = (0, 0, 0, 0, 0i64);
     let mut skip: Vec<i64> = Vec::new();
     while started.elapsed() < PASS_BUDGET {
-        // Viewers first: their encodes take the GPU.
+        // Viewers first: their encodes take the machine.
         if video::active_slots(&app) > 0 {
             break;
         }
@@ -322,9 +410,11 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
             .all(
                 &format!(
                     "SELECT m.* FROM media_items m WHERE m.media_kind='video' AND m.deleted_at IS NULL AND m.youtube_video_id IS NOT NULL AND m.file_size > $1 \
-                     AND m.storage_path LIKE 'media/%' {} AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id) \
-                     AND NOT EXISTS (SELECT 1 FROM media_views v WHERE v.media_id=m.id AND v.created_at > now() - interval '3 hours') ORDER BY m.file_size DESC LIMIT 20",
-                    if crate::upgrades::ready() { "AND NOT m.squeeze_opt_out" } else { "" }
+                     AND m.storage_path LIKE 'media/%' {} AND NOT EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id AND {}) \
+                     AND NOT EXISTS (SELECT 1 FROM media_views v WHERE v.media_id=m.id AND v.created_at > now() - interval '3 hours') \
+                     ORDER BY EXISTS (SELECT 1 FROM media_squeeze s WHERE s.media_id=m.id), m.file_size DESC LIMIT 20",
+                    if crate::upgrades::ready() { "AND NOT m.squeeze_opt_out" } else { "" },
+                    done_sql()
                 ),
                 &[SMALLEST_BYTES.into()],
             )
@@ -339,11 +429,12 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
                 saved += before - after;
             }
             Outcome::Kept(why, before, after, ssim) => {
+                println!("[nyxframe] squeeze: video {id} kept as is: {why}");
                 record(&app, id, "kept", before, after, ssim, &why).await;
                 kept += 1;
             }
-            Outcome::Lean(before) => {
-                record(&app, id, "lean", before, before, 1.0, "already lean").await;
+            Outcome::Lean(before, why) => {
+                record(&app, id, "lean", before, before, 1.0, &why).await;
                 lean += 1;
             }
             Outcome::Failed(why) => {
@@ -362,16 +453,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn targets_follow_the_source_and_skip_lean_ones() {
-        // 1080p30 import at 3.55 Mbit/s video: 65%.
-        assert_eq!(target_bps(3_550_000, 1080, Some(30.0)), Some(2_307_500));
-        // 1080p60 at 6.5: 65% (above the 60 fps floor).
-        assert_eq!(target_bps(6_500_000, 1080, Some(60.0)), Some(4_225_000));
-        // A 1080p30 file at 2.2 Mbit/s: the floor (2.0) is over 85%? no: 2.0/2.2 = 91% -> lean.
-        assert_eq!(target_bps(2_200_000, 1080, Some(30.0)), None);
-        // 720p30 at 1.0 Mbit/s: lean.
-        assert_eq!(target_bps(1_000_000, 720, Some(30.0)), None);
-        assert_eq!(target_bps(0, 1080, None), None);
+    fn x264_never_spends_more_than_the_source() {
+        let a = x264_args(3_500_000);
+        let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        assert_eq!(at("-c:v"), "libx264");
+        assert_eq!(at("-maxrate"), "3500000");
+        assert_eq!(at("-bufsize"), "7000000");
+        assert_eq!(at("-pix_fmt"), "yuv420p");
+        assert_eq!(at("-force_key_frames"), format!("expr:gte(t,n_forced*{})", video::HLS_SEGMENT_SECONDS));
+        // A source with no usable rate still gets a sane cap.
+        let b = x264_args(0);
+        assert_eq!(b[b.iter().position(|x| x == "-maxrate").unwrap() + 1], "200000");
+    }
+
+    #[test]
+    fn sample_share_compares_like_for_like() {
+        // 60 s at 4 Mbit/s = 30 MB; a 21 MB sample is 70%.
+        assert!((sample_share(21_000_000, 4_000_000, 60.0) - 0.7).abs() < 1e-9);
+        assert!(sample_share(29_000_000, 4_000_000, 60.0) > KEEP_AT_MOST);
+    }
+
+    #[test]
+    fn slow_encodes_get_room_but_stuck_ones_end() {
+        assert_eq!(encode_limit(600.0), Duration::from_secs(4800 + 3600));
+        assert!(encode_limit(3.0 * 3600.0) > Duration::from_secs(24 * 3600));
+    }
+
+    #[test]
+    fn gpu_squeezed_videos_are_not_encoded_twice() {
+        let s = done_sql();
+        assert!(s.contains("s.state = 'squeezed'"));
+        assert!(s.contains(&format!("s.encoder = '{ENCODER}'")));
+        assert!(s.contains(&format!("interval '{RETRY_FAILED_DAYS} days'")));
     }
 
     #[test]
