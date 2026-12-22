@@ -207,6 +207,9 @@ struct TVMarquee: View {
     /// arrive in either order, so it's by index, not a flag).
     @State private var focusedPanel: Int?
     private var focusInside: Bool { focusedPanel != nil }
+    /// Coming into the marquee (Down from the tab bar) lands on the open panel, not on the
+    /// nearest narrow one (which then widened under focus and lost it).
+    @FocusState private var panelFocus: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -256,6 +259,7 @@ struct TVMarquee: View {
                     // interaction sweep know slanted neighbours overlap on purpose.
                     .accessibilityLabel("\(panel.title), \(panel.creator)")
                     .accessibilityIdentifier("nyx.marquee")
+                    .focused($panelFocus, equals: i)
                     .frame(width: i == selected ? wide : narrow, height: height)
                     .background { TVFocusWatch { now in
                         if now {
@@ -268,6 +272,7 @@ struct TVMarquee: View {
                 }
             }
             .animation(TVPrism.lift, value: selected)
+            .defaultFocus($panelFocus, selected, priority: .userInitiated)
         }
         .frame(height: height)
         .focusSection()
