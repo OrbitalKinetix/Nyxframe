@@ -109,9 +109,27 @@ jobs:
           # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
           SIM=$(bash scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
-          xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
-            -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            $SEL CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          run_tests() {
+            xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
+              -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
+              $SEL CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          }
+          # Booted and settled before xcodebuild; when the simulator still doesn't launch the
+          # test runner (an Intel runner problem: "xctrunner is unknown to FrontBoard"), restart it
+          # and run once more, so one bad boot doesn't cost the whole job.
+          xcrun simctl boot "$SIM" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+          st=0; run_tests || st=$?
+          if grep -q "failed to launch com.imagegallery.tvos.uitests.xctrunner" /tmp/tvui.log && ! grep -q "Test Case '.*' started" /tmp/tvui.log; then
+            echo "::warning::The simulator didn't launch the test runner; restarting it and running the tests once more"
+            cp /tmp/tvui.log /tmp/tvui-first-try.log
+            xcrun simctl shutdown "$SIM" 2>/dev/null || true
+            xcrun simctl boot "$SIM" 2>/dev/null || true
+            xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+            rm -rf /tmp/tvui.xcresult
+            st=0; run_tests || st=$?
+          fi
+          exit $st
       - name: Crash reports
         if: always()
         run: |
@@ -244,9 +262,27 @@ jobs:
           # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
           SIM=$(bash scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
-          xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
-            -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            -only-testing:$ONLY CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          run_tests() {
+            xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
+              -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
+              -only-testing:$ONLY CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          }
+          # Booted and settled before xcodebuild; when the simulator still doesn't launch the
+          # test runner (an Intel runner problem: "xctrunner is unknown to FrontBoard"), restart it
+          # and run once more, so one bad boot doesn't cost the whole job.
+          xcrun simctl boot "$SIM" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+          st=0; run_tests || st=$?
+          if grep -q "failed to launch com.imagegallery.tvos.uitests.xctrunner" /tmp/tvui.log && ! grep -q "Test Case '.*' started" /tmp/tvui.log; then
+            echo "::warning::The simulator didn't launch the test runner; restarting it and running the tests once more"
+            cp /tmp/tvui.log /tmp/tvui-first-try.log
+            xcrun simctl shutdown "$SIM" 2>/dev/null || true
+            xcrun simctl boot "$SIM" 2>/dev/null || true
+            xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+            rm -rf /tmp/tvui.xcresult
+            st=0; run_tests || st=$?
+          fi
+          exit $st
       - name: Crash reports
         if: always()
         run: |
