@@ -18,6 +18,9 @@
       ('x264'); GPU-squeezed videos aren't encoded twice, GPU kept/lean/failed ones get another go, failures
       retry after 7 days. New imports first (the warmer waits for them), then biggest. Env: `GALLERY_SQUEEZE_CRF`,
       `_PRESET`, `_THREADS` (4). Direct uploads still untouched (owner: leave them).
+- [x] Found while checking the first encode: musl's `sched_setscheduler()` is a stub (ENOSYS), so `ytdlp::light`
+      Background (yt-dlp imports, comments, and now the squeeze) never got SCHED_IDLE in the Alpine image.
+      Now nice 19 + the raw `SYS_sched_setscheduler` call. The ytdlp test passes on glibc only, so it didn't catch it.
 - [ ] Watch the first results (saved GB, kept/lean share) and tune CRF if most come back "lean".
 
 ## 2026-12-22 — "Nyx Origin" in every quality menu (owner: "the quality list still says 1080P")
