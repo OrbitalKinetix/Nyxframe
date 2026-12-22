@@ -10,7 +10,6 @@ import SwiftUI
 struct TVHomeScreen: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
-    @EnvironmentObject private var tabs: TVTabRouter
     @State private var shelves: [TVHomeShelf] = []
     @State private var marquee: [MarqueePanel] = []
     @State private var creators: [FeaturedCreator] = []
@@ -167,7 +166,7 @@ struct TVHomeScreen: View {
                     Button { navigator.push(.user(user)) } label: { Label("Creator", systemImage: "person.crop.circle") }.tvChip()
                 }
                 Button { joiningParty = true } label: { Label("Join a party", systemImage: "person.3.fill") }.tvChip()
-                Button { tabs.selection = .channels } label: { Label("Channels", systemImage: "tv") }.tvChip()
+                Button { navigator.push(.channels) } label: { Label("Channels", systemImage: "tv") }.tvChip()
             }
             .focusSection()
         }

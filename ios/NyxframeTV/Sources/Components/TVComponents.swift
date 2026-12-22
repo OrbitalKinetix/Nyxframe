@@ -13,6 +13,8 @@ enum TVRoute: Hashable {
     case slideshow(items: [MediaItem])
     /// Night Gallery: the server's deck ("" = everything, or "tag=…").
     case nightGallery(query: String)
+    /// The Channels guide as a page of its own (Home's Channels button): Back comes home.
+    case channels
 }
 
 /// Owns one tab's navigation stack, so any screen in that tab can push a
@@ -63,6 +65,10 @@ extension View {
                 SlideshowScreen(items: items)
             case .nightGallery(let query):
                 NightGalleryScreen(query: query)
+            case .channels:
+                ChannelsScreen(takesFocus: true)
+                    .padding(.top, 20)
+                    .tvScreenBackground()
             }
         }
     }
@@ -354,7 +360,7 @@ struct TVMediaGrid: View {
 }
 
 /// `.focused(binding)` when there is a binding, nothing otherwise.
-private struct TVFirstFocus: ViewModifier {
+struct TVFirstFocus: ViewModifier {
     let binding: FocusState<Bool>.Binding?
 
     func body(content: Content) -> some View {

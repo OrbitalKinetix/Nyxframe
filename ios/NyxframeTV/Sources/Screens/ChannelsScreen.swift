@@ -11,6 +11,16 @@ struct ChannelsScreen: View {
     @State private var failed: String?
     @State private var tuned: Tuned?
     @State private var picked = 0
+    /// Opened as a page of its own: once the guide has loaded, focus goes onto the first
+    /// channel (it would otherwise stay up in the tab bar, where Back leaves the app).
+    /// Inside Explore focus stays on the switch that was pressed.
+    private let takesFocus: Bool
+    @FocusState private var firstRowFocused: Bool
+    @State private var placedFocus = false
+
+    init(takesFocus: Bool = false) {
+        self.takesFocus = takesFocus
+    }
 
     struct Tuned: Identifiable {
         let id: Int
@@ -47,6 +57,11 @@ struct ChannelsScreen: View {
             // The guide moves on: ask again every minute while it's up.
             while !Task.isCancelled {
                 await load()
+                if takesFocus, !placedFocus, !channels.isEmpty {
+                    placedFocus = true
+                    try? await Task.sleep(for: .milliseconds(150))
+                    firstRowFocused = true
+                }
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
             }
         }
@@ -78,6 +93,7 @@ struct ChannelsScreen: View {
             .background { TVFocusProbe { picked = index } }
         }
         .buttonStyle(TVPrismCardStyle(cut: 20))
+        .modifier(TVFirstFocus(binding: index == 0 ? $firstRowFocused : nil))
     }
 
     // MARK: Preview
