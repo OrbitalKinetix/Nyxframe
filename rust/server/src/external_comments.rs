@@ -220,7 +220,10 @@ fn shape_comments(doc: Value) -> Value {
         let created = c.i("timestamp").and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string());
         json!({
             "id": format!("yt:{}", c.s("id").unwrap_or_default()),
-            "body": c["body"], "author": c["author"], "avatar_url": c["avatar"], "likes": c["likes"],
+            // YouTube keeps every line break: a comment with 30 empty lines drew a screen-high
+            // empty card. One blank line in a row at most (also for comments already imported).
+            "body": nyxframe_forms::clean_multiline(&c.s("body").unwrap_or_default()),
+            "author": c["author"], "avatar_url": c["avatar"], "likes": c["likes"],
             "created_at": created, "uploader": c["uploader"], "pinned": c["pinned"],
         })
     };
@@ -334,6 +337,13 @@ pub async fn sweep(app: AppRef) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn comment_bodies_lose_runs_of_blank_lines() {
+        let doc = serde_json::json!({ "comments": [{ "id": "a", "parent": null, "body": "More jobs than Roger\n\n\n\n\n\n\nOk not really\n\n", "author": "k", "likes": 1 }] });
+        let shaped = super::shape_comments(doc);
+        assert_eq!(shaped["comments"][0]["body"], "More jobs than Roger\n\nOk not really");
+    }
+
     #[test]
     fn retry_delay_grows_to_30_days() {
         let day = 86_400;

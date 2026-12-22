@@ -175,3 +175,10 @@ mod tests {
         assert_eq!(s.push_mode, "digest");
     }
 }
+
+/// What a notification says in the inbox lists: the same wording as web push and the
+/// website (`nyxframe_forms::notice`), so no app shows a stale or made-up line.
+#[uniffi::export]
+pub fn notification_text(kind: String, actor: Option<String>, media_title: Option<String>, preview: Option<String>) -> String {
+    nyxframe_forms::notice::notice(&kind, actor.as_deref(), media_title.as_deref(), preview.as_deref()).1
+}

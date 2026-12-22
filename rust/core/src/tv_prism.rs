@@ -187,6 +187,127 @@ pub fn featured_creators(home_json: Vec<u8>, base_url: String, limit: u32) -> Ve
         .collect()
 }
 
+// ---- Quality menu ---------------------------------------------------------------------------------
+
+/// One choice in a fixed quality menu (Settings, before a video's own list loads).
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct QualityChoice {
+    /// The URL key: "auto", "original", "720p"...
+    pub key: String,
+    pub label: String,
+}
+
+/// The Nyx Origin ladder as a menu: the untouched original, then the three
+/// rungs the server makes (720p, 360p, 144p). `with_auto` adds "Auto" first.
+#[uniffi::export]
+pub fn quality_choices(with_auto: bool) -> Vec<QualityChoice> {
+    let mut out = Vec::new();
+    if with_auto {
+        out.push(("auto", "Auto"));
+    }
+    out.extend([("original", "Nyx Origin"), ("720p", "720p"), ("360p", "360p"), ("144p", "144p")]);
+    out.into_iter().map(|(k, l)| QualityChoice { key: k.into(), label: l.into() }).collect()
+}
+
+/// Is `option` the saved choice? Saves from before the ladder change map
+/// onto it: nothing / "high" / 1080p / 1440p are the original, 480p is 360p.
+#[uniffi::export]
+pub fn quality_choice_selected(option: String, saved: String) -> bool {
+    let saved = match saved.trim().to_lowercase().as_str() {
+        "" | "high" | "original" | "1080p" | "1440p" | "2160p" => "original".to_string(),
+        "480p" | "low" => "360p".to_string(),
+        "medium" => "720p".to_string(),
+        s => s.to_string(),
+    };
+    option == saved
+}
+
+// ---- Trending: creators in rings -------------------------------------------------------------------
+
+/// The chart's top creators (`/api/leaderboard` bytes) as ringed creators:
+/// the ring is each one's pull (views + 3 per like) next to the leader's.
+#[uniffi::export]
+pub fn chart_creators(leaders_json: Vec<u8>, base_url: String, limit: u32) -> Vec<FeaturedCreator> {
+    let v: Value = serde_json::from_slice(&leaders_json).unwrap_or_default();
+    let rows: Vec<&Value> = v["creators"].as_array().into_iter().flatten().filter(|c| c["username"].as_str().is_some_and(|u| !u.is_empty())).take(limit.clamp(1, 25) as usize).collect();
+    let score = |c: &Value| c["total_views"].as_f64().unwrap_or(0.0).max(0.0) + c["total_likes"].as_f64().unwrap_or(0.0).max(0.0) * 3.0;
+    let top = rows.iter().map(|c| score(c)).fold(1.0f64, f64::max);
+    rows.into_iter()
+        .map(|c| {
+            let views = c["total_views"].as_i64().unwrap_or(0);
+            let likes = c["total_likes"].as_i64().unwrap_or(0);
+            let username = c["username"].as_str().unwrap_or_default().to_string();
+            FeaturedCreator {
+                name: creator_of(c).unwrap_or_else(|| username.clone()),
+                avatar_url: abs(&base_url, c["user_avatar_url"].as_str()),
+                cover_url: None,
+                posts: c["post_count"].as_u64().unwrap_or(0) as u32,
+                views,
+                ring: (score(c) / top).clamp(0.15, 1.0),
+                line: format!("{} views · {} likes", compact_count(views), compact_count(likes)),
+                username,
+            }
+        })
+        .collect()
+}
+
+// ---- Channels: the guide ----------------------------------------------------------------------------
+
+/// "12 min", "1 h 5 min", "under a minute".
+fn span(seconds: f64) -> String {
+    let m = (seconds.max(0.0) / 60.0).round() as i64;
+    match m {
+        0 => "under a minute".into(),
+        1..=59 => format!("{m} min"),
+        _ if m % 60 == 0 => format!("{} h", m / 60),
+        _ => format!("{} h {} min", m / 60, m % 60),
+    }
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct GuideSlot {
+    pub id: i64,
+    pub title: String,
+    pub creator: String,
+    pub thumb_url: String,
+    /// "Up next", "In 12 min".
+    pub when: String,
+}
+
+/// One channel laid out as a TV guide entry.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct ChannelGuide {
+    /// "CH 03".
+    pub number: String,
+    /// How far into the current video (0...1).
+    pub progress: f64,
+    /// "12 min left".
+    pub left: String,
+    pub upcoming: Vec<GuideSlot>,
+}
+
+/// The guide line for `channel`, the `index`th (from 0) in the list.
+#[uniffi::export]
+pub fn channel_guide(channel: crate::watching::ChannelNow, index: u32) -> ChannelGuide {
+    let c = &channel.current;
+    let progress = if c.duration > 0.0 { (c.offset / c.duration).clamp(0.0, 1.0) } else { 0.0 };
+    let left = format!("{} left", span(c.duration - c.offset));
+    let upcoming = channel
+        .next
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(i, s)| GuideSlot {
+            id: s.id,
+            title: s.title.clone(),
+            creator: s.creator.clone(),
+            thumb_url: s.thumb_url.clone(),
+            when: if i == 0 && s.starts_in < 90.0 { "Up next".into() } else { format!("In {}", span(s.starts_in)) },
+        })
+        .collect();
+    ChannelGuide { number: format!("CH {:02}", index + 1), progress, left, upcoming }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +367,48 @@ mod tests {
         assert_eq!(compact_count(1234), "1.2K");
         assert_eq!(compact_count(2_500_000), "2.5M");
         assert_eq!(compact_count(-1500), "-1.5K");
+    }
+
+    #[test]
+    fn quality_menu_is_the_ladder() {
+        let keys: Vec<String> = quality_choices(true).into_iter().map(|q| q.key).collect();
+        assert_eq!(keys, ["auto", "original", "720p", "360p", "144p"]);
+        assert_eq!(quality_choices(false)[0].label, "Nyx Origin");
+        assert!(quality_choice_selected("original".into(), "".into()));
+        assert!(quality_choice_selected("original".into(), "1080p".into()));
+        assert!(quality_choice_selected("360p".into(), "480p".into()));
+        assert!(quality_choice_selected("720p".into(), "720p".into()));
+        assert!(!quality_choice_selected("720p".into(), "original".into()));
+    }
+
+    #[test]
+    fn chart_creators_ring_by_pull() {
+        let j = serde_json::to_vec(&json!({"creators": [
+            {"username": "a", "display_name": "A", "total_views": 1000, "total_likes": 100, "post_count": 4, "user_avatar_url": "/api/users/1/avatar"},
+            {"username": "b", "display_name": "", "total_views": 100, "total_likes": 0, "post_count": 1},
+            {"username": "", "total_views": 5}
+        ]})).unwrap();
+        let c = chart_creators(j, "https://nyx".into(), 10);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].ring, 1.0);
+        assert_eq!(c[0].avatar_url.as_deref(), Some("https://nyx/api/users/1/avatar"));
+        assert_eq!(c[0].line, "1K views · 100 likes");
+        assert_eq!(c[1].name, "b");
+        assert!((c[1].ring - 0.15).abs() < 1e-9);
+    }
+
+    #[test]
+    fn guide_reads_like_a_tv_guide() {
+        use crate::watching::{ChannelNow, ChannelSlot};
+        let slot = |id, starts_in| ChannelSlot { id, title: format!("V{id}"), creator: "c".into(), thumb_url: "t".into(), duration: 600.0, offset: 0.0, starts_in };
+        let mut cur = slot(1, 0.0);
+        cur.offset = 150.0;
+        let g = channel_guide(ChannelNow { slug: "x".into(), title: "X".into(), current: cur, next: vec![slot(2, 45.0), slot(3, 645.0), slot(4, 4500.0)], videos: 9 }, 2);
+        assert_eq!(g.number, "CH 03");
+        assert!((g.progress - 0.25).abs() < 1e-9);
+        assert_eq!(g.left, "8 min left");
+        assert_eq!(g.upcoming.iter().map(|u| u.when.as_str()).collect::<Vec<_>>(), ["Up next", "In 11 min", "In 1 h 15 min"]);
+        assert_eq!(span(3600.0), "1 h");
+        assert_eq!(span(20.0), "under a minute");
     }
 }

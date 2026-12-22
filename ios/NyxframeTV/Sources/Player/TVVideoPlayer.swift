@@ -12,20 +12,12 @@ import SwiftUI
 /// what actually reports progress.
 enum TVVideoURLs {
     /// Sizes to choose from before the server's list for a video loads (and
-    /// for the default in Settings). No "Original": the server names the
-    /// full-quality stream by its size, and a size the source doesn't
-    /// exceed plays that stream.
-    static let qualities: [(String, String)] = [
-        ("1080p", "1080p HD"),
-        ("720p", "720p"),
-        ("480p", "480p"),
-        ("360p", "360p"),
-        ("144p", "144p"),
-    ]
+    /// for the default in Settings): the Nyx Origin ladder, from the core.
+    static let qualities: [(String, String)] = qualityChoices(withAuto: false).map { ($0.key, $0.label) }
 
-    /// The saved default ("original" from older versions) shown as a size.
+    /// The saved default, older saves (1080p, 480p...) included: the core's call.
     static func isSelected(_ option: String, saved: String) -> Bool {
-        option == saved || (option == "1080p" && (saved.isEmpty || saved == "original" || saved == "high"))
+        qualityChoiceSelected(option: option, saved: saved)
     }
 
     static func playback(_ media: MediaItem, quality: String) -> URL? {
@@ -166,7 +158,8 @@ private struct TVPlayerSession: View {
                     media: media,
                     menus: menus,
                     contextual: contextualActions,
-                    restoredViewController: restored?.viewController
+                    restoredViewController: restored?.viewController,
+                    onClose: { dismiss() }
                 )
                 .ignoresSafeArea()
                 // The see-through Nyxframe mark, top centre (as on the site and
@@ -193,6 +186,8 @@ private struct TVPlayerSession: View {
         }
         .onAppear { setUp() }
         .onDisappear(perform: tearDown)
+        // Back that reaches SwiftUI (Up next card, error overlay, a player that passes it on).
+        .onExitCommand { dismiss() }
         .onChange(of: controller?.player) { _, player in
             guard let player else { return }
             clock.attach(player)
@@ -539,16 +534,7 @@ private struct TVCommentShowerLayer: View {
             TimelineView(.animation) { timeline in
                 ZStack(alignment: .topLeading) {
                     ForEach(flights) { f in
-                        let p = min(1, max(0, timeline.date.timeIntervalSince(f.start) / showerFlightSeconds()))
-                        HStack(spacing: 14) {
-                            if !f.author.isEmpty { Text(f.author).font(.system(size: 24, weight: .heavy)).foregroundStyle(TVTheme.ember.opacity(0.8)) }
-                            Text(f.text).font(.system(size: 32, weight: .semibold)).foregroundStyle(.white.opacity(0.78))
-                        }
-                        .lineLimit(1)
-                        .shadow(color: .black.opacity(0.75), radius: 3, y: 1)
-                        .fixedSize()
-                        .alignmentGuide(.leading) { d in -(geo.size.width - (geo.size.width + d.width + 40) * p) }
-                        .alignmentGuide(.top) { _ in -(geo.size.height * (0.07 + 0.1 * Double(f.lane))) }
+                        TVShowerFlightView(flight: f, progress: progress(of: f, at: timeline.date), area: geo.size)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -557,6 +543,40 @@ private struct TVCommentShowerLayer: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .ignoresSafeArea()
+    }
+
+    /// How far across the screen a comment is, 0 (just in at the right) to 1 (gone at the left).
+    private func progress(of flight: TVShowerFlight, at now: Date) -> Double {
+        let t: Double = now.timeIntervalSince(flight.start) / showerFlightSeconds()
+        return min(1, max(0, t))
+    }
+}
+
+/// One drifting comment. Its own view with typed values: inline in the ForEach the
+/// alignment maths was too much for the type checker on slower Macs.
+private struct TVShowerFlightView: View {
+    let flight: TVShowerFlight
+    let progress: Double
+    let area: CGSize
+
+    var body: some View {
+        let width: CGFloat = area.width
+        let travel: CGFloat = CGFloat(progress)
+        let top: CGFloat = -(area.height * CGFloat(0.07 + 0.1 * Double(flight.lane)))
+        return HStack(spacing: 14) {
+            if !flight.author.isEmpty {
+                Text(flight.author).font(.system(size: 24, weight: .heavy)).foregroundStyle(TVTheme.ember.opacity(0.8))
+            }
+            Text(flight.text).font(.system(size: 32, weight: .semibold)).foregroundStyle(.white.opacity(0.78))
+        }
+        .lineLimit(1)
+        .shadow(color: .black.opacity(0.75), radius: 3, y: 1)
+        .fixedSize()
+        .alignmentGuide(.leading) { (d: ViewDimensions) -> CGFloat in
+            let across: CGFloat = (width + d.width + 40) * travel
+            return across - width
+        }
+        .alignmentGuide(.top) { (_: ViewDimensions) -> CGFloat in top }
     }
 }
 
@@ -639,6 +659,8 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
     let menus: TVPlayerMenus
     let contextual: [TVContextualAction]
     var restoredViewController: AVPlayerViewController?
+    /// Back (Menu) with the transport bar hidden: close the full-screen cover.
+    let onClose: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -652,6 +674,7 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
         viewController.delegate = context.coordinator
         context.coordinator.controller = controller
         context.coordinator.media = media
+        context.coordinator.onClose = onClose
         // The engine's speed list (the website's and the iPhone's).
         viewController.speeds = playerSpeeds().map { rate in
             AVPlaybackSpeed(rate: Float(rate), localizedName: rate == 1 ? "Normal" : "\(Float(rate).formatted())×")
@@ -663,6 +686,7 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
     func updateUIViewController(_ viewController: AVPlayerViewController, context: Context) {
         context.coordinator.controller = controller
         context.coordinator.media = media
+        context.coordinator.onClose = onClose
         if viewController.player !== controller.player {
             viewController.player = controller.player
             controller.player?.play()
@@ -738,6 +762,15 @@ private struct TVPlayerHost: UIViewControllerRepresentable {
         weak var markersFor: AVPlayerItem?
         var controller: VideoPlayerController?
         var media: MediaItem?
+        var onClose: (() -> Void)?
+
+        // Back (Menu) once the transport bar is hidden: AVKit asks to dismiss itself, which does
+        // nothing for a player embedded in SwiftUI (Back used to leave the video playing). Close
+        // the full-screen cover it sits in instead.
+        func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
+            MainActor.assumeIsolated { onClose?() }
+            return false
+        }
 
         // Picture in Picture: the session outlives this screen; closing the
         // full-screen cover is the "dismiss" AVKit asks for.

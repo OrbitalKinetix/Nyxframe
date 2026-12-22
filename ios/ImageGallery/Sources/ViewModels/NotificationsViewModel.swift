@@ -49,20 +49,9 @@ final class NotificationsViewModel: ObservableObject {
         await load()
     }
 
+    /// The wording lives in the Rust core (shared with push and the website).
     func text(for item: NotificationItem) -> String {
-        let name = item.actorDisplayName ?? item.actorUsername ?? "Someone"
-        switch item.kind {
-        case "follow": return "\(name) followed you."
-        case "friend_request": return "\(name) sent you a friend request."
-        case "friend_accept": return "\(name) accepted your friend request."
-        case "comment": return "\(name) commented\(item.mediaTitle.map { " on \"\($0)\"" } ?? "")."
-        case "reply": return "\(name) replied to your comment."
-        case "mention": return "\(name) mentioned you in a comment."
-        case "reaction": return "\(name) reacted to your post."
-        case "message": return "\(name) sent you a message."
-        case "saved_search": return item.preview ?? "A new post matches one of your saved searches."
-        case "playlist_import": return item.preview ?? "Your playlist import has news."
-        default: return "\(name) did something."
-        }
+        notificationText(kind: item.kind, actor: item.actorDisplayName ?? item.actorUsername,
+                         mediaTitle: item.mediaTitle, preview: item.preview)
     }
 }

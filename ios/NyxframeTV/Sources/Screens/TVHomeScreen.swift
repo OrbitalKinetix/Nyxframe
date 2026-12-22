@@ -10,7 +10,6 @@ import SwiftUI
 struct TVHomeScreen: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
-    @EnvironmentObject private var tabs: TVTabRouter
     @State private var shelves: [TVHomeShelf] = []
     @State private var marquee: [MarqueePanel] = []
     @State private var creators: [FeaturedCreator] = []
@@ -153,6 +152,10 @@ struct TVHomeScreen: View {
                     if !p.kicker.isEmpty {
                         Text(p.kicker.uppercased()).font(TVTheme.kicker).tracking(2).foregroundStyle(TVTheme.mist).lineLimit(1)
                     }
+                    if let d = p.description {
+                        Text(d).font(.callout).foregroundStyle(TVTheme.star.opacity(0.8)).lineLimit(1)
+                            .frame(maxWidth: 1350, alignment: .leading)
+                    }
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: p.id)
@@ -163,7 +166,7 @@ struct TVHomeScreen: View {
                     Button { navigator.push(.user(user)) } label: { Label("Creator", systemImage: "person.crop.circle") }.tvChip()
                 }
                 Button { joiningParty = true } label: { Label("Join a party", systemImage: "person.3.fill") }.tvChip()
-                Button { tabs.selection = .channels } label: { Label("Channels", systemImage: "tv") }.tvChip()
+                Button { navigator.push(.channels) } label: { Label("Channels", systemImage: "tv") }.tvChip()
             }
             .focusSection()
         }
@@ -214,7 +217,8 @@ struct TVHomeScreen: View {
             TVSectionHeader(title: "On air now")
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 36) {
-                    ForEach(onAir, id: \.slug) { ch in
+                    ForEach(Array(onAir.enumerated()), id: \.element.slug) { i, ch in
+                        let g = channelGuide(channel: ch, index: UInt32(i))
                         Button { tune(ch.slug) } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 ZStack(alignment: .topLeading) {
@@ -223,11 +227,25 @@ struct TVHomeScreen: View {
                                     }
                                     .frame(width: 340, height: 191)
                                     .clipped()
-                                    Text("LIVE").font(.caption2.weight(.heavy)).padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(Color.red, in: RoundedRectangle(cornerRadius: 5)).padding(10)
+                                    HStack(spacing: 8) {
+                                        Text("LIVE").font(.caption2.weight(.heavy)).padding(.horizontal, 10).padding(.vertical, 3)
+                                            .background(Color.red, in: TVSlant(lean: 6))
+                                        Text(g.number).font(.caption2.weight(.heavy).monospaced())
+                                            .padding(.horizontal, 10).padding(.vertical, 3)
+                                            .background(Color.black.opacity(0.6), in: TVSlant(lean: 6))
+                                    }
+                                    .padding(10)
                                 }
+                                // Time left sits low on the picture, clear of the cut corner up top.
+                                .overlay(alignment: .bottomTrailing) {
+                                    Text(g.left).font(.caption2.weight(.semibold)).lineLimit(1).fixedSize()
+                                        .padding(.horizontal, 10).padding(.vertical, 3)
+                                        .background(Color.black.opacity(0.65), in: TVSlant(lean: 6))
+                                        .padding(10)
+                                }
+                                TVLiveBar(progress: g.progress).frame(height: 4).padding(.horizontal, 14)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(ch.title).font(.callout.weight(.bold)).lineLimit(1)
+                                    Text(ch.title.uppercased()).font(.callout.weight(.black)).tracking(1).foregroundStyle(TVTheme.cyan).lineLimit(1)
                                     Text(ch.current.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 .padding(.horizontal, 14).padding(.bottom, 12)

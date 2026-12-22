@@ -37,17 +37,9 @@ struct MediaDetailView: View {
     private let joinPartyCode: String?
     private let linkStart: Double?
 
-    /// Until the server's list loads. There is no "Original" choice: the
-    /// server names the full-quality stream by its size ("1080p", key
-    /// "original"), and a size the source doesn't exceed redirects to it.
-    private static let qualityOptions: [(String, String)] = [
-        ("auto", "Auto"),
-        ("1080p", "1080p HD"),
-        ("720p", "720p"),
-        ("480p", "480p"),
-        ("360p", "360p"),
-        ("144p", "144p"),
-    ]
+    /// Until the server's list loads: Auto, then the Nyx Origin ladder
+    /// (the original, 720p, 360p, 144p), from the core.
+    private static let qualityOptions: [(String, String)] = qualityChoices(withAuto: true).map { ($0.key, $0.label) }
 
     /// `partyCode`: join that watch party once the video is ready.
     /// `startAt`: start there (clip links, `nyxframe://media/ID?t=65`).

@@ -8,6 +8,11 @@ name: Auto release
 # on the change and been reviewed in a Claude session, with what they found fixed.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner for the release build (empty = its default); e.g. macos-15-intel when Apple silicon is out of capacity'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -39,4 +44,5 @@ jobs:
         if: steps.v.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run "Release iOS + tvOS" --repo "$GITHUB_REPOSITORY" --ref main -f version="${{ steps.v.outputs.version }}"
+          RUNNER: ${{ github.event.inputs.runner }}
+        run: gh workflow run "Release iOS + tvOS" --repo "$GITHUB_REPOSITORY" --ref main -f version="${{ steps.v.outputs.version }}" ${RUNNER:+-f runner="$RUNNER"}

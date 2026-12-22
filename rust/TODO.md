@@ -1,5 +1,20 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-21 — fixes found by the tvOS interaction sweep (branch prism-refine, not deployed)
+- [x] Radio owner rights: `/listen` (the heartbeat while music plays) never sent `can_control`, and the core and the
+      website read a missing field as false, so the owner's station picker and Skip for Everyone vanished every 30 s.
+      Server: `broadcast::set_can_control` on `/now` and `/listen` (always explicit, false for guests). Core
+      (`music.rs`): a missing field keeps the old value; `account_changed()` asks `/now` straight away on sign in/out
+      (`rights_gen`/`rights_read` so a request sent before the change can't count). Apps call it on user change.
+      Test: `owner_rights_survive_answers_without_them`.
+- [x] Notification wording in one place: `forms/src/notice.rs` (`notice(kind, actor, media_title, preview)`), used by
+      web push (`routes/notify.rs`), the notifications page (`pages/social.rs`), the website (`web/src/app.rs`) and the
+      apps (core `social.rs::notification_text`). The apps' own list said "Someone did something." for new sign-ins,
+      finished uploads, premieres and other newer kinds.
+- [x] YouTube comment bodies go through `nyxframe_forms::clean_multiline` when served (`external_comments::shape_comments`):
+      one with ~30 empty lines drew a screen-high empty card on Apple TV.
+- [ ] Deploy the server after the owner's OK (the `/listen` fix only reaches the website and older app builds then).
+
 ## 2026-12-18 — owner plan: 95 features (sync, profiles, social, downloads, player, looks) + "Nyx Origin" ladder
 Plan: profiles 15, social 15, downloads 15, account sync 15, player 15, website looks 20, guardrails, speed,
 storage at the same quality; the original is the top quality ("Nyx Origin", untouched at any size), ffmpeg makes

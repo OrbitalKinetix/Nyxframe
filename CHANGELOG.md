@@ -16,6 +16,8 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- [tvOS] Trending is a chart now: the top 10 in a row with big rank numbers, the one you move to shown large with its movement, and the top creators of the week.
+- [tvOS] Channels reads like a TV guide: every channel with what's on and how far along it is, and a preview of the one you move to with time left and what's coming up next.
 - [tvOS] Featured creators on Home: creators in glowing rings that open into a card with their best picture and numbers.
 - [tvOS] Explore: Browse, Trending, Channels and Night Gallery together under one tab.
 - Comment shower: in full screen, the post's comments (and the ones from YouTube) drift across the video, see-through; a comment that names a moment ("2:14") flies by at that moment. Switch it off in the player's settings menu.
@@ -150,7 +152,12 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
-- [tvOS] The top bar fits on every screen again: My Page is now Me, Inbox shows unread as a badge, and Home's logo no longer slides under the bar.
+- [tvOS] VoiceOver reads the title and creator of Home's slanted panels.
+- [tvOS] Me shows your posts, followers, following and friends up top, and its settings are split into Soundtrack, Playback and About.
+- [tvOS] Home's slanted panels turn by themselves every few seconds, with dashes showing which one you're on, and the on-air channels show how far along they are.
+- [iOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
+- [tvOS] The quality menu lists Nyx Origin (the untouched original), 720p, 360p and 144p, like the website.
+- [tvOS] The top bar fits on every screen again: My Page is now Me, Inbox shows how many are unread in its name, and Home's logo no longer slides under the bar.
 - Videos stream as Nyx Origin (the untouched original) plus 720p, 360p and 144p. 480p, 1080p and 1440p copies are no longer made, which frees a lot of server space; a saved 480p choice plays 360p, and 1080p plays the original.
 - [iOS] Offline saves come in 360p, 720p, 720p HEVC or Nyx Origin; a save asked for in 480p or 1080p gets 360p or the original.
 - [tvOS] Prism, a new look for every screen: Home opens with slanted panels where the one you pick spreads out in full colour, cards get a cut corner and a cyan-to-magenta edge when picked, buttons are slanted chips, and creators sit in glowing rings.
@@ -204,6 +211,16 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- [tvOS] The age note on Me reads as a sentence instead of showing a double dash.
+- [tvOS] Back from a profile opened from the Inbox (or anywhere a profile loads) goes back instead of closing the app.
+- [tvOS] Home's banner: moving down onto it lands on the big panel, the panel you move to opens up, and the banner stops turning by itself while you're on it (before, a thin side panel could take focus and lose it).
+- [tvOS] Home's Channels button opens the channel guide as its own page with the first channel picked, and Back comes home (before, it jumped to Explore and Back closed the app).
+- [tvOS] Coming back from a video in Library keeps you on the card you left instead of jumping to the sidebar.
+- [tvOS] Picking a radio station shows it as on air straight away.
+- [tvOS] Back closes the video player; before, the video kept playing.
+- [tvOS] Every tab fits in the top bar again (tabs are words now, Search is the magnifier).
+- [tvOS] Browse's filters no longer slide under the category list, and the Watched filter no longer shows as a blank green pill.
+- [tvOS] Trending's "10" no longer covers its title.
 - [tvOS] Home's slanted panels no longer pile on top of each other.
 - [tvOS] Browse's filter buttons (type, length, sort, 18+) showed as blank green pills.
 - Night Gallery no longer shows pictures that may be 18+ to anyone who isn't age-verified (it now also leaves out groups of posts where many are 18+).
@@ -228,6 +245,10 @@ back to the commit titles, so write them here.
 - Opening a video right after another one could answer "the server is busy" for half a minute; it now starts within a few seconds.
 - 360p and HEVC videos declared the wrong compatibility level, which strict players could refuse.
 - Two finished video caches that a restart had left marked "in use" could never be cleaned up; they now are.
+- Site owners: the station picker and Skip for Everyone no longer disappear while the soundtrack plays, and show up right after signing in instead of half a minute later.
+- Notifications always say what happened: new sign-ins, finished uploads, premieres, reposts and other notices no longer show as "Someone did something.", and the website and apps use the same wording.
+- YouTube comments full of empty lines no longer show as a huge empty box: at most one blank line in a row.
+- [tvOS] Back right after opening a post no longer closes the app: the post gets focus as soon as it has loaded, instead of the tab bar.
 
 ### Security
 - Signing out now ends that device's session on the server too, and changing your password or two-factor settings signs every other device out.

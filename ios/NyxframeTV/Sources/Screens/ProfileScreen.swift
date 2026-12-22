@@ -8,6 +8,13 @@ struct ProfileScreen: View {
     @EnvironmentObject private var navigator: TVNavigator
     @StateObject private var viewModel: ProfileViewModel
     @State private var confirmingBlock = false
+    /// Where focus goes once the profile has loaded (it would otherwise stay up in the tab bar,
+    /// where Back leaves the app): Follow, or the first post when there is no Follow.
+    @FocusState private var followFocused: Bool
+    @FocusState private var firstPostFocused: Bool
+    /// Only the first load places focus: `.task` runs again on every return to this screen
+    /// (Back from a post or a conversation), where focus should stay on what was left.
+    @State private var placedFocus = false
 
     init(username: String) {
         self.username = username
@@ -27,7 +34,18 @@ struct ProfileScreen: View {
             }
         }
         .tvScreenBackground()
-        .task { await viewModel.load() }
+        .task {
+            await viewModel.load()
+            guard let user = viewModel.user, !placedFocus else { return }
+            placedFocus = true
+            // Let the page draw, then bring focus down from the tab bar onto the profile.
+            try? await Task.sleep(for: .milliseconds(150))
+            if session.currentUser != nil, session.currentUser?.id != user.id {
+                followFocused = true
+            } else if !viewModel.media.isEmpty {
+                firstPostFocused = true
+            }
+        }
         .confirmationDialog("Block @\(username)?", isPresented: $confirmingBlock) {
             Button("Mute") { Task { await viewModel.setBlock(kind: "mute", active: true) } }
             Button("Block", role: .destructive) { Task { await viewModel.setBlock(kind: "block", active: true) } }
@@ -99,6 +117,7 @@ struct ProfileScreen: View {
                             Label(user.followedByMe == true ? "Following" : "Follow", systemImage: user.followedByMe == true ? "checkmark" : "plus")
                         }
                         .tvChip(selected: user.followedByMe == true, prominent: true)
+                        .focused($followFocused)
                         Button {
                             Task { await viewModel.sendFriendRequest() }
                         } label: {
@@ -139,7 +158,7 @@ struct ProfileScreen: View {
                             }
                         }
                         .focusSection()
-                        TVMediaGrid(items: viewModel.media) { item, all in navigator.openMedia(item, in: all) }
+                        TVMediaGrid(items: viewModel.media, firstFocus: $firstPostFocused) { item, all in navigator.openMedia(item, in: all) }
                     }
                 }
 

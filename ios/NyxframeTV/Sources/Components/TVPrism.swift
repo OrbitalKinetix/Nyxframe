@@ -200,9 +200,46 @@ struct TVMarquee: View {
     let panels: [MarqueePanel]
     @Binding var selected: Int
     var height: CGFloat = 470
+    /// While focus is elsewhere, the marquee turns to the next panel this often.
+    var turnSeconds: Double = 8
     let onOpen: (MarqueePanel) -> Void
+    /// The panel holding focus, if any (gain and loss of two panels can
+    /// arrive in either order, so it's by index, not a flag).
+    @State private var focusedPanel: Int?
+    private var focusInside: Bool { focusedPanel != nil }
+    /// Coming into the marquee (Down from the tab bar) lands on the open panel, not on the
+    /// nearest narrow one (which then widened under focus and lost it).
+    @FocusState private var panelFocus: Int?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            row
+            indicator
+        }
+        .task(id: focusInside) {
+            // Turns on its own only while nobody is on it.
+            while !Task.isCancelled, !focusInside, panels.count > 1 {
+                try? await Task.sleep(nanoseconds: UInt64(turnSeconds * 1_000_000_000))
+                guard !Task.isCancelled, !focusInside else { return }
+                withAnimation(TVPrism.lift) { selected = (selected + 1) % panels.count }
+            }
+        }
+    }
+
+    /// Slanted dashes, the picked one lit and longer.
+    private var indicator: some View {
+        HStack(spacing: 10) {
+            ForEach(panels.indices, id: \.self) { i in
+                TVSlant(lean: 5)
+                    .fill(i == selected ? AnyShapeStyle(TVPrism.aurora) : AnyShapeStyle(Color.white.opacity(0.2)))
+                    .frame(width: i == selected ? 64 : 28, height: 8)
+            }
+        }
+        .animation(TVPrism.lift, value: selected)
+        .accessibilityHidden(true)
+    }
+
+    private var row: some View {
         GeometryReader { geo in
             let gap: CGFloat = 16
             let n = CGFloat(max(panels.count, 1))
@@ -216,13 +253,29 @@ struct TVMarquee: View {
                     Button { onOpen(panel) } label: {
                         TVMarqueePanelView(panel: panel, open: i == selected)
                             .frame(width: i == selected ? wide : narrow, height: height)
+                            // Inside the label: `isFocused` only reads this button's focus
+                            // from within it (outside, the watch never fired, so a focused
+                            // thin panel stayed thin and the marquee kept turning under it).
+                            .background { TVFocusWatch { now in
+                                if now {
+                                    focusedPanel = i
+                                    withAnimation(TVPrism.lift) { selected = i }
+                                } else if focusedPanel == i {
+                                    focusedPanel = nil
+                                }
+                            } }
                     }
                     .buttonStyle(TVMarqueeStyle(open: i == selected))
+                    // A name for VoiceOver (the panels were unnamed buttons); the id lets the
+                    // interaction sweep know slanted neighbours overlap on purpose.
+                    .accessibilityLabel("\(panel.title), \(panel.creator)")
+                    .accessibilityIdentifier("nyx.marquee")
+                    .focused($panelFocus, equals: i)
                     .frame(width: i == selected ? wide : narrow, height: height)
-                    .background { TVFocusProbe { withAnimation(TVPrism.lift) { selected = i } } }
                 }
             }
             .animation(TVPrism.lift, value: selected)
+            .defaultFocus($panelFocus, selected, priority: .userInitiated)
         }
         .frame(height: height)
         .focusSection()
@@ -289,6 +342,16 @@ private struct TVMarqueeBody: View {
             .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.03 : 1))
             .shadow(color: TVTheme.cyan.opacity(focused ? 0.38 : 0), radius: focused ? 34 : 0)
             .animation(TVPrism.lift, value: focused)
+    }
+}
+
+/// Tells its owner when the button it sits in gains or loses focus.
+struct TVFocusWatch: View {
+    @Environment(\.isFocused) private var focused
+    let onChange: (Bool) -> Void
+
+    var body: some View {
+        Color.clear.onChange(of: focused) { _, now in onChange(now) }
     }
 }
 

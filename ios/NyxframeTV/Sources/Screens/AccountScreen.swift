@@ -1,21 +1,52 @@
 import SwiftUI
 
-/// Sign-in (with two-factor) when signed out; the viewer's account,
-/// soundtrack controls and playback settings when signed in.
+/// "Me" (Prism, 2026-12-21): sign-in (with two-factor) when signed out;
+/// signed in, a profile card with the account's numbers, then one section
+/// at a time behind a slanted switch -- the soundtrack's control room,
+/// playback, or about -- instead of one long scroll.
 struct AccountScreen: View {
     @EnvironmentObject private var session: SessionStore
+    @AppStorage("nyxframe_tv_account_section") private var section = AccountSection.soundtrack.rawValue
+
+    enum AccountSection: String, CaseIterable, Identifiable {
+        case soundtrack, playback, about
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .soundtrack: return "Soundtrack"
+            case .playback: return "Playback"
+            case .about: return "About"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .soundtrack: return "music.note"
+            case .playback: return "play.rectangle"
+            case .about: return "info.circle"
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 64) {
+            VStack(alignment: .leading, spacing: 48) {
                 if let user = session.currentUser {
                     AccountSummary(user: user)
                 } else {
                     SignInForm()
                 }
-                MusicSettings()
-                PlaybackSettings()
-                AboutSection()
+                HStack(spacing: 20) {
+                    ForEach(AccountSection.allCases) { s in
+                        Button { section = s.rawValue } label: { Label(s.title, systemImage: s.symbol) }
+                            .tvChip(selected: section == s.rawValue)
+                    }
+                }
+                .focusSection()
+                switch AccountSection(rawValue: section) ?? .soundtrack {
+                case .soundtrack: MusicSettings()
+                case .playback: PlaybackSettings()
+                case .about: AboutSection()
+                }
             }
             // Prism: every plain button here is a slanted chip (cards keep
             // their own style).
@@ -241,6 +272,8 @@ private struct AccountSummary: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var navigator: TVNavigator
     @State private var confirmingSignOut = false
+    /// The signed-in user from /api/auth/me has no counts; the public profile does.
+    @State private var counted: GalleryUser?
 
     var body: some View {
         HStack(spacing: 56) {
@@ -250,13 +283,23 @@ private struct AccountSummary: View {
                 TVRingAvatar(url: user.avatarUrl, name: user.displayName ?? user.username, size: 220, fill: 0.85, lit: true)
             }
             VStack(alignment: .leading, spacing: 14) {
-                Text("SIGNED IN").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
+                Text(user.ageVerifiedAt == nil ? "SIGNED IN" : "SIGNED IN · AGE VERIFIED").font(TVTheme.kicker).tracking(4).foregroundStyle(TVTheme.cyan)
                 Text(user.displayName?.nilIfEmpty ?? user.username).font(.system(size: 64, weight: .black)).italic().foregroundStyle(TVTheme.cyan).lineLimit(1).minimumScaleFactor(0.6)
                 Text("@\(user.username)").font(.system(size: 28, weight: .semibold, design: .monospaced)).foregroundStyle(TVTheme.mist)
                 if user.ageVerifiedAt == nil {
-                    Label("Age not verified -- 18+ posts stay hidden. Verify on the website.", systemImage: "lock")
+                    Label("Age not verified. 18+ posts stay hidden until you verify on the website.", systemImage: "lock")
                         .font(.caption).foregroundStyle(TVTheme.mist)
                 }
+                HStack(spacing: 44) {
+                    figure((counted ?? user).mediaCount, "POSTS")
+                    figure((counted ?? user).followerCount, "FOLLOWERS")
+                    figure((counted ?? user).followingCount, "FOLLOWING")
+                    figure((counted ?? user).friendCount, "FRIENDS")
+                }
+                .task(id: user.username) {
+                    counted = try? await GalleryAPIClient.shared.publicProfile(username: user.username)
+                }
+                .padding(.top, 4)
                 HStack(spacing: 24) {
                     Button {
                         navigator.push(.user(user.username))
@@ -274,10 +317,32 @@ private struct AccountSummary: View {
             }
             Spacer(minLength: 0)
         }
+        .padding(.vertical, 30)
+        .padding(.leading, 30)
+        .padding(.trailing, 60)
+        .background {
+            // Prism card: a violet-to-night wash with the aurora along the cut edge.
+            LinearGradient(colors: [TVTheme.violet.opacity(0.35), TVTheme.panel.opacity(0.85), TVTheme.skyTop.opacity(0.6)], startPoint: .leading, endPoint: .trailing)
+                .clipShape(TVNotch(cut: 60))
+        }
+        .overlay(TVNotch(cut: 60).stroke(TVPrism.aurora, lineWidth: 2).opacity(0.7))
         .focusSection()
         .confirmationDialog("Sign out of Nyxframe on this Apple TV?", isPresented: $confirmingSignOut) {
             Button("Sign Out", role: .destructive) { Task { await session.logout() } }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+private extension AccountSummary {
+    /// A big number over its label; hidden when the server didn't send it.
+    @ViewBuilder
+    func figure(_ value: Int?, _ label: String) -> some View {
+        if let value {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(value.compactString).font(.system(size: 40, weight: .black, design: .rounded)).monospacedDigit()
+                Text(label).font(TVTheme.kicker).tracking(3).foregroundStyle(TVTheme.mist)
+            }
         }
     }
 }
@@ -315,7 +380,9 @@ private struct TVAccountHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
-                Text(TVTheme.index(index)).foregroundStyle(TVTheme.ember)
+                Text(TVTheme.index(index)).foregroundStyle(.black.opacity(0.85))
+                    .padding(.horizontal, 14).padding(.vertical, 2)
+                    .background(TVSlant(lean: 8).fill(TVPrism.aurora))
                 Text(kicker).foregroundStyle(TVTheme.mist)
                 Rectangle().fill(TVTheme.mist.opacity(0.25)).frame(height: 1)
             }
@@ -360,6 +427,8 @@ private struct TVMusicDeck: View {
                     if now?.canSkip == true {
                         Button { owner.skip() } label: { Label("Skip for Everyone", systemImage: "forward.fill") }
                             .disabled(owner.trackCount < 2)
+                            // Changes the radio for every listener: the UI tests leave it alone.
+                            .accessibilityIdentifier("nyx.broadcast.skip")
                     }
                 }
                 .fixedSize()
@@ -422,6 +491,8 @@ private struct TVMusicDeck: View {
 
 /// Stations as cards with their own colour.
 private struct TVMusicStations: View {
+    /// The station just pressed, shown as on air right away (the engine confirms a moment later).
+    @State private var picked: String?
     @ObservedObject var music: NyxMusic
 
     var body: some View {
@@ -443,9 +514,12 @@ private struct TVMusicStations: View {
     }
 
     private func card(_ slug: String, _ name: String, _ note: String, _ hex: String) -> some View {
-        let on = music.now?.station == slug
+        let on = (picked ?? music.now?.station) == slug
         let tint = Color(hex: hex.isEmpty ? "#8b5cff" : hex)
-        return Button { music.setStation(slug) } label: {
+        return Button {
+            picked = slug
+            music.setStation(slug)
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Circle().fill(tint).frame(width: 18, height: 18)
@@ -460,6 +534,12 @@ private struct TVMusicStations: View {
             .background(LinearGradient(colors: [tint.opacity(on ? 0.45 : 0.18), TVTheme.panel], startPoint: .topLeading, endPoint: .bottomTrailing))
         }
         .buttonStyle(TVPrismCardStyle())
+        .accessibilityValue(on ? "On air" : "")
+        .accessibilityIdentifier("nyx.broadcast.station")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .onChange(of: music.now?.station) { _, now in
+            if now == picked { picked = nil }
+        }
     }
 }
 
@@ -544,6 +624,8 @@ private struct TVMusicRecent: View {
                                 }
                                 .frame(width: 380, alignment: .leading)
                             }
+                            // For the site owner this plays the track for everyone.
+                            .accessibilityIdentifier(music.now?.canSkip == true ? "nyx.broadcast.play" : "")
                         }
                     }
                     .padding(.vertical, 16)

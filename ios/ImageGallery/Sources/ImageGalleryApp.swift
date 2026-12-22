@@ -117,6 +117,7 @@ struct RootView: View {
         .onChange(of: session.currentUser?.id) { _ in
             updatePolling()
             WidgetRefresher.refresh()
+            BackgroundMusicService.shared.accountChanged()
         }
         // A chunked upload's transfer finishing (BackgroundUploadManager
         // hands off a job id to PendingUploadJobStore right as this fires)

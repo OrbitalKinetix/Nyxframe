@@ -179,14 +179,20 @@ pub async fn now_json(app: &crate::app::App, origin: &str) -> Value {
     })
 }
 
+/// Whether this request's user may run the broadcast. Always set (false for guests), so a
+/// client never keeps an answer from before a sign-out.
+pub async fn set_can_control(req: &Req, v: &mut Value) {
+    let owner = match req.session_id() {
+        Some(id) => req.app.get_user(id).await.is_some_and(|u| crate::app::is_site_owner(&u)),
+        None => false,
+    };
+    v["can_control"] = json!(owner);
+}
+
 /// GET /api/background-music/now
 pub async fn now(req: Req) -> R<Reply> {
     let mut v = now_json(&req.app, &req.origin()).await;
-    if let Some(id) = req.session_id() {
-        if let Some(u) = req.app.get_user(id).await {
-            v["can_control"] = json!(crate::app::is_site_owner(&u));
-        }
-    }
+    set_can_control(&req, &mut v).await;
     Ok(Reply::ok(v).header("Cache-Control", "no-store"))
 }
 

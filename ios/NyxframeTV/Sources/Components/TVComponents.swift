@@ -13,6 +13,8 @@ enum TVRoute: Hashable {
     case slideshow(items: [MediaItem])
     /// Night Gallery: the server's deck ("" = everything, or "tag=…").
     case nightGallery(query: String)
+    /// The Channels guide as a page of its own (Home's Channels button): Back comes home.
+    case channels
 }
 
 /// Owns one tab's navigation stack, so any screen in that tab can push a
@@ -63,6 +65,10 @@ extension View {
                 SlideshowScreen(items: items)
             case .nightGallery(let query):
                 NightGalleryScreen(query: query)
+            case .channels:
+                ChannelsScreen(takesFocus: true)
+                    .padding(.top, 20)
+                    .tvScreenBackground()
             }
         }
     }
@@ -333,6 +339,8 @@ struct TVMediaThumbnail: View {
 struct TVMediaGrid: View {
     let items: [MediaItem]
     var onReachEnd: ((MediaItem) -> Void)?
+    /// Bound to the first card, for a screen that moves focus onto it after loading.
+    var firstFocus: FocusState<Bool>.Binding?
     let onSelect: (MediaItem, [MediaItem]) -> Void
 
     /// Always four across. Spacing leaves room for the focused card's lift
@@ -344,9 +352,19 @@ struct TVMediaGrid: View {
             ForEach(items) { item in
                 TVMediaCard(item: item) { onSelect(item, items) }
                     .onAppear { onReachEnd?(item) }
+                    .modifier(TVFirstFocus(binding: item.id == items.first?.id ? firstFocus : nil))
             }
         }
         .focusSection()
+    }
+}
+
+/// `.focused(binding)` when there is a binding, nothing otherwise.
+struct TVFirstFocus: ViewModifier {
+    let binding: FocusState<Bool>.Binding?
+
+    func body(content: Content) -> some View {
+        if let binding { content.focused(binding) } else { content }
     }
 }
 

@@ -17,7 +17,7 @@ final class ScreenTourTests: XCTestCase {
     private func launch(tab: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["NYX_UI_TAB"] = tab
-        app.launchEnvironment["NYX_UI_TOKEN"] = ProcessInfo.processInfo.environment["NYX_UI_TOKEN"] ?? ""
+        app.launchEnvironment["NYX_UI_TOKEN"] = TestAccount.token()
         app.launch()
         sleep(14)
         return app
@@ -73,5 +73,67 @@ final class ScreenTourTests: XCTestCase {
         down(4)
         shot("13 channel lower")
         app3.terminate()
+    }
+
+    private func press(_ b: XCUIRemote.Button, _ times: Int = 1) {
+        for _ in 0..<times {
+            remote.press(b)
+            usleep(700_000)
+        }
+        sleep(2)
+    }
+
+    /// The Prism revamp's moving parts (2026-12-21): the marquee turning on
+    /// its own and under focus, the creator rings, the Top 10 tiles, the
+    /// channel guide and Me's section switch.
+    func testPrismDetails() {
+        let home = launch(tab: "home")
+        sleep(10)
+        shot("20 home marquee turned by itself")
+        press(.down)
+        shot("20 home marquee focused")
+        press(.right)
+        shot("20 home marquee next panel")
+        press(.down, 3)
+        shot("20 home creators")
+        press(.right)
+        shot("20 home creator card")
+        home.terminate()
+
+        let trending = launch(tab: "trending")
+        // tab bar -> section chips -> window pills -> Watch -> the top 10
+        press(.down, 4)
+        shot("21 trending top 10")
+        press(.right, 3)
+        shot("21 trending tile 4 in the spotlight")
+        // through the climbing grid to the creators at the bottom (extra presses stop on the last row)
+        press(.down, 16)
+        shot("21 trending creators")
+        trending.terminate()
+
+        let channels = launch(tab: "channels")
+        press(.down, 3)
+        shot("22 channels guide")
+        press(.down, 2)
+        shot("22 channels guide further down")
+        channels.terminate()
+
+        let account = launch(tab: "account")
+        // down lands on the section switch (About sits under Sign Out); only left/right/select
+        // on the switch from here, so the tour can never reach Sign Out.
+        press(.down, 2)
+        press(.left, 3)
+        shot("23 me switch")
+        press(.right)
+        press(.select)
+        shot("23 me playback")
+        press(.right)
+        press(.select)
+        shot("23 me about")
+        press(.left)
+        press(.select)
+        press(.down, 3)
+        shot("23 me playback lower")
+        account.terminate()
     }
 }

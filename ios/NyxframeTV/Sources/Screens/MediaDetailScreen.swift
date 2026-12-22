@@ -46,6 +46,13 @@ private struct MediaDetailContent: View {
     @State private var partyError: String?
     @State private var phoneNote: String?
     @State private var showAllYouTube = false
+    /// Where focus goes once the post is in: while it loads nothing on the page can take
+    /// focus, so tvOS puts it in the tab bar, and Back from there left the app.
+    private enum Spot: Hashable { case stage, like }
+    @FocusState private var spot: Spot?
+    /// Only the first load places focus: `.task` runs again on every return to this screen
+    /// (Back from the creator's profile), where focus should stay on what was left.
+    @State private var placedFocus = false
 
     private static let reactions = ["👍", "❤️", "😂", "😮", "😢", "🔥"]
 
@@ -73,8 +80,16 @@ private struct MediaDetailContent: View {
         .tvScreenBackground()
         .task {
             await viewModel.load()
-            // Resume point, qualities and chapters ready before Play.
-            if let media = viewModel.media { await TVPlaybackPlans.shared.prefetch(media) }
+            if let media = viewModel.media {
+                // Let the page draw, then bring focus down from the tab bar onto the post.
+                if !placedFocus {
+                    placedFocus = true
+                    try? await Task.sleep(for: .milliseconds(150))
+                    spot = media.locked == true ? .like : .stage
+                }
+                // Resume point, qualities and chapters ready before Play.
+                await TVPlaybackPlans.shared.prefetch(media)
+            }
         }
         .fullScreenCover(isPresented: $playingVideo) {
             if let media = viewModel.media { TVVideoPlayerScreen(media: media, siblings: siblings) }
@@ -193,6 +208,7 @@ private struct MediaDetailContent: View {
             }
             .buttonStyle(TVPrismCardStyle())
             .accessibilityLabel(media.isVideo ? "Play video" : "View full screen")
+            .focused($spot, equals: .stage)
         }
     }
 
@@ -225,6 +241,7 @@ private struct MediaDetailContent: View {
                         Label(media.likedByMe == true ? "Liked" : "Like", systemImage: media.likedByMe == true ? "heart.fill" : "heart")
                     }
                     .disabled(viewModel.isTogglingLike)
+                    .focused($spot, equals: .like)
                     Button {
                         Task { await viewModel.toggleBookmark() }
                     } label: {

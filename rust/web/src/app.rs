@@ -132,21 +132,8 @@ fn note_text(n: &Value) -> (String, String) {
         let href = if id(n, "media_id") > 0 { format!("/media/{}", id(n, "media_id")) } else { "/upload/playlists".into() };
         return (n["preview"].as_str().filter(|p| !p.is_empty()).unwrap_or("Your playlist import has news.").to_string(), href);
     }
-    let who = n["actor_display_name"].as_str().filter(|x| !x.is_empty()).or(n["actor_username"].as_str()).unwrap_or("Someone");
-    let what = match kind {
-        "like" => "liked your post",
-        "comment" => "commented on your post",
-        "reply" => "replied to your comment",
-        "follow" => "started following you",
-        "friend_request" => "sent you a friend request",
-        "friend_accept" => "accepted your friend request",
-        "message" => "sent you a message",
-        "mention" => "mentioned you",
-        "upload" => "posted something new",
-        "saved_search" => "matched one of your saved searches",
-        "reaction" => "reacted to your post",
-        _ => "sent you an update",
-    };
+    let who = n["actor_display_name"].as_str().filter(|x| !x.is_empty()).or(n["actor_username"].as_str());
+    let (_, text) = nyxframe_forms::notice::notice(&kind, who, n["media_title"].as_str(), n["preview"].as_str());
     let href = if id(n, "media_id") > 0 {
         format!("/media/{}", id(n, "media_id"))
     } else if kind == "message" {
@@ -158,7 +145,7 @@ fn note_text(n: &Value) -> (String, String) {
     } else {
         "/notifications".into()
     };
-    (format!("{who} {what}"), href)
+    (text, href)
 }
 
 thread_local! {

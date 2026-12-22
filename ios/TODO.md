@@ -1,5 +1,11 @@
 # Nyxframe iOS / tvOS — to do
 
+## 2026-12-22 — iPhone simulators missing + release runner
+
+- [ ] **iPhone app has no screenshot or interaction simulator on GitHub.** Build both (like the Apple TV `tvos-ui-check.yml`: a screenshot tour + an `InteractionSweepTests` sweep that presses every button, row, scroll and Back, signed in as the test account). Owner decision (2026-12-22): this release (the Apple TV revamp + 5 small iPhone fixes) went out without them; every later iPhone change waits for them.
+- [x] `release-ios.yml` takes an optional `runner` input (Auto release passes it through with `-f runner=…`). Use `macos-15-intel` when the Apple-silicon pools report "capacity constraints". Empty keeps the old attempt-based choice (macos-latest → macos-15 → macos-15-intel).
+- Release gate: Auto release is dispatch-only, so nothing releases unless someone starts it after the review.
+
 ## 2026-12-18 — account sync (section 4)
 - [x] `Services/SyncService.swift` (shared): forwards core sync events (`.nyxSyncChanged`), handoff, remote sign-out;
       widgets reload on progress/queue; iPhone offline list synced with the account.
@@ -286,5 +292,37 @@ Swift stays the view layer; the work is in the Rust core.
       a shot yet (add one to ScreenTourTests).
 - [x] "More like this" crash: not reproduced in the simulator on 1.62.5 or Prism (deep link, twice in a row, and from
       Home). If it happens again on the real Apple TV, the MetricKit upload below is what will catch it.
+- [~] Prism refine (branch `prism-refine`, not on main, no release yet): Trending as a chart (spotlight + top 10 rail with
+      rank numerals + climbing grid + top creators from `chart_creators`), Channels as a TV guide (`channel_guide`:
+      list on the left, preview + "Coming up" on the right, TVLiveBar), Me with a stats card and a Soundtrack/Playback/
+      About switch, Home marquee auto-turn + dash indicator + on-air progress. Quality menus come from `quality_choices`.
+      Screenshots via `gh workflow run tvos-ui-check.yml --ref prism-refine -f only=NyxframeTVUITests/ScreenTourTests`.
+      Merge to main only after the owner approves the shots.
+- [x] Review gate (owner's rule, 2026-12-21): auto-release.yml is dispatch-only (no more release after every green
+      build on main); build-tvos runs on main or by hand only. Release only after the interaction sweep and the
+      screenshot tour ran on the change and were reviewed, and the findings were fixed.
+- [~] Interaction sweep (`NyxframeTVUITests/InteractionSweepTests.swift`, job `sweep` of tvos-ui-check, dispatch with
+      `-f sweep=true`): every row/card/button on every screen + Back; findings (crash, error, back, focus, noop,
+      overlap, tabbar, toggle) in "<screen> sweep.json" per group artifact. Every interaction is pressed as the admin
+      test account (nyxpreview, signed in fresh per class from secrets NYX_TEST_USER/NYX_TEST_PASSWORD via
+      `TestAccount.swift`): toggles pressed back, every menu/dialog item pressed, account reset (blocks, follows,
+      likes) before/after each test, sign out last (`testZzSignOutLast`).
+      Runner: macos-latest, then macos-15, then macos-15-intel on re-runs, or `-f runner=macos-15-intel` when
+      GitHub's Apple-silicon pool is out of capacity (jobs get dropped after ~15 min "not acquired"). The UI checks
+      build only the simulator slice for the runner's CPU (`SIM_ONLY=1 SIM_ARCHS=x86_64|arm64` in build-core.sh)
+      and, on Intel, drop the appletvsimulator EXCLUDED_ARCHS line from project.yml before xcodegen (a command-line
+      `EXCLUDED_ARCHS=` doesn't reach `-showdestinations`; release cores stay arm64 only). `-f probe=true` checks a
+      runner's simulators in ~5 min (`ios/scripts/tvos-sim.sh`).
 - [ ] Prism follow-ups: player transport bar and the Watch Party overlay still use the older look.
+- [x] Sweep must not run site-wide radio controls (2026-12-21): once owner rights reached the TV, the sweep's
+      presses of Skip for Everyone, the station cards and recently played (play now for everyone) hit the live radio
+      (audit log: 05:51 and 21:23 UTC) and left the station pinned to Night; restored to the owner's "auto". These
+      controls carry `nyx.broadcast.*` identifiers and the sweep lists them ("not pressed: changes the radio for every
+      listener") instead of pressing them.
+- [x] Owner decision (2026-12-21): the radio needs no testing. No test-only channel; the sweep keeps listing the broadcast controls without pressing them.
+- [ ] Sweep: a press that opens a page on a slow runner can be read as an in-place toggle (the focused label turns into the post's "Play video" before the rest of the screen changes), and the "switch back" press then plays the video. Only call it a toggle when the rest of the screen stayed the same (labels mostly unchanged after a short settle). Seen on Home 2026-12-22, run 50942931746.
+- [x] Sweep findings fixed 2026-12-21: comment shower flight split out of the ForEach (Intel CI type-checker
+      timeout at TVVideoPlayer.swift:532); radio owner controls (`music.accountChanged()` on user change, core/server
+      fix in rust/TODO.md); notification lines from the core (`notificationText`). Harness: Inbox walks each segment
+      (`testInboxNotifications/Messages/Requests`), unresponsive cards reported once per layout (`noopRows`).
 

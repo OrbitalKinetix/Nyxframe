@@ -6,6 +6,25 @@ name: tvOS UI check
 # crash report, and prints the crashed thread in the log.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Run only these tests (xcodebuild -only-testing), e.g. NyxframeTVUITests/ScreenTourTests; empty = all'
+        required: false
+        default: ''
+      sweep:
+        description: 'Run the interaction sweep (every button, row and Back on every screen) instead'
+        type: boolean
+        required: false
+        default: false
+      probe:
+        description: 'Only look for a usable tvOS simulator on the runner and log what it has (no build, no tests)'
+        type: boolean
+        required: false
+        default: false
+      runner:
+        description: 'macOS runner (empty = macos-latest, then macos-15, then macos-15-intel on re-runs); e.g. macos-15-intel when Apple silicon is out of capacity (the core is then built for the x86_64 simulator)'
+        required: false
+        default: ''
   push:
     branches: [ main ]
     paths:
@@ -16,7 +35,8 @@ on:
 
 jobs:
   ui:
-    runs-on: ${{ fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
+    if: github.event.inputs.sweep != 'true' && github.event.inputs.probe != 'true'
+    runs-on: ${{ github.event.inputs.runner != '' && github.event.inputs.runner || fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -26,24 +46,49 @@ jobs:
         run: |
           XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
           sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      # XcodeGen's release build (universal): Homebrew has no Intel bottle and compiled it for ~10 min there.
       - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Cache cargo
-        uses: actions/cache@v4
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-core-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-core-${{ runner.os }}-
+          key: rust-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-core-${{ runner.os }}-${{ runner.arch }}-
       - name: Build Rust core
         env:
           PLATFORMS: "tvos"
+          # Only the simulator slice, for this runner's CPU (x86_64 on Intel runners,
+          # used when Apple-silicon capacity is short).
+          SIM_ONLY: "1"
+          SIM_ARCHS: ${{ runner.arch == 'X64' && 'x86_64' || 'arm64' }}
         run: ios/scripts/build-core.sh
+      # Saved straight after the build, so a failing test run still leaves the next one a warm cache.
+      - name: Save cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
       - name: Generate Xcode project
         working-directory: ios
-        run: xcodegen generate
+        # Simulators on an Intel Mac only run x86_64, which the project leaves out (release
+        # cores are arm64 only); the core above was built for x86_64 here, so let it in.
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then sed -i '' '/EXCLUDED_ARCHS\[sdk=appletvsimulator\*\]/d' project.yml; fi
+          xcodegen generate
       - name: Run the remote checks in the simulator
         id: test
         working-directory: ios
@@ -51,14 +96,40 @@ jobs:
         env:
           # A preview-account session so the tour sees signed-in screens.
           TEST_RUNNER_NYX_UI_TOKEN: ${{ secrets.NYX_TV_UI_TOKEN }}
+          # The admin test account, signed in fresh by the tests (TestAccount.swift); the
+          # stored session above is only the fallback.
+          TEST_RUNNER_NYX_TEST_USER: ${{ secrets.NYX_TEST_USER }}
+          TEST_RUNNER_NYX_TEST_PASSWORD: ${{ secrets.NYX_TEST_PASSWORD }}
+          ONLY: ${{ github.event.inputs.only }}
         run: |
           set -o pipefail
-          SIM=$(xcrun simctl list devices available | grep -oE 'Apple TV( 4K)?( \([^)]*\))?' | head -1)
-          echo "Simulator: $SIM"
+          # The interaction sweep is long: it runs as the sweep job (dispatch with sweep=true).
+          SEL="${ONLY:+-only-testing:$ONLY}"
+          [ -n "$SEL" ] || SEL="-skip-testing:NyxframeTVUITests/SweepMainTests -skip-testing:NyxframeTVUITests/SweepExploreTests -skip-testing:NyxframeTVUITests/SweepYouTests -skip-testing:NyxframeTVUITests/SweepDetailTests"
+          # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
+          SIM=$(bash scripts/tvos-sim.sh)
           rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
-          xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
-            -destination "platform=tvOS Simulator,name=$SIM" -resultBundlePath /tmp/tvui.xcresult \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          run_tests() {
+            xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
+              -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
+              $SEL CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          }
+          # Booted and settled before xcodebuild; when the simulator still doesn't launch the
+          # test runner (an Intel runner problem: "xctrunner is unknown to FrontBoard"), restart it
+          # and run once more, so one bad boot doesn't cost the whole job.
+          xcrun simctl boot "$SIM" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+          st=0; run_tests || st=$?
+          if grep -q "failed to launch com.imagegallery.tvos.uitests.xctrunner" /tmp/tvui.log && ! grep -q "Test Case '.*' started" /tmp/tvui.log; then
+            echo "::warning::The simulator didn't launch the test runner; restarting it and running the tests once more"
+            cp /tmp/tvui.log /tmp/tvui-first-try.log
+            xcrun simctl shutdown "$SIM" 2>/dev/null || true
+            xcrun simctl boot "$SIM" 2>/dev/null || true
+            xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+            rm -rf /tmp/tvui.xcresult
+            st=0; run_tests || st=$?
+          fi
+          exit $st
       - name: Crash reports
         if: always()
         run: |
@@ -94,6 +165,8 @@ jobs:
         run: |
           mkdir -p /tmp/shots
           xcrun xcresulttool export attachments --path /tmp/tvui.xcresult --output-path /tmp/shots 2>/dev/null || true
+          # Xcode's automatic screen recordings run to gigabytes; the screenshots say enough.
+          find /tmp/shots -name '*.mp4' -delete
           ls /tmp/shots | head -40
       - uses: actions/upload-artifact@v4
         if: always()
@@ -109,3 +182,188 @@ jobs:
         run: |
           grep -E "error:" /tmp/tvui.log | head -50 || true
           if [ "${{ steps.test.outcome }}" != "success" ]; then echo "The remote checks failed (see the crash report above)."; exit 1; fi
+
+  # The interaction sweep (ios/NyxframeTVUITests/InteractionSweepTests.swift): presses through
+  # every screen, four groups side by side. Only when dispatched with sweep=true; findings and
+  # screenshots in the "tvos-ui-sweep-<group>" artifacts ("<screen> sweep.json").
+  sweep:
+    if: github.event.inputs.sweep == 'true' && github.event.inputs.probe != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [ SweepMainTests, SweepExploreTests, SweepYouTests, SweepDetailTests ]
+    runs-on: ${{ github.event.inputs.runner != '' && github.event.inputs.runner || fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Continue building after errors
+        run: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
+          sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      # XcodeGen's release build (universal): Homebrew has no Intel bottle and compiled it for ~10 min there.
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-core-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build Rust core
+        env:
+          PLATFORMS: "tvos"
+          # Only the simulator slice, for this runner's CPU (x86_64 on Intel runners,
+          # used when Apple-silicon capacity is short).
+          SIM_ONLY: "1"
+          SIM_ARCHS: ${{ runner.arch == 'X64' && 'x86_64' || 'arm64' }}
+        run: ios/scripts/build-core.sh
+      # Saved straight after the build, so a failing test run still leaves the next one a warm cache.
+      - name: Save cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Generate Xcode project
+        working-directory: ios
+        # Simulators on an Intel Mac only run x86_64, which the project leaves out (release
+        # cores are arm64 only); the core above was built for x86_64 here, so let it in.
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then sed -i '' '/EXCLUDED_ARCHS\[sdk=appletvsimulator\*\]/d' project.yml; fi
+          xcodegen generate
+      - name: Run the remote checks in the simulator
+        id: test
+        working-directory: ios
+        continue-on-error: true
+        env:
+          # A preview-account session so the tour sees signed-in screens.
+          TEST_RUNNER_NYX_UI_TOKEN: ${{ secrets.NYX_TV_UI_TOKEN }}
+          # The admin test account, signed in fresh by the tests (TestAccount.swift); the
+          # stored session above is only the fallback.
+          TEST_RUNNER_NYX_TEST_USER: ${{ secrets.NYX_TEST_USER }}
+          TEST_RUNNER_NYX_TEST_PASSWORD: ${{ secrets.NYX_TEST_PASSWORD }}
+          ONLY: NyxframeTVUITests/${{ matrix.group }}
+        run: |
+          set -o pipefail
+          # A tvOS simulator this Xcode can run (scripts/tvos-sim.sh logs what the machine has).
+          SIM=$(bash scripts/tvos-sim.sh)
+          rm -rf ~/Library/Logs/DiagnosticReports/Nyxframe* /tmp/tvui.xcresult
+          run_tests() {
+            xcodebuild test -project ImageGallery.xcodeproj -scheme NyxframeTV -configuration Debug \
+              -destination "platform=tvOS Simulator,id=$SIM" -resultBundlePath /tmp/tvui.xcresult \
+              -only-testing:$ONLY CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/tvui.log | grep -E "error:|Test Case|failed|passed|crash|BUILD" | head -200
+          }
+          # Booted and settled before xcodebuild; when the simulator still doesn't launch the
+          # test runner (an Intel runner problem: "xctrunner is unknown to FrontBoard"), restart it
+          # and run once more, so one bad boot doesn't cost the whole job.
+          xcrun simctl boot "$SIM" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+          st=0; run_tests || st=$?
+          if grep -q "failed to launch com.imagegallery.tvos.uitests.xctrunner" /tmp/tvui.log && ! grep -q "Test Case '.*' started" /tmp/tvui.log; then
+            echo "::warning::The simulator didn't launch the test runner; restarting it and running the tests once more"
+            cp /tmp/tvui.log /tmp/tvui-first-try.log
+            xcrun simctl shutdown "$SIM" 2>/dev/null || true
+            xcrun simctl boot "$SIM" 2>/dev/null || true
+            xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+            rm -rf /tmp/tvui.xcresult
+            st=0; run_tests || st=$?
+          fi
+          exit $st
+      - name: Crash reports
+        if: always()
+        run: |
+          mkdir -p /tmp/crashes
+          find ~/Library/Logs/DiagnosticReports -name 'Nyxframe*' -newer /tmp/tvui.log -exec cp {} /tmp/crashes/ \; 2>/dev/null || true
+          ls -la /tmp/crashes
+          for f in /tmp/crashes/*; do
+            [ -f "$f" ] || continue
+            echo "=== $f"
+            # .ips: a JSON header line, then the report; print what crashed and the crashed thread's frames.
+            python3 - "$f" <<'PY'
+          import json, sys
+          raw = open(sys.argv[1]).read()
+          head, _, body = raw.partition("\n")
+          try:
+              r = json.loads(body)
+          except Exception:
+              print(raw[:6000]); sys.exit()
+          ex = r.get("exception", {}); print("exception:", ex.get("type"), ex.get("signal"), ex.get("subtype", ""))
+          print("termination:", r.get("termination", {}).get("indicator", ""))
+          for k in ("asi", "lastExceptionBacktrace"):
+              if k in r: print(k, json.dumps(r[k])[:3000])
+          imgs = r.get("usedImages", [])
+          for t in r.get("threads", []):
+              if t.get("triggered"):
+                  for fr in t.get("frames", [])[:60]:
+                      img = imgs[fr.get("imageIndex", 0)].get("name", "?") if imgs else "?"
+                      print(f"  {img}  {fr.get('symbol', '')}  +{fr.get('symbolLocation', '')}  {fr.get('sourceFile', '')}:{fr.get('sourceLine', '')}")
+          PY
+          done
+      - name: Screenshots from the result bundle
+        if: always()
+        run: |
+          mkdir -p /tmp/shots
+          xcrun xcresulttool export attachments --path /tmp/tvui.xcresult --output-path /tmp/shots 2>/dev/null || true
+          # Xcode's automatic screen recordings run to gigabytes; the screenshots say enough.
+          find /tmp/shots -name '*.mp4' -delete
+          ls /tmp/shots | head -40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tvos-ui-sweep-${{ matrix.group }}
+          path: |
+            /tmp/crashes
+            /tmp/shots
+            /tmp/tvui.log
+          retention-days: 14
+      - name: Result
+        if: always()
+        run: |
+          grep -E "error:" /tmp/tvui.log | head -50 || true
+          if [ "${{ steps.test.outcome }}" != "success" ]; then echo "The sweep found crashes, error screens or a lost Back (see the log and the artifact)."; exit 1; fi
+
+  # Simulator probe (dispatch with probe=true): checks that the runner has a tvOS simulator this
+  # Xcode will run, in a few minutes and without building the Rust core.
+  probe:
+    if: github.event.inputs.probe == 'true'
+    runs-on: ${{ github.event.inputs.runner != '' && github.event.inputs.runner || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls /Applications | grep '^Xcode' | sort -rV | head -1)
+          sudo xcode-select -s "/Applications/$XCODE/Contents/Developer"
+      # XcodeGen's release build (universal): Homebrew has no Intel bottle and compiled it for ~10 min there.
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+      - name: Generate Xcode project
+        working-directory: ios
+        # Listing destinations compiles nothing, so empty stand-ins for the Rust core will do.
+        # On Intel, x86_64 simulator builds are let in as in the jobs above.
+        run: |
+          mkdir -p RustCore/NyxframeCore.xcframework
+          touch RustCore/NyxframeCore.swift
+          if [ "$(uname -m)" = x86_64 ]; then sed -i '' '/EXCLUDED_ARCHS\[sdk=appletvsimulator\*\]/d' project.yml; fi
+          xcodegen generate
+      - name: Find a tvOS simulator
+        working-directory: ios
+        run: bash scripts/tvos-sim.sh
