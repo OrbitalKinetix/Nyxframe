@@ -1,5 +1,28 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-22 — Storage: unplayed 360p copies dropped, squeeze moved to x264 (owner chose "CPU H.264")
+- [x] 336 never-played 360p renditions (no `.last_watched`; 27 GB, both drives) deleted and added to
+      `_hls_cache/.evicted` (read at start, so the server was restarted right after) so the warmer doesn't remake
+      them; a viewer pressing play still makes one. Fast SSD 36 -> 63 GB free.
+- [x] Found: 805 squeeze rows "failed" (757 "original not found", 271 GB) all from 2026-12-12 07:23-07:33 (drive
+      not mounted then); every file exists now, they were just never retried. Only 45 videos were ever squeezed.
+- [x] Measured on real 1080p60 imports (this box: Ryzen 3 7320U 4C/8T, Radeon 610M, Mesa 26.3.1, FFmpeg 9.1):
+      hevc_vaapi still codes 1088 lines and a corrupt green picture (crop_bottom bsf doesn't help); h264_vaapi at
+      55-65% of the bits = SSIM 0.94-0.97; x264 slow CRF 24-25 = SSIM 0.986-0.99 at 68-98% of the source
+      depending on the scene, 0.3-0.8x playback speed, ~530 MB RSS; x265 fast 44% / 0.984 but 0.24x and HEVC
+      (Firefox/Chrome on Linux); SVT-AV1 p10 93% (and no AV1 on Apple TV).
+- [x] `squeeze.rs`: x264 `-preset slow -crf 25`, VBV capped at the source's video bitrate, CPU decode,
+      SCHED_IDLE + idle I/O + oom_score_adj 1000, no GPU slot held and no waiting for one (SSIM check still GPU). One-minute sample
+      (3 x 20 s) first: a video whose sample isn't <= 85% is recorded "lean" without a full encode. A finished
+      copy waits (up to 6 h) while the video is in use (`.last_watched` or a view in 3 h). `media_squeeze.encoder`
+      ('x264'); GPU-squeezed videos aren't encoded twice, GPU kept/lean/failed ones get another go, failures
+      retry after 7 days. New imports first (the warmer waits for them), then biggest. Env: `GALLERY_SQUEEZE_CRF`,
+      `_PRESET`, `_THREADS` (4). Direct uploads still untouched (owner: leave them).
+- [x] Found while checking the first encode: musl's `sched_setscheduler()` is a stub (ENOSYS), so `ytdlp::light`
+      Background (yt-dlp imports, comments, and now the squeeze) never got SCHED_IDLE in the Alpine image.
+      Now nice 19 + the raw `SYS_sched_setscheduler` call. The ytdlp test passes on glibc only, so it didn't catch it.
+- [ ] Watch the first results (saved GB, kept/lean share) and tune CRF if most come back "lean".
+
 ## 2026-12-22 — "Nyx Origin" in every quality menu (owner: "the quality list still says 1080P")
 - [x] Checked first: no 1080p/1440p/480p renditions are left on disk (`_hls_cache` on both drives: 720p, 720p-hevc,
       360p, 144p, original only). The "1080p" in the menus was the untouched original, named by its size in the master.
@@ -217,7 +240,7 @@ MODDED WARFARE (deleted), and background music as ONE site-wide broadcast.
       kept only when ≤85% of the size and SSIM ≥ 0.975 over three 6 s windows (GPU-decoded, matched by time:
       frame numbers differ between the files). Results in table `media_squeeze` (created by the job). Sample
       2026-12-08: 262 MB → 176 MB (−33%), SSIM 0.985. Direct uploads untouched. `GALLERY_SQUEEZE=0` off,
-      `GALLERY_SQUEEZE_RATIO`, `GALLERY_SQUEEZE_MIN_SSIM`.
+      `GALLERY_SQUEEZE_RATIO`, `GALLERY_SQUEEZE_MIN_SSIM`. (Replaced by x264 on 2026-12-22, see that section.)
 - [x] Warmer: a video with no views gets only 480p ahead of time (all rungs of a new 10-min 1080p import were
       ~340 MB, twice the squeezed original); imports wait for their squeeze before any warming. Squeeze skips
       videos with a viewer request (`.last_watched`) or a view in the last 3 h.
