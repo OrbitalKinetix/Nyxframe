@@ -28,6 +28,11 @@
       viewers loop before the swap is gone (nobody can be playing it). Page config, embed and media JSON carry
       `reencoding: true`; the web player shows the message at once, on a 423 from its own fetches, and after a media
       error when the master answers 423 (Safari's own HLS, the stored file).
+- [x] Found while checking it: `server/static/web/*.wasm` (committed, embedded by the server) had not been rebuilt
+      since 2026-12-20, and the Docker image only compiles the server. So this morning's Nyx Origin website part
+      (saved-quality migration, height cap from RESOLUTION, master `v=5`) was not live until now. Any change under
+      `rust/web` or `rust/player` needs `sh web/build.sh` in `nyx-wasm-builder` (Dockerfile.builder) and the
+      four files committed BEFORE the image is built.
 - [ ] Apps: show `REENCODING_MSG` (media JSON `reencoding`, or a 423 from the probe in `VideoPlayerController`
       and the core's plan fetch). Until then AVPlayer shows its generic "can't play" error. Next app release, review gate.
 - [ ] Watch the first results (saved GB, kept/lean share) and tune CRF if most come back "lean".
