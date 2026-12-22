@@ -1,5 +1,18 @@
 # Nyxframe Rust workspace — to do
 
+## 2026-12-22 — "Nyx Origin" in every quality menu (owner: "the quality list still says 1080P")
+- [x] Checked first: no 1080p/1440p/480p renditions are left on disk (`_hls_cache` on both drives: 720p, 720p-hevc,
+      360p, 144p, original only). The "1080p" in the menus was the untouched original, named by its size in the master.
+- [x] Server master names the top rung `nyxframe_player::m3u8::ORIGIN_NAME` ("Nyx Origin"); its size stays in
+      RESOLUTION=. `video::source_label`/`LABELS` removed (unused).
+- [x] Shared parser: `Variant.height` from RESOLUTION (short side); `current_quality_name` maps old saved names
+      (1080p/1440p/original/high/direct -> Nyx Origin, 480p -> 360p).
+- [x] Website: height cap reads `Variant.height` (Nyx Origin still fits a big player), saved choice migrated on load,
+      telemetry still sends the key "original", master `v=5` (and the prefetch link) skips masters cached under the old name.
+- [x] Core (next app release): the "original" key is always shown as Nyx Origin, even from a cached old master.
+      Installed apps already show it from the server's master (their menus show the server's names; public masters
+      are cached up to an hour).
+
 ## 2026-12-21 — fixes found by the tvOS interaction sweep (released in 1.62.7; server deployed 2026-12-22 08:45 UTC on the Gentoo PC, `nyxframe` only, rollback image `web-stack-nyxframe:pre-20261222`)
 - [x] Radio owner rights: `/listen` (the heartbeat while music plays) never sent `can_control`, and the core and the
       website read a missing field as false, so the owner's station picker and Skip for Everyone vanished every 30 s.

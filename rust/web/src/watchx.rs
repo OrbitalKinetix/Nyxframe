@@ -402,7 +402,7 @@ fn tick(s: &Rc<State>) {
             if let Some(head) = doc().head() {
                 let l = make("link", "");
                 let _ = l.set_attribute("rel", "prefetch");
-                let _ = l.set_attribute("href", &format!("/api/media/{id}/hls/master.m3u8?v=4"));
+                let _ = l.set_attribute("href", &format!("/api/media/{id}/hls/master.m3u8?v=5"));
                 let _ = head.append_child(&l);
             }
         }
@@ -976,6 +976,10 @@ mod tests {
     fn saver_picks_480_or_below() {
         let names: Vec<String> = ["1080p (original)", "720p", "480p", "360p"].iter().map(|s| s.to_string()).collect();
         assert_eq!(saver_quality(&names).as_deref(), Some("480p"));
+        // Nyx Origin has no size in its name: never picked by a cap.
+        let names: Vec<String> = ["Nyx Origin", "720p", "360p", "144p"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(saver_quality(&names).as_deref(), Some("360p"));
+        assert_eq!(cap_quality(&names, 720).as_deref(), Some("720p"));
         let names: Vec<String> = ["1080p", "720p"].iter().map(|s| s.to_string()).collect();
         assert_eq!(saver_quality(&names), None);
     }

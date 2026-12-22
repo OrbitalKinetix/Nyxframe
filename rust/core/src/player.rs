@@ -216,6 +216,14 @@ fn quality_key(uri: &str) -> String {
     parts.next().unwrap_or("").to_string()
 }
 
+/// A master line as a menu entry: the original is always Nyx Origin, even
+/// from a master cached while it was still named by its size ("1080p").
+fn quality_of(v: &m3u8::Variant) -> PlaybackQuality {
+    let key = quality_key(&v.uri);
+    let name = if key == "original" { m3u8::ORIGIN_NAME.to_string() } else { v.name.clone() };
+    PlaybackQuality { name, key }
+}
+
 /// Where a video starts and what it offers.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct PlaybackPlan {
@@ -324,7 +332,7 @@ impl NyxCore {
             let extras: serde_json::Value = i.exchange_json("GET", &format!("/api/media/{media_id}/playback-extras"), &q, None).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             PlaybackPlan {
                 start_at: policy::resume_position(saved, duration),
-                qualities: m3u8::parse_master(&master).into_iter().map(|v| PlaybackQuality { key: quality_key(&v.uri), name: v.name }).filter(|q| !q.key.is_empty()).collect(),
+                qualities: m3u8::parse_master(&master).into_iter().map(|v| quality_of(&v)).filter(|q| !q.key.is_empty()).collect(),
                 has_captions: extras["captions"]["status"].as_str() == Some("ready"),
                 chapters: extras["chapters"]
                     .as_array()
@@ -366,6 +374,14 @@ impl NyxCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_is_always_nyx_origin() {
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,NAME=\"1080p\"\n/api/media/7/hls/original/playlist.m3u8?pv=2\n#EXT-X-STREAM-INF:BANDWIDTH=900000,NAME=\"360p\"\n/api/media/7/hls/360p/playlist.m3u8?pv=2\n";
+        let q: Vec<PlaybackQuality> = m3u8::parse_master(master).iter().map(quality_of).collect();
+        assert_eq!(q[0], PlaybackQuality { name: "Nyx Origin".into(), key: "original".into() });
+        assert_eq!(q[1], PlaybackQuality { name: "360p".into(), key: "360p".into() });
+    }
 
     #[test]
     fn keys_and_pieces() {

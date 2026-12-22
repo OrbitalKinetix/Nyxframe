@@ -2,12 +2,33 @@
 //! (the segment list). Media playlists of a rendition that is still
 //! encoding have no `#EXT-X-ENDLIST` yet and must be re-fetched.
 
+/// What every player calls the untouched original (the server's master
+/// names its top rung this, URL key "original"). It used to be named by its
+/// size ("1080p"), which read as a re-encoded 1080p copy.
+pub const ORIGIN_NAME: &str = "Nyx Origin";
+
+/// A quality saved before the Nyx Origin ladder (2026-12-20), as it is
+/// named now: the original's old names (its size, "original", "high", the
+/// old "direct" source file) are Nyx Origin, retired 480p is 360p. Names
+/// that still exist come back unchanged.
+pub fn current_quality_name(saved: &str) -> String {
+    let s = saved.trim();
+    match s.to_ascii_lowercase().as_str() {
+        "original" | "high" | "direct" | "1080p" | "1440p" | "2160p" | "4320p" => ORIGIN_NAME.to_string(),
+        "480p" | "low" => "360p".to_string(),
+        "medium" => "720p".to_string(),
+        _ => s.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variant {
-    /// "Original", "1080p", ... (from NAME=, else the resolution or index).
+    /// "Nyx Origin", "720p", ... (from NAME=, else the resolution or index).
     pub name: String,
     pub bandwidth: u64,
     pub uri: String,
+    /// Picture lines (the short side of RESOLUTION=), when given.
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,18 +93,22 @@ fn attributes(s: &str) -> Vec<(String, String)> {
 
 pub fn parse_master(text: &str) -> Vec<Variant> {
     let mut out = Vec::new();
-    let mut pending: Option<(String, u64)> = None;
+    let mut pending: Option<(String, u64, Option<u32>)> = None;
     for line in text.lines().map(str::trim) {
         if let Some(a) = line.strip_prefix("#EXT-X-STREAM-INF:") {
             let attrs = attributes(a);
             let get = |k: &str| attrs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
             let bandwidth = get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
             let name = get("NAME").or_else(|| get("RESOLUTION").map(|r| format!("{}p", r.rsplit('x').next().unwrap_or(&r)))).unwrap_or_default();
-            pending = Some((name, bandwidth));
+            let height = get("RESOLUTION").and_then(|r| {
+                let (w, h) = r.split_once('x')?;
+                Some(w.trim().parse::<u32>().ok()?.min(h.trim().parse().ok()?))
+            });
+            pending = Some((name, bandwidth, height));
         } else if !line.is_empty() && !line.starts_with('#') {
-            if let Some((name, bandwidth)) = pending.take() {
+            if let Some((name, bandwidth, height)) = pending.take() {
                 let name = if name.is_empty() { format!("Level {}", out.len() + 1) } else { name };
-                out.push(Variant { name, bandwidth, uri: line.to_string() });
+                out.push(Variant { name, bandwidth, uri: line.to_string(), height });
             }
         }
     }
@@ -176,6 +201,24 @@ pub fn resolve(base: &str, uri: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_heights_and_origin_name() {
+        let v = parse_master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,NAME=\"Nyx Origin\",RESOLUTION=1080x1920\n/api/media/1/hls/original/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000,NAME=\"360p\",RESOLUTION=640x360\n/api/media/1/hls/360p/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=200000,NAME=\"144p\"\n144p.m3u8\n");
+        assert_eq!(v.iter().map(|v| (v.name.as_str(), v.height)).collect::<Vec<_>>(), [(ORIGIN_NAME, Some(1080)), ("360p", Some(360)), ("144p", None)]);
+    }
+
+    #[test]
+    fn saved_names_move_to_the_ladder() {
+        for old in ["1080p", "1440p", "original", "High", "direct", "2160p"] {
+            assert_eq!(current_quality_name(old), ORIGIN_NAME, "{old}");
+        }
+        assert_eq!(current_quality_name("480p"), "360p");
+        assert_eq!(current_quality_name("medium"), "720p");
+        for kept in ["auto", "720p", "360p", "144p", ORIGIN_NAME] {
+            assert_eq!(current_quality_name(kept), kept);
+        }
+    }
 
     #[test]
     fn master_and_media() {

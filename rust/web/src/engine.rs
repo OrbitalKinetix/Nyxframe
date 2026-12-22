@@ -75,7 +75,7 @@ impl Engine {
     pub fn new(master_url: &str, master_text: &str) -> Engine {
         let mut variants = m3u8::parse_master(master_text);
         if variants.is_empty() {
-            variants.push(Variant { name: "Auto".into(), bandwidth: 0, uri: master_url.to_string() });
+            variants.push(Variant { name: "Auto".into(), bandwidth: 0, uri: master_url.to_string(), height: None });
         }
         let n = variants.len();
         let abr = Abr::new(variants.iter().map(|v| v.bandwidth).collect());
@@ -302,7 +302,8 @@ impl Engine {
         }
         let mut choice = self.abr.choose(ahead, self.start_guess);
         if let Some(cap) = self.height_cap {
-            let fits = |i: usize| variant_height(&self.variants[i].name).is_some_and(|h| h <= cap);
+            // Lines from RESOLUTION= (Nyx Origin has no size in its name), else the name.
+            let fits = |i: usize| self.variants[i].height.or_else(|| variant_height(&self.variants[i].name)).is_some_and(|h| h <= cap);
             if !fits(choice) {
                 let bw = self.variants[choice].bandwidth;
                 // The best rendition at or under the cap (never above what bandwidth allows).
@@ -337,6 +338,21 @@ mod tests {
         let Plan::Playlist { variant, .. } = e.plan(0.0, 0.0) else { panic!() };
         assert_eq!(variant, 0, "capped to 480p");
         assert_eq!(variant_height("Original"), None);
+    }
+
+    #[test]
+    fn height_cap_reads_nyx_origin_resolution() {
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,NAME=\"Nyx Origin\",RESOLUTION=1920x1080\noriginal/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,NAME=\"720p\",RESOLUTION=1280x720\n720p/playlist.m3u8\n";
+        let mut e = Engine::new("https://x/api/media/1/hls/master.m3u8", master);
+        e.set_start_estimate(50_000_000.0);
+        e.set_height_cap(Some(1500));
+        let Plan::Playlist { variant, .. } = e.plan(0.0, 0.0) else { panic!() };
+        assert_eq!(variant, 0, "a big player still gets the 1080-line original");
+        let mut e = Engine::new("https://x/api/media/1/hls/master.m3u8", master);
+        e.set_start_estimate(50_000_000.0);
+        e.set_height_cap(Some(800));
+        let Plan::Playlist { variant, .. } = e.plan(0.0, 0.0) else { panic!() };
+        assert_eq!(variant, 1, "a small one stops at 720p");
     }
     #[test]
     fn cmaf_plans_init_then_passes_segments_through() {
