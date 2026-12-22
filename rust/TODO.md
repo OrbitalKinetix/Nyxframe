@@ -12,6 +12,12 @@
 - [x] Core (next app release): the "original" key is always shown as Nyx Origin, even from a cached old master.
       Installed apps already show it from the server's master (their menus show the server's names; public masters
       are cached up to an hour).
+- [x] Deployed 2026-12-22 15:3x UTC (`nyxframe` only; rollback image `web-stack-nyxframe:pre-origin-20261222`).
+- [x] e2e (`rust/e2e`): the HLS check requires NAME="Nyx Origin" and no 1080p/1440p/480p; new browser check opens the
+      player's quality menu (NYX_E2E_MENU_SHOT=<png> saves a picture). The music check no longer expects Skip for a
+      guest (owner-only since 2026-12-08; it failed on every run). 23/23 on the public site. Ran in a throwaway
+      `rust:1-bookworm` + Debian chromium container (no Chromium on the PC).
+- [ ] e2e workflow stays skipped until the repo variable NYX_E2E_URL is set (owner's call).
 
 ## 2026-12-21 — fixes found by the tvOS interaction sweep (released in 1.62.7; server deployed 2026-12-22 08:45 UTC on the Gentoo PC, `nyxframe` only, rollback image `web-stack-nyxframe:pre-20261222`)
 - [x] Radio owner rights: `/listen` (the heartbeat while music plays) never sent `can_control`, and the core and the

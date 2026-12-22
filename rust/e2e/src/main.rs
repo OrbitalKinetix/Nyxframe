@@ -18,6 +18,7 @@
 //! #           NYX_E2E_VIDEO (a public video id), CHROME (browser binary),
 //! #           NYX_E2E_ONLY=http (skip the browser checks)
 //! #           NYX_E2E_SHOTS=<folder> (screenshots of each look instead of checks)
+//! #           NYX_E2E_MENU_SHOT=<file.png> (a picture of the player's open quality menu)
 //! ```
 
 mod shots;
@@ -100,6 +101,7 @@ async fn main() {
                 }
                 results.push(("browser: quick jump (Ctrl+K)", quick_jump(&browser, &ctx).await));
                 results.push(("browser: player plays", player(&browser, &ctx).await));
+                results.push(("browser: quality menu (Nyx Origin, no retired rungs)", quality_menu(&browser, &ctx).await));
                 results.push(("browser: embed player", embed(&browser, &ctx).await));
                 results.push(("browser: two-tab watch party", party(&browser, &ctx).await));
                 results.push(("browser: player mark (logo, top centre)", player_mark(&browser, &ctx).await));
@@ -234,6 +236,12 @@ async fn hls(ctx: &Ctx) -> Check {
     let chrome = r.text().await.map_err(|e| e.to_string())?;
     ensure(chrome.starts_with("#EXTM3U") && chrome.contains("#EXT-X-STREAM-INF"), "master has no variants")?;
     ensure(!chrome.contains("-hevc/"), "a non-Apple player got HEVC rungs")?;
+    // Nyx Origin ladder: the original is named Nyx Origin (not its size), and
+    // the retired rungs are never offered.
+    ensure(chrome.contains("NAME=\"Nyx Origin\""), "the original isn't named Nyx Origin")?;
+    for q in RETIRED {
+        ensure(!chrome.contains(&format!("NAME=\"{q}\"")), format!("the master offers retired {q}"))?;
+    }
     let a = get(ctx, &format!("/api/media/{id}/hls/master.m3u8"), &[("User-Agent", "AppleCoreMedia/1.0.0.21E236 (iPhone; U; CPU OS 17_4 like Mac OS X; en_us)")]).await?;
     let cc = header(&a, "cache-control");
     let apple = a.text().await.map_err(|e| e.to_string())?;
@@ -475,6 +483,38 @@ async fn quick_jump(browser: &Browser, ctx: &Ctx) -> Check {
     r
 }
 
+/// Rungs the Nyx Origin ladder retired (2026-12-20): never in a menu.
+const RETIRED: [&str; 3] = ["1080p", "1440p", "480p"];
+
+/// The website player's quality menu: Nyx Origin first after Auto, no
+/// retired rung. NYX_E2E_MENU_SHOT=<file> also saves a picture of it.
+async fn quality_menu(browser: &Browser, ctx: &Ctx) -> Check {
+    let Some(id) = ctx.video else { return Ok("skipped (no public video)".into()) };
+    let (page, errs) = tab(browser).await?;
+    open(&page, ctx, &format!("/media/{id}")).await?;
+    let r = async {
+        wait_for(&page, "!!document.documentElement.dataset.nyxBoot && !!document.querySelector('[data-a=settings]')", 20).await?;
+        eval::<bool>(&page, "(() => { const v = document.querySelector('video'); v.muted = true; v.play().catch(() => {}); return true })()").await?;
+        wait_for(&page, "(document.querySelector('video') || {}).currentTime > 0.5", 30).await?;
+        eval::<bool>(&page, "(document.querySelector('[data-a=settings]').click(), true)").await?;
+        wait_for(&page, "(() => { const m = document.querySelector('.nyxp-menu'); return !!m && !m.hidden && m.querySelectorAll('[data-q]').length > 1 })()", 15).await?;
+        let names: Vec<String> = eval(&page, "[...document.querySelectorAll('.nyxp-menu [data-q]')].map(b => b.textContent.trim())").await?;
+        if let Some(file) = env("NYX_E2E_MENU_SHOT") {
+            eval::<bool>(&page, "(document.querySelector('video').pause(), true)").await?;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let params = chromiumoxide::page::ScreenshotParams::builder().format(chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat::Png).build();
+            page.save_screenshot(params, &file).await.map_err(|e| format!("menu screenshot: {e}"))?;
+        }
+        ensure(names.get(1).map(String::as_str) == Some("Nyx Origin"), format!("menu {names:?}: Nyx Origin isn't right after Auto"))?;
+        ensure(!names.iter().any(|n| RETIRED.iter().any(|q| n.contains(q))), format!("menu {names:?} offers a retired rung"))?;
+        no_errors(&errs)?;
+        Ok(format!("video {id}: {}", names.join(" / ")))
+    }
+    .await;
+    let _ = page.close().await;
+    r
+}
+
 async fn player(browser: &Browser, ctx: &Ctx) -> Check {
     let Some(id) = ctx.video else { return Ok("skipped (no public video)".into()) };
     let (page, errs) = tab(browser).await?;
@@ -583,11 +623,18 @@ async fn music_soft_nav(browser: &Browser, ctx: &Ctx) -> Check {
         // Autoplay may still want a gesture.
         eval::<bool>(&page, "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true").await?;
         wait_for(&page, "!!document.querySelector('.nyx-music.playing')", 25).await?;
-        // The panel: open it and skip; the new track pops its card.
+        // The panel opens. Skip is "Skip for everyone", the site owner's alone
+        // (site radio, 2026-12-08): signed in as the owner, skip and the new
+        // track pops its card; anyone else must not get the button.
         eval::<bool>(&page, "document.querySelector('.nyx-music').click(), true").await?;
-        wait_for(&page, "document.querySelector('.nx-panel').classList.contains('open') && !!document.querySelector('.nx-panel [data-m=next]')", 5).await?;
-        eval::<bool>(&page, "document.querySelector('.nx-panel [data-m=next]').click(), true").await?;
-        wait_for(&page, "!!document.querySelector('.nx-pop[data-key=music]')", 15).await?;
+        wait_for(&page, "document.querySelector('.nx-panel').classList.contains('open')", 5).await?;
+        let owner = get(ctx, "/api/background-music/now", &[]).await?.json::<Value>().await.ok().and_then(|v| v["can_control"].as_bool()).unwrap_or(false);
+        let has_skip: bool = eval(&page, "!!document.querySelector('.nx-panel [data-m=next]')").await?;
+        ensure(has_skip == owner, if owner { "the owner has no Skip for everyone" } else { "a guest got Skip for everyone" })?;
+        if owner {
+            eval::<bool>(&page, "document.querySelector('.nx-panel [data-m=next]').click(), true").await?;
+            wait_for(&page, "!!document.querySelector('.nx-pop[data-key=music]')", 15).await?;
+        }
         eval::<bool>(&page, "(document.querySelector('.nyx-music').__keep = 42), true").await?;
         // A soft navigation via a real link click.
         eval::<bool>(&page, "(() => { const a = [...document.querySelectorAll('a[href=\"/browse\"]')][0]; a.click(); return true })()").await?;
