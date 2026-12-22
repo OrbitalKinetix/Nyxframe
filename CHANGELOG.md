@@ -213,7 +213,7 @@ back to the commit titles, so write them here.
 ### Fixed
 - [tvOS] The age note on Me reads as a sentence instead of showing a double dash.
 - [tvOS] Back from a profile opened from the Inbox (or anywhere a profile loads) goes back instead of closing the app.
-- [tvOS] Moving down onto Home's banner lands on the big panel instead of a thin side panel that could lose focus.
+- [tvOS] Home's banner: moving down onto it lands on the big panel, the panel you move to opens up, and the banner stops turning by itself while you're on it (before, a thin side panel could take focus and lose it).
 - [tvOS] Coming back from a video in Library keeps you on the card you left instead of jumping to the sidebar.
 - [tvOS] Picking a radio station shows it as on air straight away.
 - [tvOS] Back closes the video player; before, the video kept playing.

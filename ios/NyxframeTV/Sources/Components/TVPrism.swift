@@ -253,6 +253,17 @@ struct TVMarquee: View {
                     Button { onOpen(panel) } label: {
                         TVMarqueePanelView(panel: panel, open: i == selected)
                             .frame(width: i == selected ? wide : narrow, height: height)
+                            // Inside the label: `isFocused` only reads this button's focus
+                            // from within it (outside, the watch never fired, so a focused
+                            // thin panel stayed thin and the marquee kept turning under it).
+                            .background { TVFocusWatch { now in
+                                if now {
+                                    focusedPanel = i
+                                    withAnimation(TVPrism.lift) { selected = i }
+                                } else if focusedPanel == i {
+                                    focusedPanel = nil
+                                }
+                            } }
                     }
                     .buttonStyle(TVMarqueeStyle(open: i == selected))
                     // A name for VoiceOver (the panels were unnamed buttons); the id lets the
@@ -261,14 +272,6 @@ struct TVMarquee: View {
                     .accessibilityIdentifier("nyx.marquee")
                     .focused($panelFocus, equals: i)
                     .frame(width: i == selected ? wide : narrow, height: height)
-                    .background { TVFocusWatch { now in
-                        if now {
-                            focusedPanel = i
-                            withAnimation(TVPrism.lift) { selected = i }
-                        } else if focusedPanel == i {
-                            focusedPanel = nil
-                        }
-                    } }
                 }
             }
             .animation(TVPrism.lift, value: selected)
