@@ -314,6 +314,7 @@ Swift stays the view layer; the work is in the Rust core.
       controls carry `nyx.broadcast.*` identifiers and the sweep lists them ("not pressed: changes the radio for every
       listener") instead of pressing them.
 - [x] Owner decision (2026-12-21): the radio needs no testing. No test-only channel; the sweep keeps listing the broadcast controls without pressing them.
+- [ ] Sweep: a press that opens a page on a slow runner can be read as an in-place toggle (the focused label turns into the post's "Play video" before the rest of the screen changes), and the "switch back" press then plays the video. Only call it a toggle when the rest of the screen stayed the same (labels mostly unchanged after a short settle). Seen on Home 2026-12-22, run 50942931746.
 - [x] Sweep findings fixed 2026-12-21: comment shower flight split out of the ForEach (Intel CI type-checker
       timeout at TVVideoPlayer.swift:532); radio owner controls (`music.accountChanged()` on user change, core/server
       fix in rust/TODO.md); notification lines from the core (`notificationText`). Harness: Inbox walks each segment
