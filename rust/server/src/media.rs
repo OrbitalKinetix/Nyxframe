@@ -119,6 +119,10 @@ pub fn with_urls(req: &Req, row: &mut Value, adult_allowed: bool) {
         let token = crate::auth::media_access_token(req.app.secret(), id);
         row["url"] = json!(append_query(&url, "access", &token));
         row["download_url"] = json!(append_query(&download, "access", &token));
+        // Its playback URLs answer 423 until the smaller copy is in place.
+        if kind == "video" && crate::squeeze::reencoding(id) {
+            row["reencoding"] = json!(true);
+        }
         match preview {
             Some(p) => row["preview_url"] = json!(append_query(&p, "access", &token)),
             None => {

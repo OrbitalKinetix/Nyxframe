@@ -469,6 +469,11 @@ impl P {
 
     fn fallback(self: &Rc<Self>, err: &str) {
         self.stats.borrow_mut().fallbacks += 1;
+        // The stored file is locked too: nothing else to try.
+        if err == nyxframe_player::REENCODING_MSG {
+            self.show_error(err);
+            return;
+        }
         if !self.direct.get() && self.direct_url().is_some() && self.o["directPlay"].as_bool() == Some(true) && self.play_direct().is_ok() {
             let _ = self.v.play();
             return;
@@ -1161,6 +1166,11 @@ fn keepalive_post(url: &str, body: &str) {
 }
 
 async fn load(p: Rc<P>) {
+    // Being re-encoded right now (the server's playback URLs answer 423).
+    if p.o["reencoding"].as_bool() == Some(true) {
+        p.show_error(nyxframe_player::REENCODING_MSG);
+        return;
+    }
     let explicit = p.o["start"].as_f64().filter(|t| t.is_finite());
     let start_at = explicit.unwrap_or(p.o["resume"].as_f64().unwrap_or(0.0));
     // Saved under an old name: "direct" (the old "Source file") is Auto,
@@ -1932,7 +1942,14 @@ fn bind(p: &Rc<P>) {
                 return;
             }
             let first = p2.stats.borrow().first_frame.is_none();
-            p2.fallback(if code == 4 && first { "This video can't play in this browser." } else { "This video couldn't load." });
+            let msg = if code == 4 && first { "This video can't play in this browser." } else { "This video couldn't load." };
+            // Locked for a re-encode since the page opened (Safari's own HLS
+            // and the stored file only report a media error): ask the server.
+            let p3 = p2.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let locked = crate::util::status_of(&p3.master_url()).await == Some(nyxframe_player::REENCODING_STATUS);
+                p3.fallback(if locked { nyxframe_player::REENCODING_MSG } else { msg });
+            });
         });
     }
     {

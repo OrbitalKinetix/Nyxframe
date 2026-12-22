@@ -21,6 +21,15 @@
 - [x] Found while checking the first encode: musl's `sched_setscheduler()` is a stub (ENOSYS), so `ytdlp::light`
       Background (yt-dlp imports, comments, and now the squeeze) never got SCHED_IDLE in the Alpine image.
       Now nice 19 + the raw `SYS_sched_setscheduler` call. The ytdlp test passes on glibc only, so it didn't catch it.
+- [x] Lock while re-encoding (owner: "give them an error that says ..."): `squeeze::Busy` marks a video from its full
+      encode's start to the swap (or the copy being dropped); `squeeze::refuse_play` answers 423 + no-store with
+      `nyxframe_player::REENCODING_MSG` on `/file`, the HLS master, rendition playlists, segments, I-frames, the
+      per-quality master and the audio-only stream (not captions/chapters/transcript, not downloads). The waiting-for-
+      viewers loop before the swap is gone (nobody can be playing it). Page config, embed and media JSON carry
+      `reencoding: true`; the web player shows the message at once, on a 423 from its own fetches, and after a media
+      error when the master answers 423 (Safari's own HLS, the stored file).
+- [ ] Apps: show `REENCODING_MSG` (media JSON `reencoding`, or a 423 from the probe in `VideoPlayerController`
+      and the core's plan fetch). Until then AVPlayer shows its generic "can't play" error. Next app release, review gate.
 - [ ] Watch the first results (saved GB, kept/lean share) and tune CRF if most come back "lean".
 
 ## 2026-12-22 — "Nyx Origin" in every quality menu (owner: "the quality list still says 1080P")

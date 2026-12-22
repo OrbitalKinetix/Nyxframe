@@ -22,8 +22,10 @@
 //! the ones it kept, found lean or failed on are tried again with x264. New
 //! imports go first (the warmer waits for them), then the biggest files.
 //! Direct uploads are never touched (downloads stay byte-exact). One video
-//! at a time, never a video someone watched in the last few hours; a copy
-//! finished while someone is watching waits before it replaces the file.
+//! at a time, never a video someone watched in the last few hours. While its
+//! full encode runs, the video's playback URLs answer 423 with
+//! `nyxframe_player::REENCODING_MSG` ("This video is being re-encoded, Please
+//! play something else"), so nobody is playing it when the file is replaced.
 //! `GALLERY_SQUEEZE=0` turns it off; `GALLERY_SQUEEZE_CRF`,
 //! `GALLERY_SQUEEZE_PRESET`, `GALLERY_SQUEEZE_THREADS` tune it.
 
@@ -32,7 +34,9 @@ use crate::db::J;
 use crate::media_files::{ffmpeg_bin, ffprobe_bin, run_out};
 use crate::video;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::process::Stdio;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -55,13 +59,44 @@ const SAMPLE_SECS: f64 = 20.0;
 const SAMPLE_FROM_SECS: f64 = 180.0;
 /// A video watched this recently is skipped for now (its renditions are live).
 const QUIET_SECS: i64 = 3 * 3600;
-/// A finished copy waits up to this long for viewers to leave.
-const SWAP_WAIT: Duration = Duration::from_secs(6 * 3600);
 /// A failed video is tried again after this many days.
 const RETRY_FAILED_DAYS: i64 = 7;
 /// Work per pass (checked between videos).
 const PASS_BUDGET: Duration = Duration::from_secs(25 * 60);
 const SMALLEST_BYTES: i64 = 20 * 1024 * 1024;
+
+/// Videos whose full encode is running: their playback URLs answer 423 with
+/// `REENCODING_MSG` until the copy has replaced the file (or was dropped).
+static BUSY: LazyLock<Mutex<HashSet<i64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Marks a video as being re-encoded for as long as it lives.
+struct Busy(i64);
+
+impl Busy {
+    fn start(id: i64) -> Busy {
+        BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+        Busy(id)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+pub fn reencoding(id: i64) -> bool {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+}
+
+/// For playback routes: a video being re-encoded can't be played meanwhile
+/// (its renditions and file are replaced at the end).
+pub fn refuse_play(id: i64) -> Result<(), crate::http::Reply> {
+    if reencoding(id) {
+        return Err(crate::http::Reply::err(nyxframe_player::REENCODING_STATUS, nyxframe_player::REENCODING_MSG).header("Cache-Control", "no-store"));
+    }
+    Ok(())
+}
 
 pub fn enabled() -> bool {
     std::env::var("GALLERY_SQUEEZE").map(|v| v != "0").unwrap_or(true)
@@ -157,17 +192,6 @@ fn recently_watched(id: i64) -> bool {
             std::fs::read_to_string(p.join(".last_watched")).ok().and_then(|t| t.trim().get(..10).and_then(|s| s.parse::<i64>().ok())).is_some_and(|t| now - t < QUIET_SECS)
         })
     })
-}
-
-/// Recently watched by its renditions or by a view (players also play the
-/// file itself, which writes no `.last_watched`).
-async fn in_use(app: &App, id: i64) -> bool {
-    recently_watched(id)
-        || app
-            .db
-            .opt(&format!("SELECT 1 AS x FROM media_views WHERE media_id=$1 AND created_at > now() - interval '{QUIET_SECS} seconds' LIMIT 1"), &[id.into()])
-            .await
-            .is_some()
 }
 
 async fn probe_video_bps(path: &str) -> Option<i64> {
@@ -301,6 +325,9 @@ async fn squeeze_one(app: &AppRef, item: &Value) -> Outcome {
             None => return Outcome::Failed("the sample encode failed".into()),
         }
     }
+    // Nobody can start playing it from here until the swap is done (or the
+    // copy is dropped): the swap replaces the file and drops its renditions.
+    let _busy = Busy::start(id);
     // passthrough: the source's own frames and timestamps (the default
     // constant-rate mode added a frame where the video starts a frame after
     // the sound, nudging the picture off the audio).
@@ -317,15 +344,6 @@ async fn squeeze_one(app: &AppRef, item: &Value) -> Outcome {
     if !keep(before as u64, after as u64, score, duration, d_after.unwrap_or(0.0)) {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Outcome::Kept(format!("{:.0}% of the size, SSIM {score:.4}", after as f64 * 100.0 / before.max(1) as f64), before, after, score);
-    }
-    // Swapping drops the renditions and the file a viewer may be playing.
-    let waiting = Instant::now();
-    while in_use(app, id).await {
-        if waiting.elapsed() > SWAP_WAIT {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Outcome::Later;
-        }
-        tokio::time::sleep(Duration::from_secs(600)).await;
     }
     match swap(app, item, &src, &tmp, after).await {
         Ok(()) => Outcome::Squeezed { before, after, ssim: score },
@@ -475,6 +493,19 @@ mod tests {
     fn slow_encodes_get_room_but_stuck_ones_end() {
         assert_eq!(encode_limit(600.0), Duration::from_secs(4800 + 3600));
         assert!(encode_limit(3.0 * 3600.0) > Duration::from_secs(24 * 3600));
+    }
+
+    #[test]
+    fn a_video_is_locked_only_while_its_encode_runs() {
+        assert!(refuse_play(-42).is_ok());
+        {
+            let _b = Busy::start(-42);
+            assert!(reencoding(-42));
+            let r = refuse_play(-42).unwrap_err();
+            assert_eq!(r.status, 423);
+        }
+        assert!(!reencoding(-42));
+        assert!(refuse_play(-42).is_ok());
     }
 
     #[test]
