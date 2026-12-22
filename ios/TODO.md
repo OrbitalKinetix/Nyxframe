@@ -1,5 +1,11 @@
 # Nyxframe iOS / tvOS — to do
 
+## 2026-12-22 — iPhone simulators missing + release runner
+
+- [ ] **iPhone app has no screenshot or interaction simulator on GitHub.** Build both (like the Apple TV `tvos-ui-check.yml`: a screenshot tour + an `InteractionSweepTests` sweep that presses every button, row, scroll and Back, signed in as the test account). Owner decision (2026-12-22): this release (the Apple TV revamp + 5 small iPhone fixes) went out without them; every later iPhone change waits for them.
+- [x] `release-ios.yml` takes an optional `runner` input (Auto release passes it through with `-f runner=…`). Use `macos-15-intel` when the Apple-silicon pools report "capacity constraints". Empty keeps the old attempt-based choice (macos-latest → macos-15 → macos-15-intel).
+- Release gate: Auto release is dispatch-only, so nothing releases unless someone starts it after the review.
+
 ## 2026-12-18 — account sync (section 4)
 - [x] `Services/SyncService.swift` (shared): forwards core sync events (`.nyxSyncChanged`), handoff, remote sign-out;
       widgets reload on progress/queue; iPhone offline list synced with the account.

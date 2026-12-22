@@ -13,6 +13,10 @@ on:
         description: 'Version to release, e.g. 1.34.0 (creates tag ios/v<version>)'
         required: true
         type: string
+      runner:
+        description: 'macOS runner (empty = macos-latest, then macos-15, then macos-15-intel on re-runs); e.g. macos-15-intel when Apple silicon is out of capacity'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -23,7 +27,7 @@ env:
 jobs:
   release:
     name: Build & publish iOS release
-    runs-on: ${{ fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || (fromJSON(github.run_attempt) >= 3 && 'macos-15-intel' || fromJSON(github.run_attempt) == 2 && 'macos-15' || 'macos-latest') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
