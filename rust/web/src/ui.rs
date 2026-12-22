@@ -347,7 +347,8 @@ impl P {
         // v=4 (2026-12-06): its playlist URLs carry pv=2, past the short
         // playlists browsers kept for a year (server video::ready_playlist).
         let qs = self.qs();
-        format!("/api/media/{}/hls/master.m3u8{qs}{}v=4", self.id(), if qs.is_empty() { "?" } else { "&" })
+        // v=5 (2026-12-22): the original is named Nyx Origin; skips masters cached with its old name.
+        format!("/api/media/{}/hls/master.m3u8{qs}{}v=5", self.id(), if qs.is_empty() { "?" } else { "&" })
     }
 
     fn native_url(&self, quality: &str) -> String {
@@ -415,7 +416,8 @@ impl P {
             self.active.get().and_then(|i| self.quality_names.borrow().get(i).cloned()).unwrap_or_else(|| if self.native.get() { "native".into() } else { "auto".into() })
         };
         let body = json!({
-            "outcome": outcome, "quality": name.to_lowercase(), "error": error.map(|e| e.chars().take(200).collect::<String>()),
+            // URL keys, as before Nyx Origin had its own name.
+            "outcome": outcome, "quality": if name == nyxframe_player::m3u8::ORIGIN_NAME { "original".to_string() } else { name.to_lowercase() }, "error": error.map(|e| e.chars().take(200).collect::<String>()),
             "time_to_first_frame_ms": st.first_frame, "stall_count": st.stalls, "stall_total_ms": st.stall_ms.round(),
             "quality_downgrade_count": st.fallbacks, "recoveries": st.recoveries, "media_error_code": st.error_code, "using_hls_js": false, "client": "web",
         })
@@ -1161,9 +1163,12 @@ fn keepalive_post(url: &str, body: &str) {
 async fn load(p: Rc<P>) {
     let explicit = p.o["start"].as_f64().filter(|t| t.is_finite());
     let start_at = explicit.unwrap_or(p.o["resume"].as_f64().unwrap_or(0.0));
-    // "direct" was the old "Source file" choice: now the top rung.
-    if pref_str("quality", "auto") == "direct" {
-        pref_set("quality", json!("auto"));
+    // Saved under an old name: "direct" (the old "Source file") is Auto,
+    // the original's size ("1080p") is Nyx Origin, retired 480p is 360p.
+    let saved = pref_str("quality", "auto");
+    let now = if saved == "direct" { "auto".to_string() } else { nyxframe_player::m3u8::current_quality_name(&saved) };
+    if now != saved {
+        pref_set("quality", json!(now));
     }
     let r: Result<(), String> = async {
         if Stream::supported() {

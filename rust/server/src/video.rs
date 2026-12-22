@@ -131,8 +131,8 @@ pub const REMUX_CONCURRENT: usize = 3;
 pub const PREV_PLAYLIST: &str = "playlist.prev.m3u8";
 /// Re-encoded rungs, best first. A rung only exists for a video when it is
 /// really smaller than the source; the full-quality stream (a stream copy
-/// of the upload, URL key "original") takes the source's own label instead
-/// (see [`source_label`]), so there is never a separate "Original" choice.
+/// of the upload, URL key "original") is named Nyx Origin in the master
+/// (serve::hls_master), and a rung the source isn't bigger than is skipped.
 ///
 /// "Nyx Origin" ladder (2026-12-20, the owner's call): the untouched
 /// original is the top (a 1080p upload streams as itself), and ffmpeg makes
@@ -349,28 +349,6 @@ pub fn out_dims(w: i64, h: i64, p: &Profile) -> (i64, i64) {
     let k = (p.max_long as f64 / long).min(p.lines as f64 / short).min(1.0);
     let even = |v: f64| (((v / 2.0).round() as i64) * 2).max(2);
     (even(w as f64 * k), even(h as f64 * k))
-}
-
-/// Standard names for the full-quality stream, with the box each covers.
-const LABELS: [(&str, i64, i64); 9] = [
-    ("144p", 256, 144),
-    ("240p", 426, 240),
-    ("360p", 640, 360),
-    ("480p", 854, 480),
-    ("720p", 1280, 720),
-    ("1080p", 1920, 1080),
-    ("1440p", 2560, 1440),
-    ("2160p", 3840, 2160),
-    ("4320p", 7680, 4320),
-];
-
-/// The name the full-quality stream is shown as: the smallest standard
-/// size the source fits in ("1080p" for 1920x1080 or 1080x1920). Every
-/// re-encoded rung that would get this label is skipped (it would not be
-/// smaller), so names in the menu never repeat.
-pub fn source_label(info: &SourceInfo) -> &'static str {
-    let (long, short) = (info.long_side(), info.width.min(info.height));
-    LABELS.iter().find(|(_, l, s)| *l >= long && *s >= short).map(|(n, _, _)| *n).unwrap_or("4320p")
 }
 
 /// "medium"/"low"/"high" legacy names; anything unknown is "original".
@@ -2733,15 +2711,16 @@ mod tests {
     }
 
     #[test]
-    fn source_label_and_rungs_never_repeat() {
-        for (w, h, label) in [(1920, 1080, "1080p"), (1080, 1920, "1080p"), (1280, 720, "720p"), (3840, 2160, "2160p"), (2560, 1080, "1440p"), (640, 360, "360p"), (1000, 562, "720p"), (1920, 800, "1080p")] {
-            let i = info(w, h);
-            assert_eq!(source_label(&i), label, "{w}x{h}");
-            let shown: Vec<&str> = QUALITIES.iter().copied().filter(|q| !upscale_or_same(q, &i)).collect();
-            assert!(!shown.contains(&label), "{w}x{h} would list {label} twice");
-        }
+    fn rungs_only_under_the_source() {
+        let shown = |w, h| QUALITIES.iter().copied().filter(|q| !upscale_or_same(q, &info(w, h))).collect::<Vec<_>>();
+        // Nyx Origin is the source itself: a rung its size or bigger is never offered under it.
+        assert_eq!(shown(1280, 720), ["360p", "144p"]);
+        assert_eq!(shown(1000, 562), ["360p", "144p"]);
+        assert_eq!(shown(640, 360), ["144p"]);
+        // Portrait 1080x1920: 144p would be 144 px wide, under the GPU encoder's minimum.
+        assert_eq!(shown(1080, 1920), ["720p", "360p"]);
         // 4K: every re-encoded rung is offered under the full-quality one.
-        assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(3840, 2160))).count(), 3);
+        assert_eq!(shown(3840, 2160).len(), 3);
         // A 1080p upload: Nyx Origin, then 720p, 360p, 144p.
         assert_eq!(QUALITIES.iter().filter(|q| !upscale_or_same(q, &info(1920, 1080))).copied().collect::<Vec<_>>(), ["720p", "360p", "144p"]);
     }

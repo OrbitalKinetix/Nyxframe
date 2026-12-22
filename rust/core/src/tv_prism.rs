@@ -205,7 +205,7 @@ pub fn quality_choices(with_auto: bool) -> Vec<QualityChoice> {
     if with_auto {
         out.push(("auto", "Auto"));
     }
-    out.extend([("original", "Nyx Origin"), ("720p", "720p"), ("360p", "360p"), ("144p", "144p")]);
+    out.extend([("original", nyxframe_player::m3u8::ORIGIN_NAME), ("720p", "720p"), ("360p", "360p"), ("144p", "144p")]);
     out.into_iter().map(|(k, l)| QualityChoice { key: k.into(), label: l.into() }).collect()
 }
 

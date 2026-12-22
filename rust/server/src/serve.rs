@@ -792,14 +792,13 @@ pub async fn hls_master(req: Req) -> R<Reply> {
     let (item, public) = hls_access(&req, id).await?;
     let qs = propagated_qs(&req);
     // The top rung is the untouched stream copy at its real bitrate, named
-    // by its size ("1080p"), and a re-encoded rung only appears when it
-    // really is smaller than the source: a "1080p" re-encode of a 1080p
-    // upload was just a blurrier copy of it. There is no separate
-    // "Original" choice: the top rung is the original.
+    // Nyx Origin in every player (2026-12-22: named by its size, "1080p",
+    // it read as a re-encoded 1080p copy); its size is in RESOLUTION=. A
+    // re-encoded rung only appears when it really is smaller than the
+    // source: a "1080p" re-encode of a 1080p upload was just a blurrier copy.
     let info = video::source_info(&req.app, id, &item).await;
     let src_bps = info.map(|i| i.bitrate).filter(|b| *b > 0);
-    let top = info.map(|i| video::source_label(&i)).unwrap_or("Full");
-    let mut orig = format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"{top}\"", src_bps.unwrap_or(8_000_000));
+    let mut orig = format!("#EXT-X-STREAM-INF:BANDWIDTH={},NAME=\"{}\"", src_bps.unwrap_or(8_000_000), nyxframe_player::m3u8::ORIGIN_NAME);
     if let Some(i) = info {
         orig.push_str(&format!(",RESOLUTION={}x{}", i.width, i.height));
         if let Some(fr) = video::rung_frame_rate("original", &i) {

@@ -211,6 +211,7 @@ back to the commit titles, so write them here.
 - Videos get their other qualities ready faster and with less work on the server: when a video's sound already fits a quality, it is kept as is instead of being converted again for each one. Playlist imports also read each new video from the drive once less.
 
 ### Fixed
+- The quality menu in the video player calls the untouched original "Nyx Origin" instead of naming it by its size, so a 1080p upload no longer shows up as a "1080p" copy. Only 720p, 360p and 144p copies are made; a saved 1080p choice plays Nyx Origin.
 - [tvOS] The age note on Me reads as a sentence instead of showing a double dash.
 - [tvOS] Back from a profile opened from the Inbox (or anywhere a profile loads) goes back instead of closing the app.
 - [tvOS] Home's banner: moving down onto it lands on the big panel, the panel you move to opens up, and the banner stops turning by itself while you're on it (before, a thin side panel could take focus and lose it).
