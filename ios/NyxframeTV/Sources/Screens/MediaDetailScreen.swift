@@ -50,6 +50,9 @@ private struct MediaDetailContent: View {
     /// focus, so tvOS puts it in the tab bar, and Back from there left the app.
     private enum Spot: Hashable { case stage, like }
     @FocusState private var spot: Spot?
+    /// Only the first load places focus: `.task` runs again on every return to this screen
+    /// (Back from the creator's profile), where focus should stay on what was left.
+    @State private var placedFocus = false
 
     private static let reactions = ["👍", "❤️", "😂", "😮", "😢", "🔥"]
 
@@ -79,8 +82,11 @@ private struct MediaDetailContent: View {
             await viewModel.load()
             if let media = viewModel.media {
                 // Let the page draw, then bring focus down from the tab bar onto the post.
-                try? await Task.sleep(for: .milliseconds(150))
-                spot = media.locked == true ? .like : .stage
+                if !placedFocus {
+                    placedFocus = true
+                    try? await Task.sleep(for: .milliseconds(150))
+                    spot = media.locked == true ? .like : .stage
+                }
                 // Resume point, qualities and chapters ready before Play.
                 await TVPlaybackPlans.shared.prefetch(media)
             }

@@ -12,6 +12,9 @@ struct ProfileScreen: View {
     /// where Back leaves the app): Follow, or the first post when there is no Follow.
     @FocusState private var followFocused: Bool
     @FocusState private var firstPostFocused: Bool
+    /// Only the first load places focus: `.task` runs again on every return to this screen
+    /// (Back from a post or a conversation), where focus should stay on what was left.
+    @State private var placedFocus = false
 
     init(username: String) {
         self.username = username
@@ -33,7 +36,8 @@ struct ProfileScreen: View {
         .tvScreenBackground()
         .task {
             await viewModel.load()
-            guard let user = viewModel.user else { return }
+            guard let user = viewModel.user, !placedFocus else { return }
+            placedFocus = true
             // Let the page draw, then bring focus down from the tab bar onto the profile.
             try? await Task.sleep(for: .milliseconds(150))
             if session.currentUser != nil, session.currentUser?.id != user.id {
