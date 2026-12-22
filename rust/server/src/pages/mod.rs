@@ -814,7 +814,7 @@ pub async fn watch(req: Req) -> R<Reply> {
                     @let cfg = json!({
                         "id": id, "qs": qs, "poster": poster, "resume": resume, "watched": watched_before, "start": start_at, "title": title_of(&item), "creator": who, "creatorId": item.i("user_id"),
                         "series": if series.is_null() { None } else { Some(&series) }, "profile": profile.id, "premiere": premiere_room.is_some(),
-                        "direct": item.s("url").map(|u| crate::mp4sync::direct_url(&u)), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(),
+                        "direct": item.s("url").map(|u| crate::mp4sync::direct_url(&u)), "directPlay": tobool(item.get("direct_play")), "signedIn": viewer.is_some(), "reencoding": crate::squeeze::reencoding(id),
                         "next": if party.is_some() || clip.is_some() { None } else { next_card },
                         "clip": clip.map(|c| [c.start, c.end]), "party": party,
                         "downloads": tobool(item.get("downloads_enabled")) || (viewer.is_some() && viewer == item.i("user_id")),

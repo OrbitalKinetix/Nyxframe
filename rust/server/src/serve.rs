@@ -524,6 +524,7 @@ async fn check_access_private_first(req: &Req, item: &Value, viewer: Option<i64>
 
 pub async fn file(req: Req) -> R<Reply> {
     let id = mid(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let q = req.q("quality");
     file_response(req, id, false, q).await
 }
@@ -789,6 +790,7 @@ pub(crate) fn variant_url(id: i64, q: &str, qs: &str) -> String {
 
 pub async fn hls_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let (item, public) = hls_access(&req, id).await?;
     let qs = propagated_qs(&req);
     // The top rung is the untouched stream copy at its real bitrate, named
@@ -939,6 +941,7 @@ fn redirect_quality(id: i64, q: &str, qs: &str) -> Reply {
 
 pub async fn hls_playlist(req: Req) -> R<Reply> {
     let id = mid(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let quality = video::normalize_quality(Some(&req.p("quality")));
     let (item, public) = hls_access(&req, id).await?;
     let app = req.app.clone();
@@ -1127,6 +1130,7 @@ fn parse_iframe_index(text: &str) -> Vec<nyxframe_player::m3u8::IFrame> {
 /// AVPlayer). Linked from the per-quality master.
 pub async fn hls_iframes(req: Req) -> R<Reply> {
     let id = mid(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let quality = video::normalize_quality(Some(&req.p("quality")));
     let (item, public) = hls_access(&req, id).await?;
     let info = video::source_info(&req.app, id, &item).await;
@@ -1238,6 +1242,7 @@ async fn wait_for_file(path: &str, secs: u64) -> bool {
 
 pub async fn hls_segment(req: Req) -> R<Reply> {
     let id = mid(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let quality = video::normalize_quality(Some(&req.p("quality")));
     let seg = req.p("segment");
     let numbered = |ext: &str| seg.strip_prefix("seg_").and_then(|r| r.strip_suffix(ext)).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));

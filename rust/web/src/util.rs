@@ -89,6 +89,14 @@ pub async fn get_text(path: &str) -> Option<String> {
     JsFuture::from(resp.text().ok()?).await.ok()?.as_string()
 }
 
+/// The HTTP status of a GET (None when the request itself failed).
+pub async fn status_of(path: &str) -> Option<u16> {
+    let init = web_sys::RequestInit::new();
+    init.set_credentials(web_sys::RequestCredentials::SameOrigin);
+    let resp: web_sys::Response = JsFuture::from(win().fetch_with_str_and_init(path, &init)).await.ok()?.dyn_into().ok()?;
+    Some(resp.status())
+}
+
 pub async fn post(path: &str, body: Value) -> Result<Value, ApiErr> {
     api("POST", path, Body::Json(body)).await
 }

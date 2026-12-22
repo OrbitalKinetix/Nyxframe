@@ -535,6 +535,7 @@ fn access_qs(req: &Req) -> String {
 /// finished rung (404 until one is ready; the player then just hides the picture).
 pub async fn hls_playlist(req: Req) -> R<Reply> {
     let id = super::media_id(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let (item, public) = crate::serve::hls_access(&req, id).await?;
     let (rung, text) = audio_rung(&req.app, id, &item).await.ok_or_else(|| Reply::err(404, "No audio-only stream for this video yet."))?;
     let qs = access_qs(&req);
@@ -548,6 +549,7 @@ pub async fn hls_playlist(req: Req) -> R<Reply> {
 /// GET /api/media/{media_id}/hls/audio/{segment}?r=360p: a segment with the video packets taken out.
 pub async fn hls_segment(req: Req) -> R<Reply> {
     let id = super::media_id(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let seg = req.p("segment");
     let ok = seg.strip_prefix("seg_").and_then(|r| r.strip_suffix(".ts")).is_some_and(|n| !n.is_empty() && n.len() <= 8 && n.bytes().all(|c| c.is_ascii_digit()));
     let rung = req.q("r").unwrap_or_default();

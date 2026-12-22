@@ -21,6 +21,12 @@
 //! - [`party`]: watch-party sync (drift correction, clock offset).
 //! - [`scenes`]: scene changes found from the sprite sheet.
 
+/// What every player shows for a video whose stored file is being replaced
+/// by a smaller re-encode (the server answers its playback URLs with 423).
+pub const REENCODING_MSG: &str = "This video is being re-encoded, Please play something else";
+/// The HTTP status of that answer (Locked): players don't retry it.
+pub const REENCODING_STATUS: u16 = 423;
+
 pub mod abr;
 pub mod chapters;
 pub mod clip;

@@ -73,6 +73,10 @@ async fn fetch_retry(url: &str, signal: Option<web_sys::AbortSignal>, binary: bo
             sleep((wait.clamp(1.0, 15.0) * 1000.0) as i32).await;
             continue;
         }
+        // Being re-encoded: no retrying, the server's own words.
+        if resp.status() == nyxframe_player::REENCODING_STATUS {
+            return Err(nyxframe_player::REENCODING_MSG.into());
+        }
         if !resp.ok() {
             return Err(format!("HTTP {}", resp.status()));
         }

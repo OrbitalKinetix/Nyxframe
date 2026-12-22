@@ -397,6 +397,7 @@ pub(crate) fn subtitles_media(app: &App, id: i64, item: &Value, q: &str) -> Stri
 
 pub async fn quality_master(req: Req) -> R<Reply> {
     let id = mid(&req)?;
+    crate::squeeze::refuse_play(id)?;
     let (item, public) = hls_access(&req, id).await?;
     let quality = req.p("quality");
     let quality = if quality.is_empty() { "original".to_string() } else { video::normalize_quality(Some(&quality)) };

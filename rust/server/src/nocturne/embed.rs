@@ -63,7 +63,7 @@ pub async fn page(req: Req) -> R<Reply> {
     let body = html! {
         @if video {
             @let poster = item.s("thumb_url").map(|t| crate::pages::big(&t, "1440"));
-            @let cfg = json!({ "id": id, "qs": "", "poster": poster, "start": start, "title": title, "creator": who, "direct": item.s("url").map(|u| crate::mp4sync::direct_url(&u)), "directPlay": tobool(item.get("direct_play")), "signedIn": false, "embed": true });
+            @let cfg = json!({ "id": id, "qs": "", "poster": poster, "start": start, "title": title, "creator": who, "direct": item.s("url").map(|u| crate::mp4sync::direct_url(&u)), "directPlay": tobool(item.get("direct_play")), "signedIn": false, "embed": true, "reencoding": crate::squeeze::reencoding(id) });
             div #nyx-player data-config=(cfg.to_string()) { @if let Some(p) = &poster { img.poster-fallback src=(p) alt=""; } }
         } @else {
             img.embed-img src=(item.s("preview_url").map(|p| crate::util::append_query(&p, "size", "detail")).unwrap_or_default()) alt=(title);
