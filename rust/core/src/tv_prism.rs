@@ -81,8 +81,11 @@ fn posts(v: &Value) -> Vec<&Value> {
 }
 
 /// Safe to show big: unlocked, not blurred, with a picture.
+/// Not locked, not behind the adult blur, has a picture, and not in the
+/// middle of a re-encode (those wait in "Current Re-Encodes" and can't play,
+/// so they aren't featured).
 fn showable(m: &Value) -> bool {
-    m["locked"].as_bool() != Some(true) && m["requires_adult_blur"].as_bool() != Some(true) && m["thumb_url"].as_str().is_some_and(|t| !t.is_empty())
+    m["locked"].as_bool() != Some(true) && m["reencoding"].as_bool() != Some(true) && m["requires_adult_blur"].as_bool() != Some(true) && m["thumb_url"].as_str().is_some_and(|t| !t.is_empty())
 }
 
 fn creator_of(m: &Value) -> Option<String> {
@@ -345,6 +348,17 @@ mod tests {
         let two = tonight_marquee(home(), "https://nyx".into(), 2);
         assert_eq!(two.len(), 2);
         assert!(tonight_marquee(b"nope".to_vec(), "".into(), 5).is_empty());
+    }
+
+    #[test]
+    fn a_video_being_re_encoded_is_not_featured() {
+        let mut v: Value = serde_json::from_slice(&home()).unwrap();
+        let mut busy = m(10, "eve", 50_000, "video");
+        busy["reencoding"] = json!(true);
+        v["shelves"].as_array_mut().unwrap().push(json!({"key": "reencodes", "title": "Current Re-Encodes", "media": [busy]}));
+        let j = serde_json::to_vec(&v).unwrap();
+        assert!(!tonight_marquee(j.clone(), "https://nyx".into(), 12).iter().any(|p| p.id == 10));
+        assert!(!featured_creators(j, "https://nyx".into(), 12).iter().any(|c| c.username == "eve"));
     }
 
     #[test]

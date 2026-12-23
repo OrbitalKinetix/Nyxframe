@@ -21,6 +21,9 @@
 - [x] Found while checking the first encode: musl's `sched_setscheduler()` is a stub (ENOSYS), so `ytdlp::light`
       Background (yt-dlp imports, comments, and now the squeeze) never got SCHED_IDLE in the Alpine image.
       Now nice 19 + the raw `SYS_sched_setscheduler` call. The ytdlp test passes on glibc only, so it didn't catch it.
+- [x] tvOS sweep 2026-12-23 (Home, run 51248830976): the Home marquee showed 8178 while it was re-encoding (it picks
+      from every shelf, the new `reencodes` one too). `tv_prism::showable` now skips `"reencoding": true`, so the
+      marquee and featured creators leave it out; ships with the next app release (1.62.8 still shows it).
 - [x] One squeeze at a time, now on all 8 threads (owner chose this over 2-3 encodes at once, 2026-12-23): only
       ~1 GB RAM free with 4.3 GB in swap during an encode, each x264 slow encode ~600 MB; one encode already took
       ~390% CPU. Backlog then: 1146 videos, 510 h, 633 GB (~40 days at slow). `GALLERY_SQUEEZE_THREADS` still overrides.
