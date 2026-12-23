@@ -12,7 +12,8 @@
 //! FFmpeg 9.1): hevc_vaapi still writes 1080p as 1088 coded lines and a
 //! corrupt (green) picture; h264_vaapi at ~60% of the bits fell to SSIM
 //! 0.94-0.97 on 1080p60 imports, where x264 slow at CRF 24-25 kept 0.986-0.99.
-//! x264 runs at ~0.3-0.8x playback speed on four threads, so it only gets
+//! x264 runs at ~0.3-0.8x playback speed, on all eight threads (one encode
+//! at a time: RAM is the limit, a second one would push the site into swap), so it only gets
 //! spare CPU time (SCHED_IDLE, idle I/O) and is the first thing the OOM
 //! killer takes. A one-minute sample (three 20 s windows) is encoded first:
 //! a video that won't come out clearly smaller is left alone without a
@@ -44,7 +45,7 @@ use tokio::process::Command;
 pub const ENCODER: &str = "x264";
 const CRF: f64 = 25.0;
 const PRESET: &str = "slow";
-const THREADS: u32 = 4;
+const THREADS: u32 = 8;
 /// The copy must be at most this share of the original's size to be kept
 /// (and the sample must promise it).
 const KEEP_AT_MOST: f64 = 0.85;

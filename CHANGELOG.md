@@ -153,6 +153,7 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- Videos are re-encoded to save space about a third faster in the background.
 - [iOS] A video that's being re-encoded says "This video is being re-encoded, Please play something else" instead of a general playback error.
 - [tvOS] A video that's being re-encoded says "This video is being re-encoded, Please play something else" instead of a general playback error.
 - A video can't be played while it's being re-encoded to save space (an hour or two for most videos); the website's player says "This video is being re-encoded, Please play something else".
