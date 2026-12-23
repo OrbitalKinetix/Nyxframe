@@ -264,6 +264,15 @@ pub async fn fetch_feed(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut 
     feed_rows(req, viewer, extra, order, limit, offset, true).await
 }
 
+/// The "Current Re-Encodes" row: the videos being re-encoded right now that
+/// the viewer may see (the only list they're in meanwhile).
+pub async fn fetch_reencodes(req: &Req, viewer: Option<i64>) -> Result<Vec<Value>, String> {
+    if crate::squeeze::current().is_empty() {
+        return Ok(Vec::new());
+    }
+    feed_rows(req, viewer, |_| Some(crate::squeeze::only_sql("m.id")), "m.id", 20, 0, false).await
+}
+
 /// `fetch_feed` that keeps what the viewer hid or muted (their queue, a
 /// series page, their own uploads: lists they asked for by name).
 pub async fn fetch_feed_unfiltered(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut Sql) -> Option<String>, order: &str, limit: i64, offset: i64) -> Result<Vec<Value>, String> {
@@ -283,7 +292,12 @@ async fn feed_rows(req: &Req, viewer: Option<i64>, extra: impl FnOnce(&mut Sql) 
     if !adult_ok {
         clauses.push("m.is_adult=false".into());
     }
-    if let Some(c) = extra(&mut q) {
+    let extra = extra(&mut q);
+    // Being re-encoded: in the Current Re-Encodes row only, until it's done.
+    if let Some(h) = crate::squeeze::hide_sql("m.id").filter(|_| !extra.as_deref().is_some_and(|e| e.starts_with("m.id = ANY(ARRAY["))) {
+        clauses.push(h);
+    }
+    if let Some(c) = extra {
         clauses.push(c);
     }
     if hide {

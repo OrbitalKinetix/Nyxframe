@@ -236,9 +236,15 @@ fn s(pairs: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
 static ANON_HOME: LazyLock<Mutex<Option<(Instant, Value)>>> = LazyLock::new(Default::default);
 const ANON_TTL: Duration = Duration::from_secs(60);
 
+/// A video started or finished re-encoding: the signed-out Home is made again.
+pub fn forget_anon_home() {
+    *ANON_HOME.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// `GET /api/tv/home`: {hero, shelves: [{key, title, media}]} in the TV's
-/// order: continue watching, trending, new arrivals, videos, up to four
-/// busy categories, most viewed.
+/// order: continue watching, your queue, pinned searches, Current
+/// Re-Encodes (only while one runs), trending, new arrivals, videos, up to
+/// four busy categories, most viewed.
 pub async fn home(req: Req) -> R<Reply> {
     let viewer = req.viewer().await;
     if viewer.is_none() {
@@ -255,6 +261,7 @@ pub async fn home(req: Req) -> R<Reply> {
         s(&[("sort", "views"), ("limit", "20")]),
         s(&[("limit", "12")]),
     );
+    let reencodes = crate::media::fetch_reencodes(&req, viewer);
     let (trending, fresh, videos, popular, cats, resume) = tokio::join!(
         api(&req, brw::media_trending, &[], &q_trending),
         api(&req, brw::list_media, &[], &q_new),
@@ -269,7 +276,7 @@ pub async fn home(req: Req) -> R<Reply> {
         }
     );
     // Watching (2026-12-07): the profile's queue, pinned searches, premieres.
-    let (queue, pinned, premieres) = tokio::join!(
+    let (queue, pinned, premieres, reencodes) = tokio::join!(
         async {
             match viewer {
                 Some(_) => api(&req, crate::watch::queue::list, &[], &[]).await,
@@ -282,7 +289,8 @@ pub async fn home(req: Req) -> R<Reply> {
                 None => Vec::new(),
             }
         },
-        crate::watch::premieres::upcoming(&req.app, 12)
+        crate::watch::premieres::upcoming(&req.app, 12),
+        reencodes
     );
     let cats: Vec<(i64, String)> = cats["categories"].as_array().into_iter().flatten().take(10).filter_map(|c| Some((c.i("id")?, c.s("name")?))).collect();
     let rows = futures_util::future::join_all(cats.iter().map(|(id, _)| {
@@ -301,6 +309,8 @@ pub async fn home(req: Req) -> R<Reply> {
     };
     push("resume", "Continue watching", media_of(&resume));
     push("queue", "Your queue", media_of(&queue));
+    // Videos being re-encoded leave their usual rows for this one, and go back after.
+    push("reencodes", "Current Re-Encodes", reencodes.unwrap_or_default());
     push("trending", "Trending now", trending);
     push("new", "New arrivals", fresh);
     push("videos", "Videos", media_of(&videos));

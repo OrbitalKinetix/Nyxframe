@@ -69,19 +69,67 @@ const SMALLEST_BYTES: i64 = 20 * 1024 * 1024;
 /// `REENCODING_MSG` until the copy has replaced the file (or was dropped).
 static BUSY: LazyLock<Mutex<HashSet<i64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
-/// Marks a video as being re-encoded for as long as it lives.
-struct Busy(i64);
+/// Marks a video as being re-encoded for as long as it lives. While it is,
+/// the video leaves every list it was in (`hide_sql`) for the "Current
+/// Re-Encodes" row on Home (website and Apple TV), and goes back after.
+struct Busy(i64, Option<AppRef>);
 
 impl Busy {
-    fn start(id: i64) -> Busy {
+    fn start(app: Option<&AppRef>, id: i64) -> Busy {
         BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
-        Busy(id)
+        forget_lists(app);
+        crate::watch::channels::forget_schedules(id);
+        Busy(id, app.cloned())
     }
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
         BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        forget_lists(self.1.as_ref());
+    }
+}
+
+/// Lists kept for a minute (cached queries, signed-out TV Home) are made
+/// again, so the video moves at once.
+fn forget_lists(app: Option<&AppRef>) {
+    if let Some(app) = app {
+        app.db.clear_cached();
+    }
+    crate::tv::forget_anon_home();
+    crate::pages::mark_pages_stale();
+}
+
+/// The videos being re-encoded now, lowest id first.
+pub fn current() -> Vec<i64> {
+    let mut v: Vec<i64> = BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect();
+    v.sort_unstable();
+    v
+}
+
+fn id_list(ids: &[i64]) -> String {
+    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// SQL for list queries: `col` (a media id) isn't being re-encoded. None
+/// when nothing is. Ids are numbers, written in as literals.
+pub fn hide_sql(col: &str) -> Option<String> {
+    let ids = current();
+    (!ids.is_empty()).then(|| format!("{col} <> ALL(ARRAY[{}]::bigint[])", id_list(&ids)))
+}
+
+/// SQL for the "Current Re-Encodes" row: only the videos being re-encoded
+/// (`false` when none, so the row comes back empty).
+pub fn only_sql(col: &str) -> String {
+    let ids = current();
+    if ids.is_empty() { "false".into() } else { format!("{col} = ANY(ARRAY[{}]::bigint[])", id_list(&ids)) }
+}
+
+/// Drops re-encoding videos from a finished list (lists built without SQL
+/// clauses: similar, random, continue watching).
+pub fn hide_rows(rows: &mut Vec<Value>, key: &str) {
+    if !BUSY.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        rows.retain(|r| !r.i(key).is_some_and(reencoding));
     }
 }
 
@@ -327,7 +375,7 @@ async fn squeeze_one(app: &AppRef, item: &Value) -> Outcome {
     }
     // Nobody can start playing it from here until the swap is done (or the
     // copy is dropped): the swap replaces the file and drops its renditions.
-    let _busy = Busy::start(id);
+    let _busy = Busy::start(Some(app), id);
     // passthrough: the source's own frames and timestamps (the default
     // constant-rate mode added a frame where the video starts a frame after
     // the sound, nudging the picture off the audio).
@@ -499,13 +547,21 @@ mod tests {
     fn a_video_is_locked_only_while_its_encode_runs() {
         assert!(refuse_play(-42).is_ok());
         {
-            let _b = Busy::start(-42);
+            let _b = Busy::start(None, -42);
             assert!(reencoding(-42));
             let r = refuse_play(-42).unwrap_err();
             assert_eq!(r.status, 423);
+            // It leaves every list for the Current Re-Encodes row.
+            assert!(current().contains(&-42));
+            assert!(hide_sql("m.id").unwrap().contains("-42"));
+            assert!(only_sql("m.id").contains("-42"));
+            let mut rows = vec![json!({"id": -42}), json!({"id": 7})];
+            hide_rows(&mut rows, "id");
+            assert_eq!(rows, vec![json!({"id": 7})]);
         }
         assert!(!reencoding(-42));
         assert!(refuse_play(-42).is_ok());
+        assert!(!current().contains(&-42));
     }
 
     #[test]

@@ -16,6 +16,7 @@ back to the commit titles, so write them here.
 ## Unreleased
 
 ### Added
+- A "Current Re-Encodes" row on Home, on the website and on Apple TV: a video being re-encoded to save space moves there from its usual rows, categories, search and channels, and goes back once it's done.
 - [tvOS] Trending is a chart now: the top 10 in a row with big rank numbers, the one you move to shown large with its movement, and the top creators of the week.
 - [tvOS] Channels reads like a TV guide: every channel with what's on and how far along it is, and a preview of the one you move to with time left and what's coming up next.
 - [tvOS] Featured creators on Home: creators in glowing rings that open into a card with their best picture and numbers.
@@ -152,6 +153,8 @@ back to the commit titles, so write them here.
 - The Apps page has a "Lumisound on Discord" section with the Windows, macOS and Linux downloads of the desktop companion.
 
 ### Changed
+- [iOS] A video that's being re-encoded says "This video is being re-encoded, Please play something else" instead of a general playback error.
+- [tvOS] A video that's being re-encoded says "This video is being re-encoded, Please play something else" instead of a general playback error.
 - A video can't be played while it's being re-encoded to save space (an hour or two for most videos); the website's player says "This video is being re-encoded, Please play something else".
 - Imported videos are stored in less space: each is re-encoded once in the background with a better encoder, and the smaller copy is kept only when it looks the same as before.
 - [tvOS] VoiceOver reads the title and creator of Home's slanted panels.

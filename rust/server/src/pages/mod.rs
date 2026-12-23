@@ -578,14 +578,16 @@ pub async fn home(req: Req) -> R<Reply> {
         }
     };
     let premieres_q = crate::watch::premieres::upcoming(&req.app, 12);
-    let ((week, fresh, videos, all_time, cats, (cont, for_you, pinned)), premieres) = tokio::join!(async { tokio::join!(
+    let reencodes_q = crate::media::fetch_reencodes(&req, viewer);
+    let ((week, fresh, videos, all_time, cats, (cont, for_you, pinned)), premieres, reencodes) = tokio::join!(async { tokio::join!(
         fetch_feed(&req, viewer, |q| Some(format!("m.created_at > now() - ({} || ' days')::interval", q.bind("14"))), HOT, 18, 0),
         fetch_feed(&req, viewer, |_| None, RECENT, 20, 0),
         fetch_feed(&req, viewer, |_| Some("m.media_kind='video'".into()), RECENT, 18, 0),
         fetch_feed(&req, viewer, |_| None, "m.views DESC, m.created_at DESC", 18, 0),
         cats_q,
         personal
-    ) }, premieres_q);
+    ) }, premieres_q, reencodes_q);
+    let reencodes = reencodes.unwrap_or_default();
     let (week, fresh, videos, all_time) = (week.unwrap_or_default(), fresh.unwrap_or_default(), videos.unwrap_or_default(), all_time.unwrap_or_default());
     let hero = week.iter().chain(fresh.iter()).find(|m| m.s("media_kind").as_deref() == Some("video") && !tobool(m.get("locked"))).or_else(|| week.first()).or_else(|| fresh.first()).cloned();
     let cat_rows: Vec<(String, i64, Vec<Value>)> = futures_util::future::join_all(cats.iter().map(|c| {
@@ -625,6 +627,9 @@ pub async fn home(req: Req) -> R<Reply> {
         main.rows style=[hero.is_none().then_some("margin-top:90px")] {
             (row("Continue watching", Some("/library"), &cont, false))
             @for (name, link, items) in &pinned { (row(name, Some(link), items, false)) }
+            // Videos being re-encoded leave their usual rows for this one
+            // (empty, so not shown, when nothing is), and go back after.
+            (row("Current Re-Encodes", None, &reencodes, false))
             (crate::watch::pages::premieres_row(&premieres))
             (row("Trending now", Some("/trending"), &week, false))
             (crate::community::panel(false))

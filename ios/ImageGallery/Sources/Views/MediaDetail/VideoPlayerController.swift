@@ -363,6 +363,11 @@ final class VideoPlayerController: ObservableObject {
                     // the URL after redirects), retrying while the server
                     // is still encoding this rendition (503 + Retry-After).
                     let probe = try await NyxCoreBridge.shared.probeUrl(url: probeURL.absoluteString)
+                    // Locked (being re-encoded): the server's reason, no retries.
+                    if let message = probe.message {
+                        await MainActor.run { self.errorMessage = message; self.hadFatalError = true }
+                        return
+                    }
                     // A quality still encoding after a few seconds: play the
                     // stream copy ("original", ready almost at once) instead
                     // of leaving the viewer on a spinner.
@@ -716,6 +721,13 @@ final class VideoPlayerController: ObservableObject {
         guard (transient && retryAttempt < Self.maxRetries) || !usedLastChance else {
             errorMessage = error?.localizedDescription ?? "Unknown error."
             hadFatalError = true
+            // The stored file fails with a plain error: ask whether the video is locked.
+            let id = Int64(mediaId)
+            Task { [weak self] in
+                if let message = await NyxCoreBridge.shared.playbackLock(mediaId: id) {
+                    self?.errorMessage = message
+                }
+            }
             if transient { retryWhenNetworkReturns() }
             return
         }

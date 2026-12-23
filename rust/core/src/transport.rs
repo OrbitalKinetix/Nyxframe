@@ -27,6 +27,15 @@ pub struct ProbeReply {
     pub status: u16,
     pub retry_after: Option<f64>,
     pub final_url: String,
+    /// Show this instead of playing, and don't retry (423: the video is
+    /// being re-encoded).
+    pub message: Option<String>,
+}
+
+/// What a player shows for a playback URL's status when it isn't a
+/// passing failure: 423 = the video is being re-encoded.
+pub fn playback_status_message(status: u16) -> Option<String> {
+    (status == nyxframe_player::REENCODING_STATUS).then(|| nyxframe_player::REENCODING_MSG.to_string())
 }
 
 pub(crate) struct Cache {
@@ -403,7 +412,7 @@ impl NyxCore {
             let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok());
             let final_url = resp.url().to_string();
             let _ = resp.bytes().await;
-            Ok(ProbeReply { status, retry_after, final_url })
+            Ok(ProbeReply { status, retry_after, final_url, message: playback_status_message(status) })
         })
         .await
     }
@@ -432,6 +441,13 @@ mod tests {
         assert!(!secure_origin("http://g.example"));
         assert!(!secure_origin("http://localhost.evil.test"));
     }
+    #[test]
+    fn a_locked_video_says_why() {
+        assert_eq!(super::playback_status_message(423).as_deref(), Some(nyxframe_player::REENCODING_MSG));
+        assert_eq!(super::playback_status_message(503), None);
+        assert_eq!(super::playback_status_message(404), None);
+    }
+
     #[test]
     fn reads_error_details() {
         assert_eq!(super::detail_message(br#"{"detail":"Nope."}"#, 400), "Nope.");

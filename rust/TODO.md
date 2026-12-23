@@ -33,8 +33,17 @@
       (saved-quality migration, height cap from RESOLUTION, master `v=5`) was not live until now. Any change under
       `rust/web` or `rust/player` needs `sh web/build.sh` in `nyx-wasm-builder` (Dockerfile.builder) and the
       four files committed BEFORE the image is built.
-- [ ] Apps: show `REENCODING_MSG` (media JSON `reencoding`, or a 423 from the probe in `VideoPlayerController`
-      and the core's plan fetch). Until then AVPlayer shows its generic "can't play" error. Next app release, review gate.
+- [x] Apps show `REENCODING_MSG` (next app release): core `ProbeReply.message` (423 -> the message, no retries) for
+      the HLS preflight, and `NyxCore::playback_lock(media_id)` (master 423?) when the stored file fails (direct
+      play has no preflight). Swift: two lines in the shared `VideoPlayerController` (iPhone + Apple TV).
+- [x] "Current Re-Encodes" (owner: Home row on the website and Apple TV): while `squeeze::Busy` holds a video it
+      leaves every list (`squeeze::hide_sql` in `media::feed_rows`, Browse `query_media`, For you, signal feed,
+      search, TV channels; `hide_rows` for similar, random, continue watching) and is listed only by
+      `media::fetch_reencodes` as the website Home row (after pinned searches, hidden when empty) and the
+      `/api/tv/home` shelf `reencodes` (the TV renders any shelf, so 1.62.8 already shows it). Start and end clear
+      cached queries, the signed-out TV Home and mark cached pages stale, so it moves within a page view.
+      TV channels: schedules holding it are rebuilt when it starts; it rejoins with the next day's schedules.
+      Studio, admin and the owner's own lists are untouched. One video at a time (the squeeze runs one).
 - [ ] Watch the first results (saved GB, kept/lean share) and tune CRF if most come back "lean".
 
 ## 2026-12-22 — "Nyx Origin" in every quality menu (owner: "the quality list still says 1080P")

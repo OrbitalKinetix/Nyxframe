@@ -346,6 +346,20 @@ impl NyxCore {
         .await
     }
 
+    /// The message to show instead of playing when the server has locked
+    /// the video (being re-encoded: its master answers 423), else None.
+    /// For a player that failed on the stored file, which has no probe.
+    pub async fn playback_lock(&self, media_id: i64) -> Option<String> {
+        let i = self.inner.clone();
+        on_rt(async move {
+            match i.exchange_json("GET", &format!("/api/media/{media_id}/hls/master.m3u8"), &HashMap::new(), None).await {
+                Err(CoreError::Server { status_code, .. }) => crate::transport::playback_status_message(status_code),
+                _ => None,
+            }
+        })
+        .await
+    }
+
     /// The sprite thumbnails for scrubbing, when the server has made them.
     pub async fn scrub_thumbnails(&self, media_id: i64, access_query: String) -> Result<Option<Arc<ScrubThumbnails>>, CoreError> {
         let i = self.inner.clone();

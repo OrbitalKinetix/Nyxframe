@@ -199,6 +199,7 @@ pub async fn query_media(req: &Req, viewer: Option<i64>, adult_ok: bool, f: &Med
     let vt = q.bind(vtext);
     let vi = q.bind(vid);
     let mut c = vec!["m.deleted_at IS NULL".to_string(), format!("(m.visibility='public' OR m.user_id={vi})"), format!("(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id={vi})")];
+    c.extend(crate::squeeze::hide_sql("m.id"));
     if viewer.is_some() {
         c.push(format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi} AND kind <> 'restrict')"));
     }
@@ -317,6 +318,7 @@ pub async fn feed_signal(req: Req) -> R<Reply> {
         "(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id=$1)".into(),
         "m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1 AND kind <> 'restrict')".into(),
     ];
+    c.extend(crate::squeeze::hide_sql("m.id"));
     if !adult_ok {
         c.push("m.is_adult=false".into());
     }
@@ -419,6 +421,7 @@ async fn feed_with_order(req: &Req, viewer: Option<i64>, tags: &[String], follow
         format!("(m.publish_at IS NULL OR m.publish_at <= now() OR m.user_id={vi})"),
         format!("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id={vi} AND kind <> 'restrict')"),
     ];
+    c.extend(crate::squeeze::hide_sql("m.id"));
     if !adult_ok {
         c.push("m.is_adult=false".into());
     }

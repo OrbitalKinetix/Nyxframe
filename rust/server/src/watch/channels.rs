@@ -77,6 +77,19 @@ fn day_and_secs() -> (i64, f64) {
 const ELIGIBLE: &str = "m.media_kind='video' AND m.deleted_at IS NULL AND m.visibility='public' AND m.is_adult=false AND (m.publish_at IS NULL OR m.publish_at <= now()) \
      AND m.duration_seconds BETWEEN $1 AND $2";
 
+/// A video started re-encoding: today's schedules that hold it are made
+/// afresh without it (those channels' "now" moves once). When it's done it
+/// comes back with the next day's schedules, rather than every channel
+/// jumping again.
+pub fn forget_schedules(id: i64) {
+    SCHEDULES.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, sched)| !sched.items.iter().any(|(i, _)| *i == id));
+}
+
+/// A video being re-encoded can't play, so it's off the channels meanwhile.
+fn not_reencoding() -> String {
+    crate::squeeze::hide_sql("m.id").map(|h| format!(" AND {h}")).unwrap_or_default()
+}
+
 /// Channels: (slug, title).
 pub async fn list(app: &App) -> Vec<(String, String)> {
     let rows = app
@@ -104,11 +117,11 @@ async fn schedule(app: &App, slug: &str) -> Option<Arc<Schedule>> {
         }
     }
     let rows = if slug == "all" {
-        app.db.all(&format!("SELECT m.id, m.duration_seconds FROM media_items m WHERE {ELIGIBLE} ORDER BY m.id DESC LIMIT {MAX_ITEMS}"), &[MIN_LEN.into(), MAX_LEN.into()]).await
+        app.db.all(&format!("SELECT m.id, m.duration_seconds FROM media_items m WHERE {ELIGIBLE}{} ORDER BY m.id DESC LIMIT {MAX_ITEMS}", not_reencoding()), &[MIN_LEN.into(), MAX_LEN.into()]).await
     } else {
         let cid: i64 = slug.strip_prefix("cat-")?.parse().ok()?;
         app.db
-            .all(&format!("SELECT m.id, m.duration_seconds FROM media_items m WHERE {ELIGIBLE} AND {} ORDER BY m.id DESC LIMIT {MAX_ITEMS}", crate::media::in_category("$3")), &[MIN_LEN.into(), MAX_LEN.into(), cid.into()])
+            .all(&format!("SELECT m.id, m.duration_seconds FROM media_items m WHERE {ELIGIBLE}{} AND {} ORDER BY m.id DESC LIMIT {MAX_ITEMS}", not_reencoding(), crate::media::in_category("$3")), &[MIN_LEN.into(), MAX_LEN.into(), cid.into()])
             .await
     };
     let mut items: Vec<(i64, f64)> = rows.iter().filter_map(|r| Some((r.i("id")?, r.f("duration_seconds")?))).collect();

@@ -71,13 +71,16 @@ pub async fn continue_watching(req: Req) -> R<Reply> {
             out.push(item);
         }
     }
+    crate::squeeze::hide_rows(&mut out, "id");
     Ok(Reply::ok(json!({ "media": out, "limit": limit })))
 }
 
 pub async fn media_random(req: Req) -> R<Reply> {
     let viewer = req.viewer().await;
     let adult = req.app.viewer_adult_allowed(viewer).await;
+    let hide = crate::squeeze::hide_sql("m.id");
     let mut c = vec!["m.deleted_at IS NULL", "m.visibility='public'", "(m.publish_at IS NULL OR m.publish_at <= now())"];
+    c.extend(hide.as_deref());
     let mut params: Vec<P> = vec![];
     if let Some(v) = viewer {
         c.push("m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=$1 AND kind <> 'restrict')");
@@ -153,6 +156,7 @@ pub async fn compute_similar(req: &Req, id: i64, item: &Value, adult: bool, limi
         with_urls(req, r, adult);
     }
     media::attach_subcategories(req, &mut rows).await;
+    crate::squeeze::hide_rows(&mut rows, "id");
     rows
 }
 
