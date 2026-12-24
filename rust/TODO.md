@@ -21,6 +21,13 @@
 - [x] Found while checking the first encode: musl's `sched_setscheduler()` is a stub (ENOSYS), so `ytdlp::light`
       Background (yt-dlp imports, comments, and now the squeeze) never got SCHED_IDLE in the Alpine image.
       Now nice 19 + the raw `SYS_sched_setscheduler` call. The ytdlp test passes on glibc only, so it didn't catch it.
+- [ ] AUTO-RELEASE PENDING (owner OK'd 2026-12-24 before closing the session: "when github finally gets a runner let
+      it auto run and release"). GitHub gave no Mac to any job from 2026-12-23 ~05:45 UTC on. A detached script,
+      `~/.local/share/nyx-autorelease/run.sh` (log + STATUS beside it), retries every 30 min (Intel / macos-15 /
+      macos-latest, up to 7 days): tvOS screen tour + Home sweep on this branch -> if it passes, merge to main, wait
+      for CI -> auto-release.yml until "Release iOS + tvOS" succeeds -> check both IPAs carry the App Group on every
+      bundle and altstore.json lists the version -> repo back to private. It stops (nothing merged/published) if the
+      check or the release build actually fails. Read STATUS first in the next session.
 - [x] tvOS sweep 2026-12-23 (Home, run 51248830976): the Home marquee showed 8178 while it was re-encoding (it picks
       from every shelf, the new `reencodes` one too). `tv_prism::showable` now skips `"reencoding": true`, so the
       marquee and featured creators leave it out; ships with the next app release (1.62.8 still shows it).
